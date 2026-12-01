@@ -71,7 +71,7 @@ half-proved statements."
   the human calls trivial is used without proof. Easy steps of the text's own arguments
   are not folklore: they are clauses of the proof that uses them (rules 3 and 7). A writer
   may propose a routine one-line fact as trivial or folklore (the human, 2026-11-28): it
-  omits it, or makes it an "equivalently" clause (rule 2), and marks each such call with a
+  omits it, or makes it an "equivalently" or "in particular" clause (rule 2), and marks each such call with a
   machine check note for the human's confirmation. Confirmed calls are recorded in the
   paper file. Reviewers flag only an omission with no such note.
 - **Uncertainty is marked, never written around.** In the paper, the draft colour or a
@@ -100,7 +100,7 @@ that would create a second statement, proof or recollection of the same thing.
   special case of another statement, contained in one, or immediate from the statements it
   rests on, and cite those statements where it was used. A special or trivial case is not a
   statement of its own (the mirror of rule 10, "One working setting"): it is a sentence, a
-  remark (rule 6) or an "equivalently" clause (below). Fold a remark that extends a
+  remark (rule 6) or an "equivalently" or "in particular" clause (below). Fold a remark that extends a
   statement into that statement; likewise
   a requested generalization goes into the statement it generalizes (drop the hypothesis,
   give the proof or its adaptation there), not into a separate remark (`paper-method`).
@@ -109,10 +109,11 @@ that would create a second statement, proof or recollection of the same thing.
   hypothesis that is used over one that is carried along. A case split follows the
   structure of the objects, and an uninteresting case goes to a remark rather than into
   the statement (the human, margin note of 2026-09).
-- **Trivial consequences of a definition** (the human, 2026-11-28). A consequence of a
-  definition that is immediate, or follows with a short check given right after the
-  definition (a paragraph, not a numbered statement), is an "equivalently, …" clause of the
-  definition. Anything that needs more of an argument is its own statement. (A trivial
+- **Trivial consequences of a definition** (the human, 2026-11-28, 2026-12-01). What is
+  immediate from a definition, or follows with a short check given right after the
+  definition (a paragraph, not a numbered statement), is a clause of the definition:
+  "equivalently, …" for a characterisation, "in particular, …" for a consequence. Anything
+  that needs more of an argument is its own statement. (A trivial
   corollary of other statements becomes a sentence citing them.)
 - **One proof per statement** (the human: "Default to deleting alternative proofs"). Keep the
   shorter one that reuses a result already in the text; the other is deleted, not kept as a
@@ -235,8 +236,10 @@ that would create a second statement, proof or recollection of the same thing.
   open with a "Setup and notation" subsection when its shared setting needs one.
 - **Statements come in constructive order** (the human, 2026-11-14): supporting statements
   before what uses them; main theorems may also appear in the introduction of the section or
-  of the whole paper (rule 3). Within the freedom dependency leaves ("Dependency order
-  precedes difficulty"), go from the easiest and shortest to the hardest and longest, and
+  of the whole paper (rule 3). A statement comes after the result that supplies its
+  hypothesis, and an example after what it illustrates; a forward pointer in a lead-in is a
+  sign to reorder (the human, 2026-12-01). Within the freedom dependency leaves ("Dependency
+  order precedes difficulty"), go from the easiest and shortest to the hardest and longest, and
   place an elementary example that needs no heavy setup early.
 - **The environment marks the role** (the human, 2026-11-14), unless the paper file assigns
   roles: the result a section exists for
@@ -286,9 +289,12 @@ that would create a second statement, proof or recollection of the same thing.
   they are used. It states none of their conclusions (the human, 2026-11-28; rule 2, No spoilers). Where the text turns from the general case to a special family, a narrative
   paragraph says why it is treated; a long group gets its own subsection.
 - **Figures.** A diagram or figure is added where it carries the idea: a commutative diagram
-  for the maps, a picture of the surface or the cylinders for the geometry. Every
-  counterexample, and every example or remark describing concrete configurations, gets a
-  figure showing the situation that makes it work (the human, 2026-11-14); where the paper
+  only when the maps form more than one square or a composite the argument chases (a single
+  commuting square may be an equation; the human, 2026-12-01), a picture of the surface or
+  the cylinders for the geometry. Every counterexample, and every example or remark
+  describing concrete configurations, gets a figure showing the situation that makes it work
+  (the human, 2026-11-14); a concrete example may cite an existing figure of the same
+  standard example instead of a new one (the human, 2026-12-01). Where the paper
   file lists where a figure is required, that list governs. A schematic figure
   says that it is schematic and what it does not show. How a figure is drawn and captioned:
   rule 15.
