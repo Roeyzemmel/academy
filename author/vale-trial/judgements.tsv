@@ -1,0 +1,126 @@
+rule	n	file	tex_line	match	verdict	note
+ColonJustification	1	flat_main	81	: the	TP	
+ColonJustification	2	flat_main	90	: they	FP	elaboration
+ColonJustification	3	flat_main	171	: its	FP	caption label
+ColonJustification	4	flat_main	1029	: its	FP	definition gloss
+ColonJustification	5	flat_main	1377	: the	TP	
+ColonJustification	6	flat_main	1381	: MATHX1337	TP	
+ColonJustification	7	flat_main	1655	: MATHX1651	FP	caption 'Shading:'
+ColonJustification	8	flat_main	1840	: the	FP	'The idea:'
+ColonJustification	9	flat_main	2310	: the	FP	caption 'Bottom:'
+ColonJustification	10	flat_main	2313	: the	FP	caption 'Top:'
+ColonJustification	11	flat_main	2571	: every	FP	'The plan:'
+ColonJustification	12	flat_main	3010	: the	TP	
+ColonJustification	13	flat_main	3529	: MATHX3836	TP	
+ColonJustification	14	flat_main	3536	: by	TP	
+ColonJustification	15	flat_main	3590	: its	TP	
+ColonJustification	16	markings_main	242	: MATHX279	FP	'Step 2:'
+ColonJustification	17	markings_main	299	: the	FP	apposition (definition)
+ColonJustification	18	markings_main	437	: the	TP	
+ColonJustification	19	markings_main	572	: the	TP	
+ColonJustification	20	markings_main	574	: its	TP	
+ColonJustification	21	markings_main	664	: MATHX967	FP	restating formula
+ColonJustification	22	markings_main	676	: the	FP	caption
+ColonJustification	23	markings_main	716	: MATHX1054	FP	list item
+ColonJustification	24	markings_main	769	: MATHX1135	FP	introduces a formula
+ColonJustification	25	markings_main	812	: the	TP	
+ColonJustification	26	markings_main	865	: MATHX1300	FP	introduces a display
+ColonJustification	27	markings_main	1299	: for	TP	
+ColonJustification	28	markings_main	1856	: MATHX2857	FP	'that is' gloss
+ColonJustification	29	markings_main	1864	: for	TP	
+ColonJustification	30	markings_main	2131	: by	TP	
+ImpersonalVoice	1	flat_main	18	one may	FP	inside a meta block: the human's own note
+ImpersonalVoice	2	flat_main	3362	one has	TP	
+JustifyByIndeed	1	markings_main	2024	to see that	FP	'it suffices to see that' is a reduction (rule 8 allows it)
+LongSentence	1	flat_main	129	A	TP	
+LongSentence	2	flat_main	232	So	TP	
+LongSentence	3	flat_main	637	Every	FP	one clause listing conditions
+LongSentence	4	flat_main	824	Such	TP	
+LongSentence	5	flat_main	884	Illumination	TP	
+LongSentence	6	flat_main	1486	Gutkin	TP	
+LongSentence	7	flat_main	1563	The	TP	
+LongSentence	8	flat_main	1611	The	TP	
+LongSentence	9	flat_main	1643	For	TP	
+LongSentence	10	flat_main	1807	In	TP	
+LongSentence	11	flat_main	1910	Bainbridge–Chen–Gendron–Grushevsky–Moller	TP	
+LongSentence	12	flat_main	1919	They	TP	
+LongSentence	13	flat_main	2157	Near	TP	
+LongSentence	14	flat_main	3078	Through	TP	
+LongSentence	15	flat_main	3414	For	TP	
+LongSentence	16	flat_main	3424	A	FP	definition, one clause
+LongSentence	17	flat_main	3481	As	TP	
+LongSentence	18	flat_main	3500	For	TP	
+LongSentence	19	flat_main	3510	For	TP	
+LongSentence	20	markings_main	149	Two	TP	
+LongSentence	21	markings_main	572	Let	TP	
+LongSentence	22	markings_main	847	A	TP	
+LongSentence	23	markings_main	1025	In	TP	
+LongSentence	24	markings_main	1368	The	FP	definition, one clause
+LongSentence	25	markings_main	1419	In	TP	
+LongSentence	26	markings_main	1640	The	TP	
+LongSentence	27	markings_main	1687	Let	TP	
+LongSentence	28	markings_main	2046	The	TP	
+LongSentence	29	markings_main	2138	In	FP	a question, one clause
+LongSentence	30	markings_main	2149	For	TP	
+OffListConnective	1	flat_main	1361	whence	TP	
+OffListConnective	2	flat_main	1983	accordingly	FP	'accordingly' means 'respectively' here
+SymbolStart	1	flat_main	1029	MATHX972	TP	item or sentence opens with math
+SymbolStart	2	flat_main	1032	MATHX975	TP	item or sentence opens with math
+SymbolStart	3	flat_main	1033	MATHX976	TP	item or sentence opens with math
+SymbolStart	4	flat_main	2825	MATHX3034	TP	item or sentence opens with math
+SymbolStart	5	flat_main	2827	MATHX3038	TP	item or sentence opens with math
+SymbolStart	6	flat_main	2905	MATHX3130	TP	item or sentence opens with math
+SymbolStart	7	flat_main	2907	MATHX3133	TP	item or sentence opens with math
+SymbolStart	8	flat_main	3330	MATHX3594	TP	item or sentence opens with math
+SymbolStart	9	flat_main	3333	MATHX3598	TP	item or sentence opens with math
+SymbolStart	10	flat_main	3334	MATHX3599	TP	item or sentence opens with math
+SymbolStart	11	markings_main	19	MATHX16	TP	item or sentence opens with math
+SymbolStart	12	markings_main	33	MATHX30	TP	item or sentence opens with math
+SymbolStart	13	markings_main	397	MATHX489	TP	item or sentence opens with math
+SymbolStart	14	markings_main	398	MATHX498	TP	item or sentence opens with math
+SymbolStart	15	markings_main	432	MATHX585	TP	item or sentence opens with math
+SymbolStart	16	markings_main	433	MATHX594	TP	item or sentence opens with math
+SymbolStart	17	markings_main	434	MATHX597	TP	item or sentence opens with math
+SymbolStart	18	markings_main	458	MATHX644	TP	item or sentence opens with math
+SymbolStart	19	markings_main	459	MATHX650	TP	item or sentence opens with math
+SymbolStart	20	markings_main	857	MATHX1287	TP	item or sentence opens with math
+SymbolStart	21	markings_main	858	MATHX1289	TP	item or sentence opens with math
+SymbolStart	22	markings_main	918	MATHX1360	TP	item or sentence opens with math
+SymbolStart	23	markings_main	926	MATHX1371	TP	item or sentence opens with math
+SymbolStart	24	markings_main	931	MATHX1383	TP	item or sentence opens with math
+SymbolStart	25	markings_main	1614	MATHX2472	TP	item or sentence opens with math
+SymbolStart	26	markings_main	1748	MATHX2678	TP	item or sentence opens with math
+SymbolStart	27	markings_main	1755	MATHX2700	TP	item or sentence opens with math
+SymbolStart	28	markings_main	1759	MATHX2713	TP	item or sentence opens with math
+SymbolStart	29	markings_main	2237	MATHX3382	TP	item or sentence opens with math
+SymbolStart	30	markings_main	2295	MATHX3490	TP	item or sentence opens with math
+TwoInferences	1	flat_main	389	, so	TP	
+TwoInferences	2	flat_main	401	, so	TP	
+TwoInferences	3	flat_main	586	therefore	TP	
+TwoInferences	4	flat_main	964	, so	TP	
+TwoInferences	5	flat_main	1309	Thus	TP	
+TwoInferences	6	flat_main	1360	, so	TP	
+TwoInferences	7	flat_main	2025	hence	TP	
+TwoInferences	8	flat_main	2163	, so	TP	
+TwoInferences	9	flat_main	2174	, so	TP	
+TwoInferences	10	flat_main	2207	, so	TP	
+TwoInferences	11	flat_main	2407	Hence	TP	
+TwoInferences	12	flat_main	2691	, so	TP	
+TwoInferences	13	flat_main	3051	, so	TP	
+TwoInferences	14	flat_main	3246	, so	TP	
+TwoInferences	15	flat_main	3354	, so	TP	
+TwoInferences	16	markings_main	57	Hence	TP	
+TwoInferences	17	markings_main	61	, so	TP	
+TwoInferences	18	markings_main	124	, so	TP	
+TwoInferences	19	markings_main	357	hence	TP	
+TwoInferences	20	markings_main	598	, so	TP	
+TwoInferences	21	markings_main	812	Hence	TP	
+TwoInferences	22	markings_main	955	, so	TP	
+TwoInferences	23	markings_main	1244	Hence	TP	
+TwoInferences	24	markings_main	1279	Thus	TP	
+TwoInferences	25	markings_main	1485	, so	TP	
+TwoInferences	26	markings_main	1710	, so	TP	
+TwoInferences	27	markings_main	1752	Hence	TP	
+TwoInferences	28	markings_main	2216	, so	TP	mislocated by Vale: the sentence is the one before
+TwoInferences	29	markings_main	2259	, so	TP	
+TwoInferences	30	markings_main	2271	, so	TP	

@@ -1,0 +1,14 @@
+# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), line 438:
+#   "\"We\", present tense, short declarative sentences, one inference per sentence"
+# Class (b). "we" with a future, past or perfect verb, and "let us".
+extends: existence
+message: "'%s': use 'we' with the present tense (guide rule 11)."
+level: warning
+scope: sentence
+ignorecase: true
+tokens:
+  - 'we (?:will|shall|would|are going to)'
+  - 'we (?:have|had) (?:seen|shown|proved|proven|defined|introduced|established|used|chosen|fixed)'
+  - 'we (?:saw|showed|proved|defined|introduced|established|chose|fixed|did|had)'
+  - 'let us'
+  - "let's"

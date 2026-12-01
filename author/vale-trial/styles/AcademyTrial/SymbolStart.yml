@@ -1,0 +1,12 @@
+# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), lines 442-443:
+#   "Never begin a sentence with a symbol, also in text already accepted (the human,
+#    2026-11-14: enforced)."
+# Class (a). Needs the extractor: inline/display math is the token MATHX; an \item or a
+# statement starts a new sentence. A digit counts as a symbol token too.
+extends: existence
+message: "Sentence begins with a symbol ('%s'); begin with a word (guide rule 11)."
+level: warning
+scope: sentence
+nonword: true
+tokens:
+  - '\A[\s("\[]*(?:MATHX\d+|[0-9])'

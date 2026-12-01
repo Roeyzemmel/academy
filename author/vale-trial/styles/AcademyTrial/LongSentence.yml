@@ -1,0 +1,10 @@
+# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), line 438:
+#   "short declarative sentences, one inference per sentence"
+# Class (b). Threshold 50 words (MATHX counts as one word); the 2026-11-27 audit reported
+# sentences of about 86-146 words.
+extends: occurrence
+message: "Sentence of more than 50 words: split it (guide rule 11)."
+level: suggestion
+scope: sentence
+max: 50
+token: '[^\s]+'

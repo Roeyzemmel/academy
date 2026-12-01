@@ -1,0 +1,17 @@
+# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), lines 336-339 (rule 7):
+#   "No \"clearly\", \"obviously\", \"trivially\" or \"it is easy to see\" as a reason"
+# Class (b): a word that stands in for the connective and its reason.
+extends: existence
+message: "'%s' as a reason: give the reason (a \\cref, a named routine) instead (guide rule 7)."
+level: warning
+scope: sentence
+ignorecase: true
+tokens:
+  - clearly
+  - obviously
+  - trivially
+  - evidently
+  - it is easy to see
+  - it is clear that
+  - it is obvious
+  - it is straightforward

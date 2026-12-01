@@ -1,0 +1,11 @@
+# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), line 438 ("present tense") and line 447:
+#   "One voice: consistent tense, person, terminology ..."
+# Class (b). Any future "will"/"shall" outside "we will" (which WeTense reports).
+extends: existence
+message: "'%s': write the present tense (guide rule 11)."
+level: suggestion
+scope: sentence
+ignorecase: true
+tokens:
+  - '(?:it|this|these|they|which|that|there|MATHX\d+|Ref|section|lemma|proof) (?:will|shall)'
+  - 'will (?:be|now|then|also|need|use|show|give|follow)'
