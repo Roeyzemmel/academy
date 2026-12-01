@@ -58,9 +58,12 @@ What it does
    ``.claude/rules/style.md`` under ``## Style patterns``) over the prose of every section
    file (``tex2prose.py``), one line per hit:
    ``file:line: style:<rule>#<key>: [W6] "<the sentence's tex>" <message>``. The key is
-   the rule and the sentence, so the baseline keeps it across line drift. Statement text
-   is said so and never fixed by a script. Printed under ``STYLE``; ``--strict`` and the
-   gates ignore W6; ``--style`` prints only these, ``--no-style`` skips them.
+   the rule and the sentence, so the baseline keeps it across line drift. The text of a
+   reviewed claim (``record_reviewed``: the human's ruling of 2026-12-01) is said so
+   (``statement text of <label>``) and listed for the human; every other sentence,
+   remarks, definitions, examples and unreviewed claims included, is prose. Never fixed
+   by a script. Printed under ``STYLE``; ``--strict`` and the gates ignore W6;
+   ``--style`` prints only these, ``--no-style`` skips them.
 
 The script never writes to any ``.tex`` file.  Section files are read with
 ``newline=""`` so their CRLF endings are never touched.
@@ -1308,30 +1311,146 @@ def style_rows(root: str) -> List["_sp.Row"]:
     return _sp.merge(_sp.default_rows(), extra)
 
 
+#: the statuses whose text is reviewed whatever the evidence (the human's ruling of
+#: 2026-12-01, #141): a positive proof review, or the human's attestation
+REVIEWED_STATUSES = ("proved", "proved-modulo")
+
+#: the verdict words of a proof review that leave a sketch's text under review (positive,
+#: or a pending pass: run A confirmed, B to come); a GAP or DISPROVED does not
+REVIEW_POSITIVE_VERDICTS = ("CONFIRMED", "PLAUSIBLE")
+
+_RE_REVIEW_REF = re.compile(r"(?:^|[/:@])reviews/")
+
+
+def record_reviewed(record) -> bool:
+    """Whether a paper claim record's text is under a proof review (#141, the human's
+    ruling of 2026-12-01): kind ``claim`` (the record's ``kind:``), and status proved or proved-modulo, or a
+    ``sketch`` carrying a ``verdict`` or ``audit`` evidence row whose file is a review
+    under the library (``.../reviews/...``) with a CONFIRMED or PLAUSIBLE verdict.
+    Definitions, examples and conjectures, an open or conjectured claim, a refuted one and
+    a sketch without such a row are not."""
+    if record is None:
+        return False
+    kind = (record.fields or {}).get("kind") or record.type
+    if str(kind) != "claim":
+        return False
+    status = str(record.status or "")
+    if status in REVIEWED_STATUSES:
+        return True
+    if status != "sketch":
+        return False
+    cells = getattr(record, "evidence_cells", None)
+    for ev in record.fields.get("evidence") or []:
+        try:
+            kind, ref, verdict = (cells(ev) if cells else
+                                  tuple(c.strip() for c in (str(ev).split("|") + ["", ""])))[:3]
+        except Exception:               # noqa: BLE001 -- an odd row is no review
+            continue
+        word = (str(verdict).split() or [""])[0].upper()
+        if (str(kind).strip() in ("verdict", "audit") and _RE_REVIEW_REF.search(str(ref))
+                and word in REVIEW_POSITIVE_VERDICTS):
+            return True
+    return False
+
+
+def reviewed_labels(root: str, labels: Set[str]) -> Tuple[Dict[str, Optional[bool]],
+                                                            Optional[str]]:
+    """``({label: reviewed}, problem)``: each label's paper record read through the
+    registry engine (the home's namespace, ``paper`` by default). ``None`` for a label
+    whose record exists but cannot be parsed; with ``problem`` set, the registry could not
+    be read at all and the map is empty."""
+    try:
+        import reword_marks
+        eg = reword_marks.engine()
+        ns = eg["workspace"].repo_ns(root) or "paper"
+        store = eg["federation"].store(ns, root)
+    except Exception as exc:            # noqa: BLE001 -- said, never fatal
+        return {}, str(exc) or exc.__class__.__name__
+    if store is None:
+        return {}, "no registry store for `paper` at %s" % root
+    broken = set()
+    for err in getattr(store, "errors", []) or []:
+        m = re.match(r"(.+?\.md)\s*:", str(err))
+        if m:
+            stem = os.path.basename(m.group(1))[:-3]
+            broken.add(stem.replace("__", ":"))
+    out: Dict[str, Optional[bool]] = {}
+    for label in labels:
+        try:
+            rec = store.get(label)
+        except Exception:               # noqa: BLE001
+            rec = None
+        out[label] = None if rec is None and label in broken else record_reviewed(rec)
+    return out, None
+
+
+#: label prefixes that never name a statement's registry record
+_NON_RECORD_LABELS = ("it:", "eq:", "fig:", "sec:", "tab:")
+
+
+def statement_labels(stmt: "Statement") -> List[str]:
+    """Every label of a statement that may name its record: the first and any kept beside
+    it (``\\label{prop:x} \\label{lem:x}``, an old label after a rename), never an item,
+    equation, figure or section label."""
+    out = [stmt.label] if stmt.label and stmt.label != "(unlabelled)" else []
+    for lab in RE_LABEL.findall(stmt.body or ""):
+        lab = lab.strip()
+        if lab and lab not in out and not lab.startswith(_NON_RECORD_LABELS):
+            out.append(lab)
+    return out
+
+
 def rule_style(paper: Paper, root: str) -> List[Finding]:
     """W6 (#141, warning, never blocking): the style pattern table over every section
-    file's prose. A hit in statement text names the statement: it is reported, and a
-    reword of a reviewed statement is a reword, never a style fix."""
+    file's prose. Protected text is only the text of reviewed claims (the human's ruling
+    of 2026-12-01; ``record_reviewed``): a hit there names the statement and is listed
+    for the human, since rewording it is a reword. A hit in a remark, a definition, an
+    example, a question or a claim with no review is prose the writer may rephrase. An
+    unreadable registry or record counts as reviewed, and a NOTE on stderr says so."""
     rows = style_rows(root)
     if not rows:
         return []
-    owner = {(s.file, s.line): s.label for s in paper.statements}
-    out: List[Finding] = []
+    owner = {(s.file, s.line): s for s in paper.statements}
+    prose_envs = COMMENTARY_ENVS | DEFINITION_ENVS | QUESTION_ENVS
+    hits = []
     for rel, _section in collect_inputs(root):
         path = os.path.join(root, rel.replace("/", os.sep))
         if not os.path.isfile(path):
             continue
         src = read_tex(path)
         prose = _t2p.extract(src, NOTE_MACROS, THEOREM_ENVS)
-        for hit in _sp.check(prose, rows, src):
-            msg = '"%s" %s' % (_snippet(hit.tex), hit.message)
-            if hit.statement is not None:
-                env, line = hit.statement
+        hits.extend((rel, hit) for hit in _sp.check(prose, rows, src))
+    claims = {}             # (file, line) -> the statement's own labels
+    for rel, hit in hits:
+        if hit.statement is not None and hit.statement[0] not in prose_envs:
+            stmt = owner.get((rel, hit.statement[1]))
+            if stmt is not None:
+                claims[(rel, hit.statement[1])] = statement_labels(stmt)
+    wanted = {lab for labs in claims.values() for lab in labs}
+    reviewed: Dict[str, Optional[bool]] = {}
+    if wanted:
+        reviewed, problem = reviewed_labels(root, set(wanted))
+        if problem:
+            print("NOTE: W6: the paper registry could not be read (%s): the text of every "
+                  "theorem-like statement other than a remark, definition or question is "
+                  "treated as reviewed (listed for the human)" % problem, file=sys.stderr)
+            reviewed = {label: None for label in wanted}
+        unreadable = sorted(lab for lab, v in reviewed.items() if v is None)
+        if unreadable and not problem:
+            print("NOTE: W6: the registry record of %s could not be read: its text is "
+                  "treated as reviewed (listed for the human)" % ", ".join(unreadable),
+                  file=sys.stderr)
+    out: List[Finding] = []
+    for rel, hit in hits:
+        msg = '"%s" %s' % (_snippet(hit.tex), hit.message)
+        if hit.statement is not None:
+            env, line = hit.statement
+            labels = claims.get((rel, line)) or []
+            if any(reviewed.get(lab, False) is not False for lab in labels):
                 msg += (" (statement text of %s: report only; rewording a reviewed "
-                        "statement is a reword, not a style fix)"
-                        % owner.get((rel, line), "%s at line %d" % (env, line)))
-            out.append(Finding("W6", "W", rel, hit.line, "style:%s#%s" % (hit.rule, hit.key),
-                               msg))
+                        "statement is a reword, not a style fix)" % labels[0])
+        out.append(Finding("W6", "W", rel, hit.line, "style:%s#%s" % (hit.rule, hit.key),
+                           msg))
     return out
 
 

@@ -10,9 +10,16 @@ that chose the rules is `docs/style-table-trial.md`.
 **Every finding is a warning, never blocking** (rule W6): it is reported as
 `file:line: style:<id>#<key>: [W6] "<the sentence's tex>" <message>`, enters the gate's
 baseline like any warning (`commit_gate.py --write-baseline`), and neither `--strict` nor
-the commit or build gate fails on it. A finding is reported, never fixed by a script; one in
-statement text says so (`statement text of <label>`), and rewording a reviewed statement is
-a reword, not a style fix.
+the commit or build gate fails on it. A finding is reported, never fixed by a script. Only
+the text of a **reviewed claim** is protected (the human's ruling of 2026-12-01): a
+statement whose paper record, read through the registry engine under any of its labels, is
+of kind `claim` with status `proved` or `proved-modulo`, or a `sketch` carrying a `verdict`
+or `audit` evidence row from a review under the library (`.../reviews/...`) with verdict
+CONFIRMED or PLAUSIBLE. A finding there says so (`statement text of <label>`) and is listed
+for the human, since rewording it is a reword, not a style fix. A remark, a definition, a
+question, an example, a conjecture and a claim with no such review are ordinary prose the
+writer may rephrase. An unreadable registry or record counts as reviewed, and a NOTE on
+stderr says so.
 
 ## The rows
 

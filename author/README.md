@@ -85,8 +85,9 @@ LongSentence, TwoInferences, WeTense, FutureTense, ImpersonalVoice, OffListConne
 ItFollows, NoObviousReason, JustifyByIndeed, IndeedComma), plus a paper's own rows under
 `## Style patterns` in its `.claude/rules/style.md`, run over each section's prose
 (`scripts/tex2prose.py`). W6 findings are warnings only: they enter the gate's baseline,
-and neither `--strict` nor a gate fails on them; one in statement text is reported, never
-fixed by a script. `check_paper.py --style` prints only them. The trial that chose the rows
+and neither `--strict` nor a gate fails on them; one in the text of a reviewed claim
+(proved, proved-modulo, or a sketch with a positive library review) is listed for the
+human, every other one is prose; none is fixed by a script. `check_paper.py --style` prints only them. The trial that chose the rows
 is `docs/style-table-trial.md`.
 
 Scripts and formats: `references/scripts.md`, `references/formats.md`; what the Author

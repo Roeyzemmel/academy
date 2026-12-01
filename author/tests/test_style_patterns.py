@@ -192,6 +192,129 @@ Immediate. \Claude{$Z$ starts this note.}
 """
 
 
+def write_record(root, label, status, kind="claim", evidence=()):
+    """A paper claim record ``claims/paper/<label>.md`` (the registry's v2 rows)."""
+    path = os.path.join(root, "claims", "paper", label.replace(":", "__") + ".md")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    rows = "".join('  - "%s"\n' % row for row in evidence)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("---\nid: paper:%s\nkind: %s\ntitle: %s\nstatus: %s\n"
+                 "where: sections/alpha.tex\nevidence:%s\nhistory:\n"
+                 "  - 2026-11-02 | %s | x\n---\n"
+                 % (label, kind, label, status, "\n" + rows.rstrip("\n") if rows else " []",
+                    status))
+
+
+#: a SymbolStart hit in each kind of statement (the human's ruling of 2026-12-01, #141)
+BETA = r"""\label{sec:beta}
+\begin{lem}\label{lem:proved}
+$A$ is proved.
+\end{lem}
+\begin{lem}\label{lem:pending}
+$B$ is under review.
+\end{lem}
+\begin{lem}\label{lem:gapped}
+$C$ had a gap.
+\end{lem}
+\begin{lem}\label{lem:plain}
+$D$ has no review.
+\end{lem}
+\begin{rmk}\label{rmk:r}
+$E$ is a remark.
+\end{rmk}
+\begin{defn}\label{defn:d}
+$F$ is defined.
+\end{defn}
+\begin{ex}\label{ex:e}
+$G$ is an example.
+\end{ex}
+\begin{lem}\label{lem:broken}
+$H$ has an unreadable record.
+\end{lem}
+\begin{prop}\label{prop:renamed} \label{lem:old}
+$I$ keeps its record under the old label.
+\end{prop}
+"""
+
+REVIEW = "verdict | file:expert@t/reviews/paper/%s/2026-11-30-T-0001/A.md | %s | rv-1 | m"
+
+
+class ReviewedStatementText(unittest.TestCase):
+    """Only a reviewed claim's sentence is protected (statement text of ...)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        os.makedirs(os.path.join(self.root, "sections"))
+        for rel, text in (("main.tex", MAIN.replace("alpha", "beta")),
+                          ("sections/beta.tex", BETA)):
+            with open(os.path.join(self.root, rel), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        os.makedirs(os.path.join(self.root, ".claude"))
+        with open(os.path.join(self.root, ".claude", "academy.json"), "w") as fh:
+            json.dump({"role": "author", "instance": "author@t"}, fh)
+        write_record(self.root, "lem:proved", "proved-modulo")
+        write_record(self.root, "lem:pending", "sketch",
+                     evidence=[REVIEW % ("lem-pending", "CONFIRMED")])
+        write_record(self.root, "lem:gapped", "sketch",
+                     evidence=[REVIEW % ("lem-gapped", "GAP")])
+        write_record(self.root, "lem:plain", "sketch")
+        write_record(self.root, "lem:old", "proved")
+        write_record(self.root, "rmk:r", "proved")
+        write_record(self.root, "defn:d", "proved", kind="definition",
+                     evidence=[REVIEW % ("defn-d", "CONFIRMED")])
+        write_record(self.root, "ex:e", "proved", kind="example")
+        with open(os.path.join(self.root, "claims", "paper", "lem__broken.md"), "w",
+                  encoding="utf-8") as fh:
+            fh.write("---\nid: paper:lem:broken\nkind: claim\n  bad indent\n"
+                     "status: proved\n---\n")
+
+    def style(self):
+        res = subprocess.run([sys.executable, os.path.join(SCRIPTS, "check_paper.py"),
+                              "--root", self.root, "--style"],
+                             capture_output=True, timeout=120,
+                             env=dict(os.environ, ACADEMY_ROOT=REPO))
+        out = res.stdout.decode("utf-8")
+        hits = {}
+        for ln in out.splitlines():
+            m = re.search(r'\[W6\] "\$(\w)\$', ln)
+            if m:
+                hits[m.group(1)] = ln
+        return res.returncode, hits, out, res.stderr.decode("utf-8")
+
+    def test_only_reviewed_claims_are_protected(self):
+        code, hits, out, err = self.style()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(hits), list("ABCDEFGHI"), out)
+        protected = {k for k, ln in hits.items() if "statement text of" in ln}
+        # proved-modulo, a sketch with a CONFIRMED review, an unreadable record, and a
+        # record under the statement's second label
+        self.assertEqual(protected, {"A", "B", "H", "I"}, out)
+        self.assertIn("statement text of prop:renamed", hits["I"])
+        self.assertIn("statement text of lem:proved", hits["A"])
+        self.assertIn("statement text of lem:pending", hits["B"])
+        self.assertIn("lem:broken", err)              # said in a NOTE
+        self.assertIn("NOTE: W6", err)
+
+    def test_an_unreadable_registry_protects_every_claim_environment(self):
+        sys.path.insert(0, SCRIPTS)
+        import check_paper as cp
+        from unittest import mock
+        with mock.patch.object(cp, "reviewed_labels",
+                               return_value=({}, "no engine")):
+            cp.configure({})
+            paper = cp.build_paper(self.root)
+            import io
+            from contextlib import redirect_stderr
+            buf = io.StringIO()
+            with redirect_stderr(buf):
+                found = cp.rule_style(paper, self.root)
+        protected = {f.message.split('"')[1][1] for f in found
+                     if "statement text of" in f.message}
+        self.assertEqual(protected, set("ABCDGHI"))   # not the remark nor the definition
+        self.assertIn("could not be read (no engine)", buf.getvalue())
+
+
 class CheckPaperStyle(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -204,6 +327,7 @@ class CheckPaperStyle(unittest.TestCase):
         with open(os.path.join(self.root, ".claude", "academy.json"), "w") as fh:
             json.dump({"role": "author", "instance": "author@t",
                        "author": {"noteMacros": {"machine": ["\\Claude"]}}}, fh)
+        write_record(self.root, "lem:a", "proved")
 
     def run_cp(self, *args):
         res = subprocess.run([sys.executable, os.path.join(SCRIPTS, "check_paper.py"),

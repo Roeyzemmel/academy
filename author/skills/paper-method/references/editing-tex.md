@@ -51,9 +51,10 @@ every caller; the human releases a file by hand in `.claude/preamble-release.txt
   columns: `id | pattern | scope | test | level | source | message`): a sentence that
   begins with a symbol, a sentence over 50 words, two inferences in one, the tense, person
   and connective rules. They are warnings only: they enter the baseline, never fail
-  `--strict` or a gate, and are fixed by a writer in prose only; one in statement text
-  (`statement text of <label>`) is listed for the human, since rewording a reviewed
-  statement is a reword. `check_paper.py --style` prints only them. It
+  `--strict` or a gate, and are fixed by a writer in prose only; one in the text of a
+  reviewed claim (`statement text of <label>`; the test: the plugin's `references/style-patterns.md`)
+  is listed for the human, since rewording it is a reword. Remarks, definitions,
+  examples and unreviewed claims are prose. `check_paper.py --style` prints only them. It
   regenerates `Drafts/statements.md`, which is **generated**: never hand-edit it, rerun
   the script. Its "blocking" section follows the `thm:` statements of
   `author.mainResults.file` [`sections/introduction.tex`] and the `labels` listed there.
