@@ -5,6 +5,7 @@ The Author plugin's copy (plan section 3.6), run as
 
     py ${CLAUDE_PLUGIN_ROOT}/scripts/check_paper.py [--root HOME] [--strict]
         [--registry Drafts/statements.md] [--no-registry] [--no-log] [--config FILE]
+        [--style | --no-style]
 
 Configuration
 -------------
@@ -52,12 +53,20 @@ What it does
    PATH to resolve a ``file:line``; missing either, or any parse failure, is a
    single skip note rather than an error, and the scan never fails the build by
    itself.
+8. **W6 style** (#141, warnings only, never blocking): the style pattern table
+   (``references/style-patterns.md``, plus the rows of the home's
+   ``.claude/rules/style.md`` under ``## Style patterns``) over the prose of every section
+   file (``tex2prose.py``), one line per hit:
+   ``file:line: style:<rule>#<key>: [W6] "<the sentence's tex>" <message>``. The key is
+   the rule and the sentence, so the baseline keeps it across line drift. Statement text
+   is said so and never fixed by a script. Printed under ``STYLE``; ``--strict`` and the
+   gates ignore W6; ``--style`` prints only these, ``--no-style`` skips them.
 
 The script never writes to any ``.tex`` file.  Section files are read with
 ``newline=""`` so their CRLF endings are never touched.
 
-Exit codes: 0 clean, 1 violations (with ``--strict``, also warnings), 2 parse or
-I/O error.
+Exit codes: 0 clean, 1 violations (with ``--strict``, also warnings other than W6), 2
+parse or I/O error.
 """
 
 from __future__ import annotations
@@ -80,6 +89,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import _academy as _ac  # noqa: E402  (the vendored academy_common: levels, tex defaults)
+import style_patterns as _sp  # noqa: E402  (W6: the style pattern table, #141)
+import tex2prose as _t2p  # noqa: E402
 
 # --------------------------------------------------------------------------
 # Vocabulary of the preamble: defaults, overridden by academy.json (configure)
@@ -151,6 +162,12 @@ MAIN_RESULTS: Dict[str, object] = dict(DEFAULT_MAIN_RESULTS)
 LABEL_PREFIXES: Tuple[str, ...] = ()
 ENFORCE_LABEL_PREFIXES = False
 NOTE_MAX_LINES = 3
+#: every margin-note macro (human, coauthors, machine): their text is not prose (W6)
+NOTE_MACROS: List[str] = []
+#: rules that are reported but never fail ``--strict`` or a gate (W6, #141)
+NON_BLOCKING_KINDS = ("W6",)
+#: the paper's own style file, whose ``## Style patterns`` rows extend the table
+STYLE_FILE = ".claude/rules/style.md"
 RE_CLAUDE = re.compile(r"(?!)")
 MAIN_TEX = DEFAULT_MAIN
 BUILD_DIR = DEFAULT_BUILD_DIR
@@ -181,7 +198,7 @@ def configure(author: Optional[dict] = None) -> None:
     global REGISTRY_DEFAULT, DEFINITION_ENVS, LEVEL_KIND, LEVEL_COLOUR, SKETCH_LEVELS
     global LEVEL_ORDER, ESTABLISHED, ACCEPTED_BIB_WARNINGS, MAIN_RESULTS, RE_REF
     global QUESTION_ENVS
-    global NOTE_MAX_LINES, LABEL_PREFIXES, ENFORCE_LABEL_PREFIXES, MARK_LEVEL
+    global NOTE_MAX_LINES, LABEL_PREFIXES, ENFORCE_LABEL_PREFIXES, MARK_LEVEL, NOTE_MACROS
     a = author if isinstance(author, dict) else {}
     th = a.get("theorems") if isinstance(a.get("theorems"), dict) else {}
     THEOREM_ENVS = set(th.get("all") or DEFAULT_THEOREM_ENVS)
@@ -217,6 +234,7 @@ def configure(author: Optional[dict] = None) -> None:
     MAIN_RESULTS = _ac.author_tex(a, "mainResults")
     NOTE_MAX_LINES = int(_ac.author_tex(a, "notes").get("maxLines") or 3)
     notes = a.get("noteMacros") if isinstance(a.get("noteMacros"), dict) else {}
+    NOTE_MACROS = _t2p.note_macros(a) or list(m.lstrip("\\") for m in DEFAULT_MACHINE_MACROS)
     machine = [m.strip().lstrip("\\") for m in (notes.get("machine")
                                                 or DEFAULT_MACHINE_MACROS) if m.strip()]
     # an optional kind in brackets (#110: \Claude[await]{...}; machine_notes.py)
@@ -491,7 +509,7 @@ class RefUse:
 
 @dataclass
 class Finding:
-    kind: str             # "R1" ... "R8", "W1" ... "W5", "BUILD"
+    kind: str             # "R1" ... "R8", "W1" ... "W6", "BUILD"
     severity: str         # "V" (violation) or "W" (warning)
     file: str
     line: int
@@ -1276,6 +1294,47 @@ def rule_reword_marks(paper: Paper, root: Optional[str],
     return out
 
 
+def _snippet(text: str, limit: int = 100) -> str:
+    text = text.replace('"', "'")
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+
+def style_rows(root: str) -> List["_sp.Row"]:
+    """The plugin's style rows merged with the home's own (``STYLE_FILE``); a row that
+    does not parse is said on stderr and skipped."""
+    extra, problems = _sp.load_rows(os.path.join(root, *STYLE_FILE.split("/")))
+    for problem in problems:
+        print("NOTE: W6 style row skipped: %s" % problem, file=sys.stderr)
+    return _sp.merge(_sp.default_rows(), extra)
+
+
+def rule_style(paper: Paper, root: str) -> List[Finding]:
+    """W6 (#141, warning, never blocking): the style pattern table over every section
+    file's prose. A hit in statement text names the statement: it is reported, and a
+    reword of a reviewed statement is a reword, never a style fix."""
+    rows = style_rows(root)
+    if not rows:
+        return []
+    owner = {(s.file, s.line): s.label for s in paper.statements}
+    out: List[Finding] = []
+    for rel, _section in collect_inputs(root):
+        path = os.path.join(root, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            continue
+        src = read_tex(path)
+        prose = _t2p.extract(src, NOTE_MACROS, THEOREM_ENVS)
+        for hit in _sp.check(prose, rows, src):
+            msg = '"%s" %s' % (_snippet(hit.tex), hit.message)
+            if hit.statement is not None:
+                env, line = hit.statement
+                msg += (" (statement text of %s: report only; rewording a reviewed "
+                        "statement is a reword, not a style fix)"
+                        % owner.get((rel, line), "%s at line %d" % (env, line)))
+            out.append(Finding("W6", "W", rel, hit.line, "style:%s#%s" % (hit.rule, hit.key),
+                               msg))
+    return out
+
+
 def run_rules(paper: Paper, root: Optional[str] = None) -> List[Finding]:
     findings: List[Finding] = []
     findings.extend(paper.anomalies)
@@ -1604,7 +1663,8 @@ def report(findings: List[Finding], summary: Optional[BuildSummary],
            registry_path: Optional[str], statements: int) -> int:
     """Print the findings and return the exit code."""
     violations = [f for f in findings if f.severity == "V"]
-    warnings = [f for f in findings if f.severity == "W"]
+    warnings = [f for f in findings if f.severity == "W" and f.kind not in NON_BLOCKING_KINDS]
+    style = [f for f in findings if f.kind in NON_BLOCKING_KINDS]
 
     print("Parsed %d theorem-like statements." % statements)
     print("")
@@ -1620,11 +1680,22 @@ def report(findings: List[Finding], summary: Optional[BuildSummary],
     if not warnings:
         print("  none")
     print("")
+    if style:
+        print_style(style)
     if summary is not None:
         print(summary.render())
     if registry_path:
         print("Registry written: %s" % registry_path)
     return len(violations)
+
+
+def print_style(style: List[Finding]) -> None:
+    print("STYLE (%d; warnings only, never blocking)" % len(style))
+    for f in style:
+        print("  " + f.render())
+    if not style:
+        print("  none")
+    print("")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1649,6 +1720,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "the nearest .claude/academy.json at or above --root)")
     parser.add_argument("--defaults", action="store_true",
                         help="ignore any academy.json and use the built-in vocabulary")
+    style_group = parser.add_mutually_exclusive_group()
+    style_group.add_argument("--style", action="store_true",
+                             help="print only the W6 style findings (no registry, no "
+                                  "build summary); exit 0 unless the paper cannot be read")
+    style_group.add_argument("--no-style", action="store_true",
+                             help="skip the W6 style table")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -1671,6 +1748,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("I/O ERROR: %s" % exc, file=sys.stderr)
         return 2
 
+    if args.style:
+        style = rule_style(paper, root)
+        print("Parsed %d theorem-like statements." % len(paper.statements))
+        print("")
+        print_style(style)
+        return 0
+
     findings = run_rules(paper, root)
     summary = None if args.no_log else summarise_build(root)
 
@@ -1678,11 +1762,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.no_registry:
         registry_path = os.path.join(root, args.registry.replace("/", os.sep))
         write_registry(paper, registry_path, findings)
+    if not args.no_style:
+        findings = findings + rule_style(paper, root)
 
     violations = report(findings, summary, registry_path, len(paper.statements))
     if summary is not None:
         violations += summary.errors + summary.undefined + summary.qq + len(summary.corrupted)
-    warnings = sum(1 for f in findings if f.severity == "W")
+    warnings = sum(1 for f in findings
+                   if f.severity == "W" and f.kind not in NON_BLOCKING_KINDS)
     if violations:
         return 1
     if args.strict and warnings:

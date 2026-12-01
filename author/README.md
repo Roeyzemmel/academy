@@ -74,6 +74,21 @@ confirms; every statement hash ignores the marks (`draft-colours.md`).
 
 `/author:presync` also builds a coloured-diff PDF against the last shared version (`scripts/paper_diff.py`, latexdiff; needs `latexdiff` and `latexmk`, base: `author.diff.base` or the newest `shared-*` / `round-*` / `submitted-*` tag).
 
+The checker, `scripts/check_paper.py`, is the paper's mechanical gate. Its rules: R1
+(nothing established rests on an unestablished level; W1 for a definition on a sketched
+one), R2/W2 (an established result without proof or citation), R3/W3 (an unlabelled
+statement), R4 (a duplicate label), W4 (a label prefix outside `author.labels.prefixes`,
+opt-in), R5 (a dependency cycle), R6 (an undefined reference), R7 (a clipped margin note in
+the built PDF), W5/R8 (reword marks, #137) and **W6** (#141): the style pattern table
+`references/style-patterns.md` (the mechanical rows of `writing-style.md`: SymbolStart,
+LongSentence, TwoInferences, WeTense, FutureTense, ImpersonalVoice, OffListConnective,
+ItFollows, NoObviousReason, JustifyByIndeed, IndeedComma), plus a paper's own rows under
+`## Style patterns` in its `.claude/rules/style.md`, run over each section's prose
+(`scripts/tex2prose.py`). W6 findings are warnings only: they enter the gate's baseline,
+and neither `--strict` nor a gate fails on them; one in statement text is reported, never
+fixed by a script. `check_paper.py --style` prints only them. The trial that chose the rows
+is `docs/style-table-trial.md`.
+
 Scripts and formats: `references/scripts.md`, `references/formats.md`; what the Author
 delegates to the Expert and the Scientist: `references/delegation.md`; tex mechanics and
 colours: `skills/paper-method/references/editing-tex.md`, `draft-colours.md`. Tests:

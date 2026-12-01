@@ -398,6 +398,11 @@ SW08's way (the human, 2026-11-14; earlier: "Way too much discussion").
   paragraph (rule 6).
 - **One voice** (`aesthetic-vision`, item 7): consistent tense, person, terminology and
   level of formality across sections written at different times by different hands.
+- **The mechanical part** of these rules and of rules 7 and 9 (a sentence that begins with
+  a symbol, long sentences, two inferences in one, tense, person, connectives) is the
+  Author plugin's pattern table, `author/references/style-patterns.md`, each row citing its
+  line here; `check_paper.py` reports its hits as warnings (W6), never blocking. A paper
+  adds rows in its own style file.
 
 ## 12. The paper as a whole
 

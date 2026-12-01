@@ -1,9 +1,0 @@
-# Source: academy academy/references/writing-style.md at bf05016 (branch 2026-11-28/style-rulings/human), line 438:
-#   "one inference per sentence"
-# Class (b). Two or more inferential connectives in one sentence.
-extends: occurrence
-message: "Two inferences in one sentence (two of hence/thus/therefore/so that ...): split it (guide rule 11)."
-level: suggestion
-scope: sentence
-max: 1
-token: '(?i)\b(?:hence|thus|therefore|consequently|whence)\b|, so\b'

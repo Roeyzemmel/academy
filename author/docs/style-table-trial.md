@@ -1,4 +1,18 @@
-# Vale trial on the paper (issue #141, phase 0)
+# The style table's trial (issue #141, phase 0)
+
+This is the trial's report, kept below, verbatim but for its heading levels. It chose
+route (ii): the pattern table `references/style-patterns.md`, read by `check_paper.py`
+(rule W6), with the extractor `scripts/tex2prose.py`; Vale was not adopted, and
+ColonJustification was dropped (47% precision). The trial's working files (the Vale rule
+files, `tex2prose.py` as first written, `measure.py`, `regex_table.py`, `sample.py`,
+`judgements.tsv`, `fixtures/positives.tex`, `run.sh`) are in the academy's history at
+commit 102aafc, folder `author/vale-trial/`; the positives are now
+`tests/test_style_patterns.py`. Line numbers of `writing-style.md` below are those of the
+commit the trial read (bf05016); the table cites the current lines.
+
+---
+
+## Vale trial on the paper (issue #141, phase 0)
 
 Date 2026-12-01. Scope, per the human's rulings of the day: only two rule classes,
 **(a)** no sentence begins with a symbol, and **(b)** connectives and voice. Findings
@@ -9,7 +23,7 @@ Date 2026-12-01. Scope, per the human's rulings of the day: only two rule classe
 `check_paper --style`, with warnings only. Do not adopt Vale for these two classes.
 The reasons are in "Recommendation" below.
 
-## Setup
+### Setup
 
 - **Vale 3.13.1**, the linux 64-bit release tarball. Its SHA-256 (`99bd899f…a2db33df6`)
   matched the release's `checksums.txt`. The binary is not committed.
@@ -33,7 +47,7 @@ The reasons are in "Recommendation" below.
   The context column of `findings.tsv` lets each one be re-read. Two runs gave identical
   findings.
 
-## Input route: the extractor, not native `.tex`
+### Input route: the extractor, not native `.tex`
 
 Settled by experiment, with the same 12 rules on the same three files.
 
@@ -79,7 +93,7 @@ Settled by experiment, with the same 12 rules on the same three files.
        Before this fix, Vale had also missed 8 of the 17 two-inference sentences in the
        flat-structures section.
 
-## Per rule
+### Per rule
 
 The two current files are `flat@main` and `markings@main`; `flat@57b3e21` is the
 pre-audit text.
@@ -159,7 +173,7 @@ Notes on the judgements:
 catch them: notation clashes, statement count, proof length, structure, and the wording
 batch's "which" ambiguities.
 
-## How many of the two classes' rules can be mechanised
+### How many of the two classes' rules can be mechanised
 
 In the style sources the two classes hold 12 rule statements: guide rule 11 (lines
 438-447), rule 7 (336-339) and rule 9 (370-372). The paper's `style.md` adds none.
@@ -181,7 +195,7 @@ In the style sources the two classes hold 12 rule statements: guide rule 11 (lin
 
 That gives 4 mechanisable, 6 by proxy and 2 judgement.
 
-## What Vale adds over a ~30-line regex table in `check_paper`
+### What Vale adds over a ~30-line regex table in `check_paper`
 
 Measured with `regex_table.py`: the same 12 patterns in Python, over the same extracted
 prose, with a naive sentence splitter.
@@ -206,7 +220,7 @@ prose, with a naive sentence splitter.
   capitalisation) belongs to the terminology class. That class was excluded today, and a
   substitution table is also a regex table.
 
-## Recommendation
+### Recommendation
 
 **(ii), a mini pattern table in `style.md` read by `check_paper --style`.** Reasons:
 
@@ -234,7 +248,7 @@ Proposed rows for phase 1:
 | OffListConnective, NoObviousReason, ItFollows, WeTense, FutureTense, ImpersonalVoice, JustifyByIndeed, IndeedComma | warning, cheap and quiet |
 | ColonJustification | dropped, or kept only as an aid for a reviewer who reads it (47% precision) |
 
-## What phase 1 would cost
+### What phase 1 would cost
 
 - **Route (ii), recommended: about half a day.**
   - Fold `tex2prose.py` into the Author scripts. `check_paper.py` already has
@@ -253,7 +267,7 @@ Proposed rows for phase 1:
 - **Route (iii), drop:** nothing to do. The audit's sentence-start item would then
   remain a manual scan.
 
-## Files
+### Files
 
 | File | Contents |
 |---|---|
