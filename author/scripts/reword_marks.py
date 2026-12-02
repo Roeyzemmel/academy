@@ -30,7 +30,9 @@ For every claim of kind ``stale`` (``registry.core.stale.find``):
    ``array``/``tabular``-like environment) or of a structural token is reported as not
    marked; the others are marked. A struck unit that holds a macro, a formula or a group
    is boxed, ``\\mbox{...}`` (``soul``'s ``\\st`` cannot rebuild ``\\cref`` or
-   ``\\textbf`` even inside braces; it takes a box as one unit).
+   ``\\textbf`` even inside braces; it takes a box as one unit). A reference in struck
+   words is written as its label, ``\\texttt{X}`` (#150: the label may be gone, and a
+   live ``\\cref`` would render ``??``); ``check_paper`` ignores references there.
 4. The marked environment must strip back to the current text (the same hash), or
    nothing is written.
 
@@ -303,13 +305,40 @@ def atoms(text):
     return out
 
 
+#: the reference commands a struck unit shows as label text (#150): the reviewed text may
+#: name a label that no longer exists, which would render "??" and trip check_paper's R6
+RE_STRUCK_RANGE = re.compile(r"\\[cC]refrange\*?\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+RE_STRUCK_REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref|Autoref|pageref|cpageref|Cpageref"
+                           r"|nameref|namecref|nameCref|labelcref)(?![A-Za-z@])\*?\s*\{([^{}]*)\}")
+_TT_ESCAPES = {"_": "\\_", "&": "\\&", "#": "\\#", "%": "\\%", "$": "\\$",
+               "~": "\\textasciitilde{}", "^": "\\textasciicircum{}", "\\": "/"}
+
+
+def _label_text(label):
+    return "\\texttt{%s}" % "".join(_TT_ESCAPES.get(c, c) for c in label.strip())
+
+
+def neutral_refs(text):
+    """``text`` with every reference written as its label in typewriter (``\\cref{X}`` ->
+    ``\\texttt{X}``, ``\\eqref{X}`` -> ``(\\texttt{X})``, a range as both ends), so
+    struck words never point at a label (#150). Statement hashes ignore ``\\Struck``
+    content, so this moves no hash."""
+    text = RE_STRUCK_RANGE.sub(lambda m: "%s--%s" % (_label_text(m.group(1)),
+                                                     _label_text(m.group(2))), text)
+    return RE_STRUCK_REF.sub(lambda m: ("(%s)" if m.group(1) == "eqref" else "%s")
+                             % _label_text(m.group(2)), text)
+
+
 def _struck_text(units):
     """The words a ``\\Struck`` shows: a unit holding a macro, a formula or a group is
     boxed (``\\mbox{...}``), since ``soul``'s ``\\st`` fails to rebuild ``\\cref``,
     ``\\textbf`` or ``\\{`` in math even inside braces (pdflatex, 2026-11-27) and takes a
-    box as one unit."""
-    return " ".join("\\mbox{%s}" % u.text if any(c in u.text for c in "\\${") else u.text
-                    for u in units)
+    box as one unit. References are label text (``neutral_refs``, #150)."""
+    out = []
+    for u in units:
+        t = neutral_refs(u.text)
+        out.append("\\mbox{%s}" % t if any(c in t for c in "\\${") else t)
+    return " ".join(out)
 
 
 def mark(old, new):

@@ -432,6 +432,21 @@ class RewordMarkRules(unittest.TestCase):
     def stale(self, *labels):
         return {lab: {"status": "proved", "pass": "2026-11-01-T-0001"} for lab in labels}
 
+    def test_a_reference_inside_struck_words_is_no_r6(self):
+        # #150: struck words are the reviewed text; a label they name may be gone. A
+        # reference there is not a reference of the paper (R6 ignores it); outside, it is
+        self.BODY = ("\\begin{prop}\\label{prop:a}\nA \\Struck{\\mbox{\\cref{prop:gone}}} "
+                     "\\Reworded{\\cref{lem:b}} and \\cref{lem:none}.\n\\end{prop}\n"
+                     "\\begin{proof}\nOk \\Struck{by \\ref{eq:gone}}.\n\\end{proof}\n"
+                     "\\begin{lem}\\label{lem:b}\nPlain.\n\\end{lem}\n")
+        _root, paper = self.paper()
+        got = cp.rule_undefined_refs(paper)
+        self.assertEqual([f.message for f in got], ["reference to undefined label lem:none"])
+        uses = paper.by_label["prop:a"].uses
+        self.assertIn("lem:b", uses)
+        self.assertNotIn("prop:gone", uses)
+        self.assertNotIn("eq:gone", uses)
+
     def test_marks_on_a_stale_claim_pass_and_a_stale_claim_without_them_warns(self):
         root, paper = self.paper()
         got = cp.rule_reword_marks(paper, root, stale=self.stale("prop:a", "lem:b"))

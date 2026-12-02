@@ -68,6 +68,27 @@ class Units(unittest.TestCase):
                       "\\Reworded{\\emph{the new map} \\cite[Thm 4]{K}.}", marked)
         self.assertEqual(rm.hash_of(marked), rm.hash_of(new))
 
+    def test_references_in_struck_words_are_label_text_not_live_refs(self):
+        # #150: a removed \cref{X} whose label is gone rendered ?? inside \Struck and
+        # made R6 block the strict gate; struck references are written as label text
+        old = ("\\begin{rmk}\\label{r}\nBy \\cref{prop:gone} and \\eqref{eq:a_1} and "
+               "\\Cref{a,b} it holds.\n\\end{rmk}")
+        new = "\\begin{rmk}\\label{r}\nBy \\cref{thm:kept} it holds.\n\\end{rmk}"
+        marked, rep = rm.mark(old, new)
+        struck = marked[marked.index("\\Struck{"):marked.index("\\Reworded{")]
+        for live in ("\\cref", "\\Cref", "\\eqref", "\\ref"):
+            self.assertNotIn(live, struck)
+        self.assertIn("\\texttt{prop:gone}", struck)
+        self.assertIn("(\\texttt{eq:a\\_1})", struck)
+        self.assertIn("\\texttt{a,b}", struck)
+        self.assertIn("\\Reworded{\\cref{thm:kept}}", marked)     # the current text keeps it
+        self.assertEqual(rm.hash_of(marked), rm.hash_of(new))
+        self.assertEqual(rm.strip_in_place(marked), new)
+        # and the paper checker finds no reference to an undefined label in it
+        import check_paper as cp
+        refs, _cites = cp._collect_refs(marked)
+        self.assertEqual(refs, ["thm:kept"])
+
     def test_structure_is_never_wrapped(self):
         old = ("\\begin{lem}[Old title]\\label{l}\nA.\n\\begin{enumerate}[label=(a)]\n"
                "\\item x\n\\end{enumerate}\n% a comment\n\\end{lem}")

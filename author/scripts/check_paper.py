@@ -540,10 +540,31 @@ def _heading_at(headings: Sequence[Tuple[int, str, str]], offset: int,
     return section, subsection
 
 
+def _blank_struck(text: str) -> str:
+    """``text`` with every ``\\Struck{...}`` (the reword marks' removed words, #137)
+    blanked to spaces, newlines kept: those words are the reviewed text, and a label
+    they name may be gone, so a reference there is not one of the paper's (#150)."""
+    if "\\Struck" not in text:
+        return text
+    out, i = [], 0
+    while True:
+        m = _ac.RE_REWORD_MARK.search(text, i)
+        while m is not None and m.group(1) != "Struck":
+            m = _ac.RE_REWORD_MARK.search(text, m.end())
+        end = _ac.tex_group_end(text, m.end()) if m else None
+        if m is None or end is None:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:m.start()])
+        out.append("".join(c if c == "\n" else " " for c in text[m.start():end + 1]))
+        i = end + 1
+
+
 def _collect_refs(fragment: str) -> Tuple[List[str], List[str]]:
-    """All labels referenced in a fragment, and all citation keys with pinpoints."""
+    """All labels referenced in a fragment (outside struck words, #150), and all
+    citation keys with pinpoints."""
     labels: List[str] = []
-    for m in RE_REF.finditer(fragment):
+    for m in RE_REF.finditer(_blank_struck(fragment)):
         for part in m.group(2).split(","):
             part = part.strip()
             if part:
@@ -671,7 +692,7 @@ def parse_file(path: str, relpath: str, default_section: str) -> Tuple[
     # the last statement that began at or before the reference)
     starts = [(s.line, s.label) for s in statements]
     ref_uses: List[RefUse] = []
-    for m in RE_REF.finditer(text):
+    for m in RE_REF.finditer(_blank_struck(text)):
         line = index.line(m.start())
         owner = "-"
         for sline, slabel in starts:
