@@ -1890,6 +1890,47 @@ class AmendTableTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class RewordOnAmendBaseTests(unittest.TestCase):
+    """#149: a reword run's base pass confirmed through the amend route (A CONFIRMED with
+    add_dependency X, B an amend run) is a confirmed base: the reword table decides it as
+    the pass's own table does, not as a blind pair."""
+
+    def test_reword_on_an_amend_confirmed_base_carries_the_amend_modulo(self):
+        a, b = arec(), amrec()
+        self.assertEqual(dt.decide(a, b)["outcome"], "confirmed-modulo")
+        r = dt.decide_reword(rwrec(), a, b)
+        self.assertEqual(r["outcome"], "confirmed-modulo", r)
+        self.assertEqual(r["base_outcome"], "confirmed-modulo")
+        self.assertEqual(r["modulo"], ["paper:lem:x2"])
+        self.assertEqual(r["proposed_status"], "proved-modulo")
+        self.assertEqual([v["run_id"] for v in r["grounds"]["verdicts"]],
+                         ["rv-R", "rv-A", "rv-B"])
+        claims = ex.mcp_module("claims")
+        ok, why = claims.check_grounds("proved-modulo", r["grounds"], "def456")
+        self.assertTrue(ok, why)
+
+    def test_an_amend_base_whose_runs_list_different_modulo_is_still_confirmed(self):
+        # the incident: B, informed of X, lists X in its modulo, A does not; as a blind
+        # pair that reads settle-dependencies, and the reword ended invalid-base
+        a, b = arec(modulo="bib:AW21"), amrec(modulo="bib:AW21; paper:lem:x2")
+        own = dt.decide(a, b)
+        self.assertEqual(own["outcome"], "confirmed-modulo", own)
+        r = dt.decide_reword(rwrec(), a, b)
+        self.assertEqual(r["outcome"], "confirmed-modulo", r)
+        self.assertEqual(r["modulo"], own["modulo"])
+        self.assertNotIn("not confirmed", " ".join(r["anomalies"]))
+
+    def test_reword_on_an_amend_base_with_the_input_established_is_confirmed(self):
+        r = dt.decide(rwrec(), base=(arec(), amrec()), established=["paper:lem:x2"])
+        self.assertEqual(r["outcome"], "confirmed", r)
+        self.assertEqual(r["proposed_status"], "proved")
+
+    def test_reword_on_an_unfinished_amend_base_is_invalid(self):
+        r = dt.decide_reword(rwrec(), arec(), amrec(verdict="GAP", blocking="step 2"))
+        self.assertEqual(r["outcome"], "invalid-base", r)
+        self.assertIn("disagreement", " ".join(r["anomalies"]))
+
+
 class AmendReviewFixTests(unittest.TestCase):
     """Review fixes of the amend route (2026-11-20): a blind B's suggestion is an honest
     outcome, and a suggestion must name an existing result."""

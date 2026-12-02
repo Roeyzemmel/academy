@@ -132,6 +132,10 @@ const AR = ROOT || '<academy repo>'
 const SCRIPTS = `Scripts: reviews.py is \`py ${AR}/expert/scripts/reviews.py\`, decision_table.py is \`py ${AR}/expert/scripts/decision_table.py\`, statement.py (the Author plugin's) is \`py ${AR}/author/scripts/statement.py\`, registry.py (the base plugin's) is \`py ${AR}/academy/scripts/registry.py\` (python3 where there is no py)` +
   (ROOT ? '.\n' : '; <academy repo> is academy.root of the MCP tool workspace_get (academy.scripts.expert is the scripts folder).\n')
 const RE_PASS = /^\d{4}-\d{2}-\d{2}(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?$/
+// #146: a brief bundle lives in its own folder, <scratch>/<subject slug>-<pass>/ (reviews.py
+// bundle_path, --out-dir): two passes run side by side in one session never share one
+const slugId = (id) => String(id).replace(/[^A-Za-z0-9_.-]/g, '-').replace(/-{2,}/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'item'
+const ownBundle = (path, pass) => String(path || '').replace(/\\/g, '/').includes(`/${slugId(A.claim)}-${pass}/`)
 const RE_HASH = /^[0-9a-f]{6,}$/
 
 const PREP = {
@@ -143,7 +147,7 @@ const PREP = {
     pass_dir: { type: 'string', description: 'absolute path of the pass folder' },
     statement_hash: { type: 'string' },
     location: { type: 'string', description: 'where the statement and proof live: for a statement of a tex file, the line of `statement.py <label> --where` (file, the statement\'s lines, the proof\'s lines); else the object and its proofs/ attempt' },
-    bundle: { type: 'string', description: 'reword mode: absolute path of the bundle file; else empty' },
+    bundle: { type: 'string', description: 'reword mode: absolute path of the bundle file, as reword-brief --out-dir printed it (<scratch>/<subject slug>-<pass>/reword-bundle.md, #146); else empty' },
     ticket: { type: 'string', description: 'the ticket id, or none' },
     landed: { type: 'array', description: 'a resumed pass (#89): the run files already in the pass folder, each with the statement_hash of its frontmatter; else empty',
       items: { type: 'object', properties: { run: { type: 'string', description: 'A, B or R' }, statement_hash: { type: 'string' } }, required: ['run', 'statement_hash'] } },
@@ -358,7 +362,7 @@ const prep = await launch(STAGE('prepare', [
   A.findings ? `findings for the bundle: ${A.findings}` : '',
   '',
   MODE === 'reword'
-    ? `conclude.md section 7 steps 1-4: take the ticket, recover old.txt, check the old hash (for a reword base pass: the wording its R confirmed, #127), \`reviews.py new-pass <id> --reword-of <base pass>\` (with --base-subject when given), write the bundle with \`reviews.py reword-brief\` (no --new-file: it takes the registry's statement); when the ticket's ask says the proof changed since the base pass (a repair after a reword GAP, #147: still a reword, even with the proof rewritten), add --proof-file <the attempt it names as the proof now> and --base-proof-file <the proof the base pass reviewed, when that file exists>, both absolute paths in the claim's home. statement_hash is the NEW statement's hash, the registry engine's: \`reviews.py hash --claim ${A.claim}\` (T-0464).`
+    ? `conclude.md section 7 steps 1-4: take the ticket, recover old.txt, check the old hash (for a reword base pass: the wording its R confirmed, #127), \`reviews.py new-pass <id> --reword-of <base pass>\` (with --base-subject when given), write the bundle with \`reviews.py reword-brief ... --out-dir <the session's scratch folder>\` (no --new-file: it takes the registry's statement; --out-dir writes it to this claim's and pass's own file and prints the path, which you return as bundle: never a shared <scratch>/bundle.md, #146); when the ticket's ask says the proof changed since the base pass (a repair after a reword GAP, #147: still a reword, even with the proof rewritten), add --proof-file <the attempt it names as the proof now> and --base-proof-file <the proof the base pass reviewed, when that file exists>, both absolute paths in the claim's home. statement_hash is the NEW statement's hash, the registry engine's: \`reviews.py hash --claim ${A.claim}\` (T-0464).`
     : `conclude.md section 0: take the ticket (its budget field gates nothing: never block it for budget), pin and hash the statement with \`reviews.py hash --claim ${A.claim}\` (the registry engine's statement text, the hash claims_set_status checks; never a hand-copied extract, T-0464), open the pass (\`reviews.py new-pass\`, \`reviews.py dir\`). For a statement that lives in a tex file, location is the output line of \`statement.py <label> --where --home <that Author home>\` (the file and the line ranges of the statement and its proof): a section file is too large to read whole, and the reviewer has no shell to find the lines. Write nothing in the pass folder. ` +
       'new-pass returns the open pass of this same ticket when one is open (a rerun, #89): then list in landed the run files already in its folder (A.md, B.md) with the statement_hash of each one\'s frontmatter. ' +
       'Report the claim\'s falsifier on record (falsifier; conclude.md section 0, the sources prove.js accepts, #117): one that attacked this claim; or one recorded on a declared input, or on the parent lead or direction item, whose class or statement covers it, saying how; ' +
@@ -375,6 +379,12 @@ if (!prep || !prep.ok) {
 }
 if (!RE_PASS.test(prep.pass) || !RE_HASH.test(prep.statement_hash)) {
   throw new Error(`prepare returned a malformed pass ${JSON.stringify(prep.pass)} or hash ${JSON.stringify(prep.statement_hash)}`)
+}
+if (MODE === 'reword' && !ownBundle(prep.bundle, prep.pass)) {
+  // #146: R must read this pass's bundle; a shared path may hold another statement's
+  const why = `the reword bundle ${JSON.stringify(prep.bundle || '')} is not this pass's own file (<scratch>/${slugId(A.claim)}-${prep.pass}/, reviews.py reword-brief --out-dir): a shared bundle may be another pass's (#146)`
+  log('pass not started: ' + why)
+  return { claim: A.claim, outcome: 'not-started', pass: prep.pass, reason: why }
 }
 const ticket = prep.ticket || 'none'
 // #89: a resumed pass keeps the runs that landed on this statement; runs on another wording
@@ -662,13 +672,19 @@ if (MODE === 'reword') {
         if (!landed.has('B')) {
           const bb = await launch(STAGE('amend-brief', [
             `claim: ${A.claim}`, `pass: ${prep.pass}`, `ticket: ${ticket}`,
-            `conclude.md section 1b, "The amend run": write run B's bundle with \`reviews.py amend-brief ${A.claim} ${prep.pass} --attempt ${st.attempt || '<the claim\'s current proof attempt>'}${ticket !== 'none' ? ' --ticket ' + ticket : ''} --out <a file outside reviews/>\` ` +
-            '(the scratch folder of the home), once, and return its path; on a refusal return it verbatim and write nothing else.',
+            `conclude.md section 1b, "The amend run": write run B's bundle with \`reviews.py amend-brief ${A.claim} ${prep.pass} --attempt ${st.attempt || '<the claim\'s current proof attempt>'}${ticket !== 'none' ? ' --ticket ' + ticket : ''} --out-dir <the session's scratch folder>\` ` +
+            '(it writes the bundle to this claim\'s and pass\'s own file and prints the path, #146), once, and return that path; on a refusal return it verbatim and write nothing else.',
           ].join('\n')), { label: 'amend-brief', phase: 'Review', agentType: CHAIR, schema: BUNDLE_OUT, effort: 'low' })
           if (!bb || bb.refusal || !String(bb.bundle || '').trim()) {
             notes.push(`run B not launched: the amend bundle was not written (${bb ? bb.refusal || 'no path returned' : 'the stage returned nothing'})`)
             return { claim: A.claim, outcome: 'awaiting-amendment', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
               add_dependency: suggested, reason: 'the amend bundle could not be written: ' + (bb ? bb.refusal || 'no path' : 'stage lost') + '; rerun the ticket',
+              launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
+          }
+          if (!ownBundle(bb.bundle, prep.pass)) {
+            notes.push(`run B not launched: the amend bundle ${bb.bundle.trim()} is not this pass's own file (reviews.py amend-brief --out-dir, #146)`)
+            return { claim: A.claim, outcome: 'awaiting-amendment', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
+              add_dependency: suggested, reason: 'the amend bundle is not at its per-pass path (another pass may share it, #146); rerun the ticket',
               launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
           }
           amendBundle = bb.bundle.trim()

@@ -14,6 +14,8 @@ REAL_ROOT = bootstrap.ROOT
 SAFE = ["status", "start", "commit", "push", "ship", "checkpoint", "stack", "tickets"]
 # accept-baseline rewrites what the gate accepts, so it prompts like merge and publish
 DANGEROUS = ["merge", "publish", "accept-baseline"]
+#: the claim-keeper's one write (#132), under the plugin's and a plain install's server name
+KEEPER = ["mcp__plugin_academy_academy__claims_set_status", "mcp__academy__claims_set_status"]
 
 
 def matches(rule, command):
@@ -89,11 +91,25 @@ class ShipPermissionTests(unittest.TestCase):
 
     def test_root_rules_are_only_ship_rules(self):
         self.assertTrue(self.rules)
-        for r in self.rules:
+        ship = [r for r in self.rules if r not in KEEPER]
+        for r in ship:
             self.assertIn("ship.py", r)
             self.assertFalse(r.startswith(("Read(", "Edit(")), r)
         # absolute Bash + PowerShell, relative Bash + PowerShell (backslash and forward slash)
-        self.assertEqual(len(self.rules), 5 * len(SAFE))
+        self.assertEqual(len(ship), 5 * len(SAFE))
+
+    def test_the_claim_keepers_set_status_is_allowed_everywhere(self):
+        # #132 defect 1: auto mode's classifier denied the claim-keeper's
+        # claims_set_status on the human's quoted word. The rule names that one tool only;
+        # the server refuses it to any agent but claim-keeper, and an agent's basis human
+        # unless grounds.where names a ticket or packet holding the quote verbatim
+        # (claims.check_human_where, test_mcp)
+        for role in ("workspace", "expert", "researcher", "scientist", "author"):
+            rules = bootstrap.permission_rules(role, self.env, self.ws)
+            for r in KEEPER:
+                self.assertIn(r, rules, role)
+            self.assertFalse([r for r in rules if r.startswith("mcp__") and "claims_" in r
+                              and r not in KEEPER], role)
 
     def test_homes_do_not_get_ship_rules(self):
         for role in ("expert", "researcher", "scientist", "author"):

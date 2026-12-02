@@ -218,6 +218,33 @@ class RewordPassTests(unittest.TestCase):
                      "T-0301 thread"):
             self.assertIn(want, b)
 
+    def test_two_passes_get_two_bundle_paths(self):
+        # #146: parallel reword passes in one session shared <scratch>/bundle.md; the
+        # bundle path is per claim and pass
+        import reviews
+        scratch = self.sb.path("scratch")
+        a = reviews.bundle_path(scratch, "paper:defn:dihedral-flat-structure",
+                                "2026-11-27-2326-reword")
+        b = reviews.bundle_path(scratch, "paper:defn:gluing-model", "2026-11-27-2327-reword")
+        c = reviews.bundle_path(scratch, "paper:defn:gluing-model", "2026-11-27-2326-reword")
+        self.assertEqual(len({a, b, c}), 3)
+        self.assertIn("paper-defn-gluing-model-2026-11-27-2327-reword", b)
+        self.assertNotEqual(reviews.bundle_path(scratch, SUBJ, "p", "amend"),
+                            reviews.bundle_path(scratch, SUBJ, "p", "reword"))
+        code, name, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-0347",
+                                       "--reword-of", self.base)
+        old = self.sb.write("scratch/old.txt", OLD)
+        new = self.sb.write("scratch/new.txt", NEW)
+        code, out, err = self.run_cli("reword-brief", SUBJ, name.strip(), "--old-file", old,
+                                      "--new-file", new, "--out-dir", scratch)
+        self.assertEqual(code, 0, err)
+        path = out.strip()
+        self.assertEqual(os.path.normcase(os.path.abspath(path)),
+                         os.path.normcase(os.path.abspath(
+                             reviews.bundle_path(scratch, SUBJ, name.strip()))))
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("pass: %s" % name.strip(), fh.read())
+
     def test_the_brief_refuses_a_wrong_old_statement(self):
         code, name, err = self.run_cli("new-pass", SUBJ, "--reword-of", self.base)
         code, out, err = self.run_cli("reword-brief", SUBJ, name, "--old-text", "other",
@@ -679,6 +706,21 @@ class AmendBriefTests(unittest.TestCase):
             text = fh.read()
         self.assertIn("mode: amend", text)
         self.assertIn("proofs/lem-strip-bound/attempt-3.md", text)
+
+    def test_the_cli_writes_the_bundle_to_a_per_pass_path(self):
+        # #146: --out-dir names a file of this claim and pass, never a shared bundle.md
+        import reviews
+        scratch = self.sb.path("scratch")
+        code, out, err = fixtures.run_script(
+            "reviews.py", args=["amend-brief", SUBJ, self.PASS, "--attempt",
+                                "proofs/lem-strip-bound/attempt-3.md", "--out-dir", scratch,
+                                "--home", self.sb.lib])
+        self.assertEqual(code, 0, err)
+        path = out.strip() if isinstance(out, str) else out
+        self.assertEqual(os.path.abspath(path),
+                         os.path.abspath(reviews.bundle_path(scratch, SUBJ, self.PASS, "amend")))
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("mode: amend", fh.read())
 
     def test_refused_without_a_suggestion_or_on_a_moved_statement(self):
         import reviews

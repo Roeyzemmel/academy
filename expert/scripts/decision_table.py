@@ -1621,8 +1621,7 @@ def _decide_canon(rec_a, rec_b, established, primary, producer_role, kind_of, ba
                          "pass has one run, R)")
         return decide_reword(rec_a, ba, bb, established, primary, producer_role, kind_of,
                              notes, tags_of=tags_of)
-    if is_amend(rec_b) or is_amend(rec_a) or _suggests(rec_a, primary) \
-            or _suggests(rec_b, primary):
+    if _amend_pair(rec_a, rec_b, primary):
         res = decide_amend(rec_a, rec_b, established, primary, producer_role, kind_of,
                            tags_of=tags_of)
         _route_items(res, rec_a, rec_b, producer_role)
@@ -1637,6 +1636,14 @@ def _decide_canon(rec_a, rec_b, established, primary, producer_role, kind_of, ba
                                        r.get("verdict") or "missing"))
     _route_items(res, rec_a, rec_b, producer_role)
     return res
+
+
+def _amend_pair(rec_a, rec_b, primary=None):
+    """Whether a pass's pair goes to the amend table (``decide_amend``), not the blind
+    one: either run is an amend run, or either suggests a dependency. One test for a
+    pass's own table and for a reword run's base (#149)."""
+    return is_amend(rec_b) or is_amend(rec_a) or _suggests(rec_a, primary) \
+        or _suggests(rec_b, primary)
 
 
 def _suggests(rec, primary=None):
@@ -2148,6 +2155,11 @@ def _reword_base(res, rec_r, base_a, base_b, established, primary, producer_role
                                                                        or "?")])
             base_res = decide_reword(dict(base_a), sub[0], sub[1], established, primary,
                                      producer_role, kind_of, sub[2], tags_of, _depth + 1)
+    elif not bad and _amend_pair(base_a, base_b, primary):
+        # #149: a base confirmed through the amend route is decided by the amend table,
+        # as the pass's own table decides it (its modulo carries the added dependency)
+        base_res = decide_amend(base_a, base_b, established, primary, producer_role,
+                                kind_of, tags_of=tags_of)
     elif not bad:
         base_res = _decide(base_a, base_b, established, primary, producer_role, kind_of,
                            tags_of=tags_of)
@@ -2199,7 +2211,7 @@ def decide_reword(rec_r, base_a=None, base_b=None, established=(), primary=None,
     | CONFIRMED with ``reword_scope: exceeds`` | any | ``full-pass-needed``: no status; open a fresh blind pass (run A) on the new statement. A defensive route: rigor-reviewer.md makes ``exceeds`` a GAP, so a CONFIRMED ``exceeds`` is a malformed record (the ruling of #147 names gaps only) |
     | CONFIRMED with no ``reword_scope`` | any | ``incomplete``: relaunch R |
     | CONFIRMED, scope equivalent / weaker / covered | missing, abandoned, not CONFIRMED x2, other hash / subject / pass, shared run id, or an unchanged statement | ``invalid-base``: no status |
-    | CONFIRMED, scope equivalent / weaker / covered | CONFIRMED x2 on base_hash (modulo X) | ``confirmed`` / ``confirmed-modulo`` on X plus R's modulo: propose proved / proved-modulo; recolour as the normal table |
+    | CONFIRMED, scope equivalent / weaker / covered | CONFIRMED x2 on base_hash (modulo X; an amend pair decided by the amend table, #149) | ``confirmed`` / ``confirmed-modulo`` on X plus R's modulo: propose proved / proved-modulo; recolour as the normal table |
     | CONFIRMED, scope equivalent / weaker / covered | a reword pass this table confirms (modulo X), its R on base_hash | the same, X being that link's modulo (its own base's included) |
     """
     res = _new_result()
