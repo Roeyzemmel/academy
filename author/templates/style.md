@@ -27,7 +27,7 @@ are not restated here; the procedures are the Author plugin's
 
 ## Statements and proofs
 
-What this paper decides beyond the guide's rules on statements and proofs (rules 2-13; cite the rule each refines).
+What this paper decides beyond the guide's rules on statements and proofs (cite the rule each refines).
 
 - (none recorded yet)
 

@@ -139,7 +139,7 @@ half-proved statements."
   "Section openings may be longer"). The narrative may be longer than a sentence or two,
   but it is never a list of what each subdivision does.
 - **A long subsection is divided into subsubsections** (the human, 2026-12-02: "We should
-  consider having subsubsections in the unfolding as well"), each opening with its
+  consider having subsubsections in [a long subsection] as well"), each opening with its
   narrative (above).
 - **Appendices**: long computations and routine verifications a reader skips but a referee
   needs, general theory (rule 16), and the less trivial proofs of elementary properties the
@@ -161,8 +161,10 @@ half-proved statements."
   as we have several forward references"). A section first sets up all its objects and maps
   in one settings division: their definitions, the definitions' clauses (rule 7), and the
   identification of special classes (below). Then a division on the properties of the
-  maps; then one division per construction or theme. A forward reference, other than to
-  the background, is a sign the order is wrong.
+  maps: it holds properties of the maps set up in the settings and nothing else, each
+  proved once (the human, 2026-12-02: "properties in the morphism section should be
+  properties of the morphisms"); then one division per construction or theme. A forward
+  reference, other than to the background, is a sign the order is wrong.
 - **A special class is identified once, then inherits** (the human, 2026-12-02: once a
   special class is shown to be a case of the general one, much of its own discussion "will
   be moot and deduced from the … theory in general"). One subsubsection makes the
@@ -255,9 +257,10 @@ half-proved statements."
 
 ## 7. Definitions and their clauses
 
-- **Definitions and constructions come before their use**: before the statement that uses
-  them, not inside a proof, when they are used again. An explicit construction (a map, an
-  atlas, a decomposition) is a definition of its own, given before the claims about it.
+- **Definitions, constructions and notation come before their use**: before the
+  statement that uses them, not inside a proof, when they are used again. An explicit
+  construction (a map, an atlas, a decomposition) is a definition of its own, given
+  before the claims about it.
 - **A definition defines one notion** (the human, 2026-11-14), and the length limit of rule
   8 applies to it too. Split a definition that introduces several objects into consecutive
   definitions, with short discussion between them (SW08's way). Define a property of an
@@ -367,7 +370,8 @@ half-proved statements."
 ## 11. Inside a proof
 
 - **Every inference carries its reason**: "by Lemma 5", "since *P* is convex", "by the
-  triangle inequality". A pointer, not a paragraph.
+  triangle inequality". A pointer, not a paragraph. A second use of the same input says
+  so ("applying Lemma 5 again"; rule 16, "A repeated use says so").
 - **Open directly**: the first deduction, a construction ("Let … and define …"), the goal
   ("We need to show …") or a reduction ("It suffices to …, since …"). No restating the
   statement. A plan only for a composite proof (rule 10).
@@ -398,10 +402,11 @@ SW08's way (the human, 2026-11-14; earlier: "Way too much discussion").
   the statements as they come"). A lead-in or discussion says why the next statement is
   needed or what question it answers; it never states what the statement says. A
   statement is stated once, where it comes (rule 13). A class the text singles out later
-  gets its reason said where it is introduced. (Open, put to the human on 2026-12-02:
-  whether a division's opening narrative may still preview a result it proves, as the
-  list below allows, or falls under this bullet. Until the human rules, a writer neither
-  adds nor deletes such a preview on this ground; a reviewer reports it as a note.)
+  gets its reason said where it is introduced.
+- **An opening narrative previews, it does not restate** (the human, 2026-12-02: "N1
+  narrows R5 (Recommended)"). A division's opening narrative (rule 3) says what the
+  division studies and why, and may name its main result. It never states the content of
+  a result that is stated within the next few lines.
 - **No spoilers** (the human, 2026-11-28). No sentence says where something is proved,
   compared or discussed later when the reader does not need it at that point ("the
   properties it needs are proved where first needed …", "compared with it in one paragraph
@@ -409,9 +414,9 @@ SW08's way (the human, 2026-11-14; earlier: "Way too much discussion").
   this bullet does not override the rules that ask for them:
   - the pointer from a theorem stated in the introduction to its proof (rule 14);
   - the one-sentence-per-section outline (rule 3);
-  - a division's opening narrative (rule 3), which may preview a result the division
-    proves; only a pointer saying where something is proved is a spoiler (the human,
-    2026-11-28);
+  - a division's opening narrative (rule 3), which may name the main result the division
+    proves, within the bullet above; only a pointer saying where something is proved is
+    a spoiler (the human, 2026-11-28);
   - the plan of a composite proof or chain, placed right before it (rule 10): it names the
     steps and lemmas in order and gives the idea, and states none of their conclusions
     (the human, 2026-11-28);
@@ -541,8 +546,9 @@ would create a second statement, proof or recollection of the same thing (rule 1
   is schematic and what it does not show.
 - **Cite, or draw on the paper's examples.** A textbook-standard picture (the unfolding of a
   billiard, a polygon with its glued sides) is cited from the book or article, not redrawn
-  (the Author's PR reviews, 2026-11), unless the paper file has the paper draw its
-  constructions on its own examples (the human, 2026-11-28).
+  (the Author's PR reviews, 2026-11), unless the paper file settles otherwise (for
+  instance, has the paper draw its constructions on its own examples) (the human,
+  2026-11-28).
 - **Legible and plain**: no table and no running text inside a figure; every label legible
   at the printed width (judge the rendered page at the real width, not zoomed); several
   small panels become a grid of large ones (2x2) with bare symbols only; legible in
@@ -571,6 +577,11 @@ would create a second statement, proof or recollection of the same thing (rule 1
   cites the definitions of its letters (rule 6); a proof cites each input it uses, once; a
   verbatim quote keeps its pinpoint. Machine notes may keep provenance citations, hidden
   from the reader.
+- **A repeated use says so** (the human, 2026-12-02: "We can cite again, but explicitly
+  refer to the fact that it is another use "applying X again", "using X one 1 more
+  time""). A proof may cite the same input again, but a repeated use says so explicitly:
+  "applying X again", "using X once more". Every inference still carries its reason
+  (rule 11).
 - **Credit the original** (the human, 2026-11-14): for a result the text uses, cite the
   original with the exact theorem, as well as the source it was read in. Background and
   history get the short report below, not pinpoints. An analogue of a published result
