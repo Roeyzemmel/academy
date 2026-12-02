@@ -174,7 +174,6 @@ DEFAULT_NOTE_MACROS = ("\\Claude", "\\cl")
 #: a ``%`` comment to the end of its line (an escaped ``\%`` is a character)
 RE_TEX_COMMENT = re.compile(r"(?<!\\)%[^\n]*")
 RE_TEX_COMMENT_TYPED = re.compile(r"[ \t]*(?<!\\)%[^\n]*\n?")
-RE_TEX_LABEL = re.compile(r"\\label\s*\{[^{}]*\}")
 RE_TEX_OUTER_BEGIN = re.compile(r"^\s*\\begin\{([A-Za-z*]+)\}")
 RE_TEX_ENV_EDGE = re.compile(r"\s*(\\(?:begin|end)\{[^{}]*\})\s*")
 _MACROS = {}
@@ -197,7 +196,14 @@ def note_macros_of(cfg):
 def note_macros():
     """The note macros a statement hash ignores: :data:`DEFAULT_NOTE_MACROS` and every
     Author home's ``author.noteMacros`` in the workspace (cached per workspace file;
-    ``registry.clear_cache`` clears it). Without a workspace, the defaults."""
+    ``registry.clear_cache`` clears it). The workspace is found as everywhere else
+    (``workspace.workspace_path``: ``$ACADEMY_WORKSPACE``, else a ``workspace.json`` beside
+    or above the academy checkout).
+
+    **The hash assumes the workspace's noteMacros.** Without a workspace only the defaults
+    are known (the machine macros the academy ships; a human's macro, ``\\ada``-style, is
+    each home's own and cannot be known): a statement carrying such a note then hashes
+    differently. Hash a paper's statements where its workspace is found."""
     try:
         from . import workspace
     except ImportError:                 # loaded by path, outside the package
@@ -224,7 +230,8 @@ def clear_note_macros():
 
 
 def _skip_group(text, i, open_, close):
-    """The index after the balanced group opening at ``text[i]`` (or len(text))."""
+    """The index after the balanced group opening at ``text[i]``, or None when the group
+    never closes."""
     depth = 0
     while i < len(text):
         c = text[i]
@@ -238,7 +245,22 @@ def _skip_group(text, i, open_, close):
             if depth == 0:
                 return i + 1
         i += 1
-    return i
+    return None
+
+
+def _skip_blank(text, j):
+    """The index after the blanks at ``j``: spaces and tabs, and at most one line end
+    (TeX reads it as a space; a blank line ends the macro's arguments)."""
+    n = len(text)
+    while j < n and text[j] in " \t":
+        j += 1
+    if j < n and text[j] == "\r":
+        j += 1
+    if j < n and text[j] == "\n":
+        j += 1
+        while j < n and text[j] in " \t":
+            j += 1
+    return j
 
 
 def strip_comments(text):
@@ -246,33 +268,92 @@ def strip_comments(text):
     return RE_TEX_COMMENT.sub("", text or "")
 
 
-def strip_notes(text, macros=None, typed=False):
-    """``text`` without its ``%`` comments and without each note macro's call
-    (``\\m[opt]{arg}``, the argument's braces balanced). A macro name only matches whole
-    (``\\cl`` is not ``\\claim``); a macro with no ``{`` after it is left alone.
-    ``macros``: the note macros (default :func:`note_macros`). ``typed``: each removed
-    as it was typed in, a note with the blanks before it and a comment with its line
-    end (what the text read before they were added)."""
-    text = RE_TEX_COMMENT_TYPED.sub("", text or "") if typed else strip_comments(text)
-    for m in sorted(note_macros() if macros is None else macros, key=len, reverse=True):
-        m = m if m.startswith("\\") else "\\" + m
-        pat = re.compile(re.escape(m) + r"(?![A-Za-z@])")
-        out, pos = [], 0
-        for hit in pat.finditer(text):
-            if hit.start() < pos:
+RE_ENV_EDGE_AT = re.compile(r"\\(?:begin|end)\{")
+
+
+def note_calls(text, macros=None):
+    """``[(start, end)]`` of the note macros' calls in ``text``, left to right: ``\\m``,
+    an optional ``[opt]`` and a ``{arg}`` (braces balanced; the argument may start on the
+    next line). A macro name only matches whole (``\\cl`` is not ``\\claim``); a macro
+    with no ``{`` after it, or whose group never closes, is no call: its text stays."""
+    names = sorted({str(m).strip().lstrip("\\") for m in
+                    (note_macros() if macros is None else macros) if str(m).strip()},
+                   key=len, reverse=True)
+    if not names or not text:
+        return []
+    pat = re.compile(r"\\(?:%s)(?![A-Za-z@])" % "|".join(re.escape(n) for n in names))
+    comments = [m.span() for m in RE_TEX_COMMENT.finditer(text)]
+    out, pos = [], 0
+    for hit in pat.finditer(text):
+        if hit.start() < pos or any(a <= hit.start() < b for a, b in comments):
+            continue
+        j = _skip_blank(text, hit.end())
+        if j < len(text) and text[j] == "[":
+            k = _skip_group(text, j, "[", "]")
+            if k is None:
                 continue
-            j = hit.end()
-            while j < len(text) and text[j] in " \t":
-                j += 1
-            if j < len(text) and text[j] == "[":
-                j = _skip_group(text, j, "[", "]")
-            if j < len(text) and text[j] == "{":
-                head = text[pos:hit.start()]
-                out.append(head.rstrip(" \t") if typed else head)
-                pos = _skip_group(text, j, "{", "}")
-        out.append(text[pos:])
-        text = "".join(out)
-    return text
+            j = _skip_blank(text, k)
+        if j < len(text) and text[j] == "{":
+            k = _skip_group(text, j, "{", "}")
+            if k is None:
+                continue                # unclosed: never swallow the rest
+            out.append((hit.start(), k))
+            pos = k
+    return out
+
+
+def strip_notes(text, macros=None, typed=False):
+    """``text`` without its ``%`` comments and without the note macros' calls
+    (:func:`note_calls`). ``macros``: the note macros (default :func:`note_macros`).
+    ``typed``: each removed as it was typed in -- a comment with its line end, a note
+    with the blanks before it when what follows it is a blank, the end of the text,
+    another note or an environment's edge (so ``non \\Claude{n}trivial`` keeps its
+    blank) -- what the text read before they were added."""
+    text = text or ""
+    if not typed:
+        text = strip_comments(text)
+    calls = note_calls(text, macros)
+    if not calls:
+        return RE_TEX_COMMENT_TYPED.sub("", text) if typed else text
+    starts = {s for s, _e in calls}
+    out, pos = [], 0
+    for s, e in calls:
+        head = text[pos:s]
+        if typed and (e >= len(text) or text[e].isspace() or e in starts or
+                      RE_ENV_EDGE_AT.match(text, e)):
+            head = head.rstrip(" \t")
+        out.append(head)
+        pos = e
+    out.append(text[pos:])
+    # typed: the notes first, so a comment after a note still takes its line end with it
+    return RE_TEX_COMMENT_TYPED.sub("", "".join(out)) if typed else "".join(out)
+
+
+def own_label_spans(text):
+    """``[(start, end)]`` of the statement's own ``\\label``s in a LaTeX environment: those
+    directly in its outer environment, not inside a nested one (a list's items, an
+    equation), and not an item label (``it:``) wherever it stands. These are no wording;
+    the others (their names and places bind item verdicts, #127) are."""
+    out, depth = [], 0
+    tok = re.compile(r"\\(begin|end)\{[^{}]*\}|\\label\s*\{([^{}]*)\}")
+    for m in tok.finditer(text or ""):
+        if m.group(1) == "begin":
+            depth += 1
+        elif m.group(1) == "end":
+            depth -= 1
+        elif depth <= 1 and not m.group(2).strip().startswith("it:"):
+            out.append((m.start(), m.end()))
+    return out
+
+
+def _drop_spans(text, spans, repl=" "):
+    out, pos = [], 0
+    for s, e in spans:
+        out.append(text[pos:s])
+        out.append(repl)
+        pos = e
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def is_tex_statement(text):
@@ -287,12 +368,13 @@ def _collapse(text):
 
 def tex_statement_norm(text, macros=None):
     """What a LaTeX statement's hash covers: the text without the reword marks (#137), the
-    margin notes and ``%`` comments (:func:`strip_notes`), the ``\\label``s and the outer
+    margin notes and ``%`` comments (:func:`strip_notes`), its own ``\\label``s
+    (:func:`own_label_spans`; item labels and nested ones count) and the outer
     environment's name (``\\begin{lem}`` and ``\\begin{cor}`` read alike, as do their
     ``\\end``), whitespace collapsed. The optional title and every inner environment
     count."""
     t = strip_notes(strip_marks(text or ""), macros)
-    t = RE_TEX_LABEL.sub(" ", t)
+    t = _drop_spans(t, own_label_spans(t))
     m = RE_TEX_OUTER_BEGIN.match(t)
     if m:
         env = m.group(1)

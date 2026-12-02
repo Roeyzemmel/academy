@@ -4,14 +4,17 @@ A review pass stores the hash of the statement it read (``statement_hash``), not
 text. Where the text is needed -- the reword diff's base (``author/scripts/
 reword_marks.py``), or whether a hash stored before the hash ignored notes, comments,
 labels and the environment's name is the current statement's (``core.stale``) -- it is
-recovered from the history: every commit of any ref that touched the folder, newest first,
-read through one ``git cat-file --batch`` (trees included, so a long history costs one
-process). A version **matches** a stored hash when the hash is one of its forms
+recovered from the history: every commit that touched the folder on the checked-out
+branch (``HEAD``) and on ``origin/main`` when there is one -- not side branches, whose
+texts never were the paper's --, newest first, read through one ``git cat-file --batch``
+(trees included, so a long history costs one process). Without git, or outside a
+repository, there is no history: nothing is recovered and nothing fails. A version **matches** a stored hash when the hash is one of its forms
 (``model.statement_hash_forms``).
 
 :func:`recover` finds, for each wanted ``(label, hash)``, the newest version that matches;
-:func:`presented` the version in the last commit at or before a date (the text a pass was
-given on when none matches exactly: the presented-text fallback). Results are memoised per
+:func:`presented` the version in the last commit at or before a pass's run time, or the
+end of its day when no run time is known (the text a pass was given on when none matches
+exactly: the presented-text fallback). Results are memoised per
 process for a home whose refs have not moved.
 """
 from __future__ import annotations
@@ -38,14 +41,24 @@ class GitTexts(object):
         self._commits = None
 
     def _git(self, *args):
-        res = subprocess.run(["git", "-C", self.home] + list(args), capture_output=True)
+        try:
+            res = subprocess.run(["git", "-C", self.home] + list(args), capture_output=True)
+        except OSError:                 # no git on this machine: no history
+            return None
         if res.returncode != 0:
             return None
         return res.stdout.decode("utf-8", "replace")
 
+    def revs(self):
+        """What is searched: ``HEAD`` and ``origin/main`` when it exists."""
+        revs = ["HEAD"]
+        if self._git("rev-parse", "--verify", "-q", "refs/remotes/origin/main") is not None:
+            revs.append("refs/remotes/origin/main")
+        return revs
+
     def commits(self):
         if self._commits is None:
-            out = self._git("log", "--all", "--format=%H %ct", "--", self.subdir) or ""
+            out = self._git("log", "--format=%H %ct", *self.revs(), "--", self.subdir) or ""
             rows = []
             for ln in out.splitlines():
                 parts = ln.split()
@@ -57,10 +70,16 @@ class GitTexts(object):
     def _object(self, spec):
         """``(type, sha, bytes)`` of ``spec`` (an object name), or None when missing."""
         if self.proc is None:
-            self.proc = subprocess.Popen(["git", "-C", self.home, "cat-file", "--batch"],
-                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.proc.stdin.write((spec + "\n").encode("utf-8"))
-        self.proc.stdin.flush()
+            try:
+                self.proc = subprocess.Popen(["git", "-C", self.home, "cat-file", "--batch"],
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            except OSError:             # no git on this machine: no history
+                return None
+        try:
+            self.proc.stdin.write((spec + "\n").encode("utf-8"))
+            self.proc.stdin.flush()
+        except OSError:                 # the process died (not a repository)
+            return None
         head = self.proc.stdout.readline().decode("utf-8", "replace").split()
         if len(head) != 3:
             return None                     # "<spec> missing"
@@ -94,19 +113,24 @@ class GitTexts(object):
 
     def close(self):
         if self.proc is not None:
-            self.proc.stdin.close()
+            for pipe in (self.proc.stdin, self.proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
             self.proc.wait()
             self.proc = None
 
 
 def _refs_key(home):
-    """What the memo is keyed on: the home and the tips of all its refs."""
+    """What the memo is keyed on: the home and the tips of all its refs (None without
+    git: nothing is memoised)."""
     try:
         res = subprocess.run(["git", "-C", str(home), "show-ref", "--head"],
                              capture_output=True)
-        return (os.path.realpath(str(home)), res.stdout)
     except OSError:
         return None
+    return (os.path.realpath(str(home)), res.stdout)
 
 
 RE_LABEL = re.compile(r"\\label\{([^{}]*)\}")
@@ -179,8 +203,19 @@ def recover(home, wanted, extract, subdir="sections", ext=".tex"):
     return found
 
 
+RE_RUN_TIME = re.compile(r"^(\d{8})-?(\d{6})$")
+
+
 def day_end(date):
-    """The unix time just after the UTC day ``date`` (``YYYY-MM-DD``), or None."""
+    """The unix time just after ``date``: a run time (``YYYYMMDDHHMMSS``, a run id's
+    stamp, read as UTC) or, for a day (``YYYY-MM-DD``), the end of that UTC day; or None."""
+    m = RE_RUN_TIME.match(str(date or "").strip())
+    if m:
+        try:
+            t = datetime.datetime.strptime(m.group(1) + m.group(2), "%Y%m%d%H%M%S")
+        except ValueError:
+            return None
+        return calendar.timegm(t.timetuple()) + 1
     try:
         d = datetime.datetime.strptime(str(date)[:10], "%Y-%m-%d")
     except ValueError:
@@ -190,8 +225,9 @@ def day_end(date):
 
 def presented(home, label, date, extract, subdir="sections", ext=".tex"):
     """``{"text", "commit", "file", "time"}``: the label's environment in the last commit
-    (by committer time, any ref) at or before the end of the UTC day ``date`` that holds
-    the label, or None. The text a review pass dated ``date`` was presented with, when no
+    (by committer time, on the searched branches: :meth:`GitTexts.revs`) at or before
+    ``date`` (:func:`day_end`: a run time, else the end of a UTC day) that holds the
+    label, or None. The text a review pass dated ``date`` was presented with, when no
     version hashes exactly as it recorded."""
     until = day_end(date)
     if until is None:

@@ -79,6 +79,41 @@ class TestNormalForm(unittest.TestCase):
         self.assertNotEqual(self.h(STMT.replace("closed", "\\claim{closed}")),
                             self.h(STMT.replace("closed", "")))
 
+    def test_item_labels_and_their_places_count(self):
+        # review F1: swapping \\label{it:a} and \\label{it:b} rebinds item verdicts
+        items = ("\\begin{prop}\\label{prop:x}\nThen\n\\begin{enumerate}\n"
+                 "\\item\\label{it:a} One.\n\\item\\label{it:b} Two.\n"
+                 "\\end{enumerate}\n\\end{prop}")
+        swapped = items.replace("it:a", "it:TMP").replace("it:b", "it:a").replace(
+            "it:TMP", "it:b")
+        self.assertNotEqual(self.h(swapped), self.h(items))
+        # the statement's own labels still do not count
+        self.assertEqual(self.h(items.replace("\\label{prop:x}", "\\label{prop:y}")),
+                         self.h(items))
+        # an it: label written at the top level is kept too
+        top = STMT.replace("Every", "\\label{it:one} Every")
+        self.assertNotEqual(self.h(top), self.h(STMT.replace("Every", "\\label{it:two} Every")))
+
+    def test_an_unclosed_note_keeps_the_text(self):
+        # review F5: an unclosed note macro must not swallow the rest of the statement
+        broken = STMT.replace("closed", "\\Claude{closed")
+        self.assertNotEqual(self.h(broken), self.h(STMT.replace("closed", "open")))
+        self.assertIn("lifts", model.strip_notes(broken, ["\\Claude"]))
+        # a note whose argument starts on the next line is a note
+        self.assertEqual(self.h(STMT.replace("lifts.", "lifts. \\Claude\n  {a note}")),
+                         self.h(STMT))
+
+    def test_the_typed_in_form_keeps_a_blank_inside_a_word_gap(self):
+        # review F6: "non \\Claude{n}trivial" is not the text "nontrivial"
+        plain = "\\begin{lem}nontrivial\\end{lem}"
+        noted = "\\begin{lem}non \\Claude{n}trivial\\end{lem}"
+        self.assertFalse(model.hash_matches(noted, old_hash(plain), macros=["\\Claude"]))
+        # ... but a note typed in before a line end or another note still matches
+        self.assertTrue(model.hash_matches(
+            "\\begin{lem}\\label{l} \\Ada{a}\\Claude{b}\nBody\\end{lem}",
+            old_hash("\\begin{lem}\\label{l}\nBody\\end{lem}"),
+            macros=["\\Claude", "\\Ada"]))
+
     def test_the_marks_still_do_not_count(self):
         self.assertEqual(self.h(STMT.replace("closed", "\\Reworded{closed}\\Struck{open}")),
                          self.h(STMT))
@@ -147,6 +182,20 @@ class TestWorkspaceMacros(Homes):
         self.assertIn("\\cl", model.note_macros())          # the default machine macros
         self.assertEqual(model.statement_hash_of(STMT.replace("closed", "closed \\Ada{q}")),
                          model.statement_hash_of(STMT))
+
+    def test_without_a_workspace_the_shipped_defaults_apply(self):
+        # review F3: the set depends on the workspace; without one, the defaults
+        import os
+        saved = os.environ.pop("ACADEMY_WORKSPACE")
+        try:
+            os.environ["ACADEMY_WORKSPACE"] = str(self.tmp / "missing.json")
+            registry.clear_cache()
+            self.assertEqual(set(model.note_macros()) & set(model.DEFAULT_NOTE_MACROS),
+                             set(model.DEFAULT_NOTE_MACROS))
+        finally:
+            os.environ["ACADEMY_WORKSPACE"] = saved
+            registry.clear_cache()
+        self.assertIn("workspace", model.note_macros.__doc__)
 
     def test_the_paper_store_hashes_and_lists_the_forms(self):
         write(self.bi / "claims" / "paper" / "prop__foo.md",

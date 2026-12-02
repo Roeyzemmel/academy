@@ -444,6 +444,16 @@ def _front(path):
     return out
 
 
+def first_run(d):
+    """The earliest ``run_id`` time of a pass's runs (``YYYYMMDDHHMMSS``), or '': when the
+    statement was first presented to it."""
+    d = Path(d)
+    if not d.is_dir() or decision_table() is None:
+        return ""
+    times = [t for t in (run_time(r) for _p, r in latest_records(d).values()) if t]
+    return min(times) if times else ""
+
+
 def _when(key):
     """A :func:`pass_order` key as one sortable string: the run time, else the date."""
     return key[1] if key[1] != "~" else key[0].replace("-", "")
@@ -480,7 +490,7 @@ def evidence_verified(rec, home, own=None):
                 date = (head.get("date") or p.stem)[:10]
                 out.append({"hash": h, "pass": p.stem, "subject": head.get("subject", ""),
                             "time": (date, date.replace("-", "") + "235959", p.stem),
-                            "source": "attestation"})
+                            "source": "attestation", "first_run": ""})
             continue
         try:
             r = dt.read_record(str(p))
@@ -492,7 +502,8 @@ def evidence_verified(rec, home, own=None):
         if not RE_RUN_FILE.match(p.name) or positive(p.parent) is None:
             continue
         out.append({"hash": h, "pass": p.parent.name, "subject": str(r.get("subject") or ""),
-                    "time": pass_order(p.parent), "source": "evidence"})
+                    "time": pass_order(p.parent), "source": "evidence",
+                    "first_run": first_run(p.parent)})
     return out
 
 
@@ -518,7 +529,7 @@ def find(store, root, only=None):
     (:func:`evidence_verified`); or, for a paper statement, the text a verified hash was
     taken of (read from git, ``Store.verified_texts``) hashes as the statement now.
     ``verified``: those versions, newest first (``{"hash", "pass", "subject", "time",
-    "source"}``); ``pass`` is the newest positive pass of its own (:func:`pass_order`),
+    "source", "first_run"}``; ``first_run`` the pass's earliest run time); ``pass`` is the newest positive pass of its own (:func:`pass_order`),
     the reword base."""
     if root is None or decision_table() is None or \
             not is_registered_home(store.ns, store.home):
@@ -550,7 +561,8 @@ def _find(store, root, only):
         pos = [(k, v) for k, v in ((k, positive(p)) for k, p in enumerate(ps))
                if v is not None]
         verified = [{"hash": h, "pass": ps[k].name, "subject": "", "time": pass_order(ps[k]),
-                     "source": "pass"} for k, v in pos for h in sorted(v["hashes"])]
+                     "source": "pass", "first_run": first_run(ps[k])}
+                    for k, v in pos for h in sorted(v["hashes"])]
         verified += evidence_verified(rec, store.home, subject_dir(root, rec.qid))
         verified.sort(key=lambda v: v["time"], reverse=True)
         fields = rec.fields if isinstance(rec.fields, dict) else {}

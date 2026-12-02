@@ -10,6 +10,7 @@ the hash ignored notes, comments, labels and the environment's name is matched t
 taken of, read from the paper's git history.
 """
 import hashlib
+import os
 import re
 import subprocess
 import unittest
@@ -17,7 +18,8 @@ import unittest
 from _util import write
 from test_stale import StaleHomes
 
-from registry.core import model
+from registry.core import history, model
+from registry.profiles import fsl
 
 
 def old_hash(text):
@@ -145,6 +147,91 @@ class TestTypeChangeOnHistory(StaleHomes):
         self._write_tex()
         (it,) = self.found()
         self.assertEqual(it["pass"], "2026-11-19-T-1484")
+
+
+class TestHistory(StaleHomes):
+    """Review findings F2, F7, F8 on ``core.history``."""
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.bi)] + list(args), check=True,
+                       capture_output=True)
+
+    def commit(self, msg, date=None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        if date:
+            env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"] = date
+        subprocess.run(["git", "-C", str(self.bi), "add", "-A"], check=True,
+                       capture_output=True, env=env)
+        subprocess.run(["git", "-C", str(self.bi), "commit", "-qm", msg], check=True,
+                       capture_output=True, env=env)
+
+    def ex(self, label, text):
+        return fsl._paper_statement(None, label, [text])
+
+    def test_git_absent_is_no_history(self):
+        self.claim("lem:bar")
+        reviewed = env_of(self.tex["a.tex"], "lem:bar")
+        self.git("init", "-q")
+        self.commit("reviewed")
+        self.blind_pass("lem:bar", "2026-11-19-T-1484", old_hash(reviewed))
+        self.tex["a.tex"] = self.tex["a.tex"].replace(
+            "\\begin{lem}", "\\begin{cor}").replace("\\end{lem}", "\\end{cor}")
+        self._write_tex()
+        saved = os.environ["PATH"]
+        os.environ["PATH"] = "/nonexistent"
+        try:
+            history.clear()
+            self.assertEqual(len(self.found()), 1)          # no history: stale, no crash
+            self.assertIsNone(history.presented(self.bi, "lem:bar", "2026-11-19", self.ex))
+        finally:
+            os.environ["PATH"] = saved
+            history.clear()
+        self.assertEqual(self.found(), [])                  # with git: not stale
+
+    def test_only_this_branch_and_origin_main_are_searched(self):
+        self.claim("lem:bar")
+        self.git("init", "-q", "-b", "work")
+        self.commit("base")
+        self.git("checkout", "-qb", "side")
+        self.tex["a.tex"] = self.tex["a.tex"].replace("Bar holds.", "Bar holds twice.")
+        self._write_tex()
+        self.commit("side")
+        side_env = env_of(self.tex["a.tex"], "lem:bar")
+        side = subprocess.run(["git", "-C", str(self.bi), "rev-parse", "HEAD"],
+                              capture_output=True).stdout.decode().strip()
+        self.git("checkout", "-q", "work")
+        self.tex["a.tex"] = self.tex["a.tex"].replace("Bar holds twice.", "Bar holds.")
+        self._write_tex()
+        h = old_hash(side_env)
+        self.assertEqual(history.recover(self.bi, {"lem:bar": {h}}, self.ex), {})
+        self.git("update-ref", "refs/remotes/origin/main", side)
+        history.clear()
+        got = history.recover(self.bi, {"lem:bar": {h}}, self.ex)
+        self.assertEqual(got["lem:bar"][h]["commit"], side)
+
+    def test_presented_uses_the_run_time_when_known(self):
+        self.claim("lem:bar")
+        self.git("init", "-q")
+        self.commit("c1", "2026-11-05T08:00:00Z")
+        self.tex["a.tex"] = self.tex["a.tex"].replace("Bar holds.", "Bar holds v2.")
+        self._write_tex()
+        self.commit("c2", "2026-11-05T12:00:00Z")
+        self.assertIn("v2", history.presented(self.bi, "lem:bar", "2026-11-05", self.ex)["text"])
+        r = history.presented(self.bi, "lem:bar", "20261105093000", self.ex)
+        self.assertNotIn("v2", r["text"])
+        self.assertIn("Bar holds.", r["text"])
+
+    def test_close_closes_the_pipes(self):
+        self.git("init", "-q")
+        self.commit("c1")
+        g = history.GitTexts(self.bi)
+        tsha, _tree = g.tree(g.commits()[0][0])
+        self.assertTrue(tsha)
+        proc = g.proc
+        g.close()
+        self.assertTrue(proc.stdout.closed)
+        self.assertTrue(proc.stdin.closed)
 
 
 if __name__ == "__main__":

@@ -359,18 +359,22 @@ def _struck_text(units):
 RE_OUTER_ENV = re.compile(r"^\\(begin|end)\{[^{}]*\}")
 
 
-def wording(units, macros=None):
+def wording(units, macros=None, text=None):
     """``units`` keyed by their wording (the human's ruling of 2026-12-02, "comments do not
     count", as the statement hash reads them): a margin note (``macros``, default the
     engine's ``note_macros``), a ``%`` comment and a ``\\label`` are no wording -- such a
     unit is ``ignored`` and left out of the diff --, a note inside a unit is dropped from
     its key, and the outer environment's ``\\begin``/``\\end`` read without its name
-    (``lem`` -> ``cor`` is no change). Returns the units kept, in order."""
+    (``lem`` -> ``cor`` is no change). Only the statement's own labels are ignored
+    (``model.own_label_spans`` of ``text``): an item label binds item verdicts. Returns
+    the units kept, in order."""
     model = engine()["model"]
     macros = model.note_macros() if macros is None else macros
+    own = {s for s, _e in model.own_label_spans(text)} if text is not None else None
     for i, u in enumerate(units):
         u.index = i
-        if u.text.lstrip().startswith("%") or u.text.startswith("\\label"):
+        if u.text.lstrip().startswith("%") or (
+                u.text.startswith("\\label") and (own is None or u.start in own)):
             u.ignored = True
             continue
         key = " ".join(model.strip_notes(u.text, macros).split())
@@ -390,7 +394,7 @@ def mark(old, new, macros=None):
     environment's name are no change (:func:`wording`); a changed run of words is never
     wrapped across a label or a comment."""
     full_b = atoms(new)
-    a, b = wording(atoms(old), macros), wording(full_b, macros)
+    a, b = wording(atoms(old), macros, old), wording(full_b, macros, new)
     sm = difflib.SequenceMatcher(None, [x.key for x in a], [x.key for x in b],
                                  autojunk=False)
     wraps, inserts = [], []          # (start, end); (pos, text)
@@ -501,25 +505,37 @@ def _pass_date(v):
     return None
 
 
+def _presented_until(v):
+    """When the verified pass ``v`` was given its text: its first run's time when that
+    run is of the pass's own day (a run id of another day is not trusted), else the pass's
+    day (its end)."""
+    date = _pass_date(v)
+    run = str(v.get("first_run") or "")
+    if date and len(run) == 14 and run.isdigit() and run[:8] == date.replace("-", ""):
+        return run
+    return date
+
+
 def base_text(home, label, verified, found):
     """The reword diff's base (the human's ruling of 2026-12-02): the newest verified
     version (``verified``, newest first) whose text the history holds exactly
     (``found``: :func:`recover`'s for this label), ``kind`` ``exact``; else, the text
     the newest verified pass was presented with -- the statement's environment in the
-    last commit at or before the pass's date (``core.history.presented``), ``kind``
-    ``presented``. ``{"kind", "pass", "hash", "text", "commit", "file", "date"}`` or
-    None."""
+    last commit at or before the pass's first run, else the end of its day
+    (:func:`_presented_until`, ``core.history.presented``), ``kind`` ``presented``.
+    ``{"kind", "pass", "hash", "text", "commit", "file", "date", "until"}`` or None."""
     for v in verified:
         got = (found or {}).get(v["hash"])
         if got:
             return dict(got, kind="exact", pass_=v["pass"], hash=v["hash"],
-                        date=_pass_date(v))
+                        date=_pass_date(v), until=None)
     hist = engine()["history"]
     for v in verified:
-        date = _pass_date(v)
-        got = hist.presented(home, label, date, _extract) if date else None
+        until = _presented_until(v)
+        got = hist.presented(home, label, until, _extract) if until else None
         if got:
-            return dict(got, kind="presented", pass_=v["pass"], hash=v["hash"], date=date)
+            return dict(got, kind="presented", pass_=v["pass"], hash=v["hash"],
+                        date=_pass_date(v), until=until)
     return None
 
 
@@ -687,7 +703,8 @@ def plan(home, library=None, labels=None):
             continue
         row["recovered"] = {"commit": rec["commit"], "file": rec["file"]}
         row["base"] = {"kind": rec["kind"], "pass": rec["pass_"], "hash": rec["hash"],
-                       "commit": rec["commit"], "file": rec["file"], "date": rec["date"]}
+                       "commit": rec["commit"], "file": rec["file"], "date": rec["date"],
+                       "until": rec["until"]}
         macros = sorted(set(engine()["model"].note_macros()) |
                         set(engine()["model"].note_macros_of(cfg_of(home))))
         row["word_diff"] = word_diff(engine()["model"].strip_notes(rec["text"], macros),
@@ -842,9 +859,10 @@ def render(result, applied=False):
                 r["recovered"]["file"], r["recovered"]["commit"][:12]))
             if base.get("kind") == "presented":
                 lines.append("base: presented text at %s (no exact hash match): the last "
-                             "commit by %s, the date of the verified pass %s (hash %s)"
-                             % (base["commit"][:12], base["date"], base["pass"],
-                                base["hash"]))
+                             "commit by %s (%s of the verified pass %s, hash %s)"
+                             % (base["commit"][:12], base["until"],
+                                "the first run" if base["until"] != base["date"]
+                                else "the date", base["pass"], base["hash"]))
             elif base:
                 lines.append("base: verified text of pass %s (hash %s)"
                              % (base["pass"], base["hash"]))
