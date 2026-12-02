@@ -25,6 +25,10 @@ export const meta = {
 // attempt declares its dependencies in its frontmatter; a complete attempt without them, or
 // with an input its Inputs section names left out, is not complete, and the verify ticket
 // names them (refs and ask).
+// #127 phase 3d (the step form; the human's decisions of 2026-12-02): a stepped attempt's outcome
+// is read from the step parse (registry.py steps --json --prove, through the clerk), a GAP step's
+// falsifier attacks that step as a conjecture, D4 (b) is enforced (a repair after an unpinned GAP,
+// a composite proof), and the input rows name the steps and items using each input.
 
 const A = args || {}
 
@@ -146,7 +150,10 @@ const STATE = { type: 'object', properties: {
   statement_hash: { type: 'string', description: 'the claim\'s statement hash now, the registry engine\'s (reviews.py hash --claim <id>)' },
   falsifier_statement_hash: { type: 'string', description: 'the statement hash the falsifier attacked, read first from a lab claim\'s frontmatter falsifies: entry <ns:id>@<hash> for this claim, then the "statement hash <h>" a request\'s ask names; a waiver, the hash it names; else empty' },
   falsifier_pending: { type: 'string', description: 'a falsifier on this claim filed and not back (an experiment or test ticket to the Scientist, or a falsifier request, open, accepted, in progress or blocked): its id; else empty' },
-  falsifier_pending_status: { type: 'string', description: 'that ticket\'s status; else empty' } },
+  falsifier_pending_status: { type: 'string', description: 'that ticket\'s status; else empty' },
+  // #127 phase 3d (D4 (b)): a repair after a GAP whose blocking names no step takes the step form
+  gap_verdict: { type: 'boolean', description: 'the ticket is a repair answering a GAP verdict of an Expert review of this claim (its ask, or the verify ticket it answers, names a GAP run or its blocking finding)' },
+  gap_blocking: { type: 'string', description: 'that GAP run\'s blocking line verbatim (the VERDICT block\'s blocking:, as the ask or the verify ticket quotes it); else empty' } },
   required: ['ok', 'status', 'unsettled_inputs', 'attempts', 'falsified', 'falsifier_evidence', 'repair'] }
 // #124: attack_exists is asked for, named in the stage, and not required (22 clerk runs lost to
 // 'must have required property attack_exists' in the ledger since 2026-11-14); a missing or
@@ -176,14 +183,19 @@ const OUTCOME = { type: 'object', properties: {
     text: { type: 'string', description: 'the item, verbatim' },
     class: { type: 'string', enum: ['fix-known', 'fix-unclear', 'needs-assumption', 'not-a-gap'] },
     tagged: { type: 'boolean', description: 'the class is written on the item in the file ([fix-known] ...); false when it is your reading' },
-    rests_on: { type: 'array', items: { type: 'string' }, description: 'the registry ids the item says the proof rests on, verbatim (else empty)' } },
+    rests_on: { type: 'array', items: { type: 'string' }, description: 'the registry ids the item says the proof rests on, verbatim (else empty)' },
+    step: { type: 'string', description: 'the step the item names (<1>4, <1>4.<2>2: "- [class] <1>4: ..."), verbatim; else empty' } },
     required: ['text', 'class'] } },
   template_only: { type: 'boolean', description: 'every section (Statement as attempted, Strategy, Proof, Inputs, Gaps, Why it fails) holds nothing but the template\'s comments (the prover wrote nothing)' },
   objects: { type: 'array', items: { type: 'string' }, description: 'claims the attempt names (partial results)' },
   dependencies_declared: { type: 'boolean', description: 'the frontmatter has a dependencies: key (the code decides whether an empty list declares them)' },
   dependencies: { type: 'array', items: { type: 'string' }, description: 'the frontmatter\'s dependencies: items, verbatim, in order' },
   inputs_listed: { type: 'array', items: { type: 'string' }, description: 'the registry ids and bib:<key>#<pinpoint> citations named in its "## Inputs and their status" section, verbatim' },
-  inputs_not_used: { type: 'array', items: { type: 'string' }, description: 'those of inputs_listed that the section marks as not used by the proof, verbatim (else empty)' } },
+  inputs_not_used: { type: 'array', items: { type: 'string' }, description: 'those of inputs_listed that the section marks as not used by the proof, verbatim (else empty)' },
+  // #127 phase 3d: when the step parse is read (never required: a missing one reads false)
+  form: { type: 'string', description: 'the frontmatter\'s form: field verbatim (steps), else empty' },
+  step_lines: { type: 'boolean', description: '## Proof has a line opening with a step number in bold (**<1>1.**)' },
+  run_in_labels: { type: 'boolean', description: '## Proof has two or more lines opening with a bold run-in label **Step n or **Case n' } },
   required: ['exists', 'outcome', 'gaps', 'objects', 'dependencies_declared', 'dependencies', 'inputs_listed', 'inputs_not_used'] }
 const RELATED = { type: 'object', properties: {
   related: { type: 'array', items: { type: 'object', properties: {
@@ -230,9 +242,23 @@ const WAIVER = { type: 'object', properties: { ok: { type: 'boolean' }, waived: 
   line: { type: 'string', description: 'the human\'s line, verbatim from the script' }, why: { type: 'string' } }, required: ['ok', 'waived'] }
 const INPUT_ROWS = { type: 'object', properties: { ok: { type: 'boolean' }, rows: { type: 'array', items: { type: 'object', properties: {
   id: { type: 'string' }, status: { type: 'string' }, action: { type: 'string', enum: ['none', 'link', 'verify', 'prove'] },
-  ticket: { type: 'string' }, to: { type: 'string' }, why: { type: 'string' } }, required: ['id', 'action'] } } }, required: ['ok', 'rows'] }
+  ticket: { type: 'string' }, to: { type: 'string' }, why: { type: 'string' },
+  // #127 phase 3d: with --attempt on a stepped attempt, where the input is used
+  steps: { type: 'array', items: { type: 'string' } }, items: { type: 'array', items: { type: 'string' } } }, required: ['id', 'action'] } } }, required: ['ok', 'rows'] }
 const FILED_MANY = { type: 'object', properties: { filed: { type: 'array', items: { type: 'object', properties: {
   id: { type: 'string', description: 'the input the ticket is for' }, ticket: { type: 'string' }, refusal: { type: 'string' } }, required: ['id', 'ticket'] } } }, required: ['filed'] }
+// #127 phase 3d: the step parse of a stepped attempt, as `registry.py steps --json --prove` prints
+// it (its "prove" object and the exit code: the script decides, the code checks). Nothing required.
+const STEP_FINDING = { type: 'object', properties: { step: { type: 'string' }, line: { type: 'number' }, message: { type: 'string' } } }
+const STEP_GAP = { type: 'object', properties: { step: { type: 'string' }, class: { type: 'string' }, text: { type: 'string' },
+  rests_on: { type: 'array', items: { type: 'string' } }, gap: { type: 'boolean' }, conjecture: { type: 'string' } } }
+const STEPS = { type: 'object', properties: {
+  ran: { type: 'boolean', description: 'the command ran and printed JSON' },
+  exit_code: { type: 'number', description: 'its exit code: 0 clean, 1 a violation, 2 not found' },
+  form: { type: 'string' }, stepped: { type: 'boolean' }, composite: { type: 'boolean' },
+  violations: { type: 'array', items: STEP_FINDING }, gap_steps: { type: 'array', items: { type: 'string' } },
+  gaps: { type: 'array', items: STEP_GAP } },
+  required: [] }
 const TICKETS = { type: 'object', properties: { tickets: { type: 'array', items: { type: 'object', properties: {
   id: { type: 'string' }, found: { type: 'boolean' }, to: { type: 'string' }, kind: { type: 'string' }, refs: { type: 'array', items: { type: 'string' } } },
   required: ['id', 'found'] } } }, required: ['tickets'] }
@@ -354,7 +380,8 @@ const st = await launch(STAGE('prove-state', [
   `the statement hash the falsifier attacked (falsifier_statement_hash: first a lab claim's frontmatter falsifies: ["${A.claim}@<hash>", ...] entry; then the "statement hash <h>" its request's ask names; else empty), ` +
   `any falsifier on this claim filed and not back (an experiment or test ticket to the Scientist, or a "Falsifier for ${A.claim}" request: tickets_list text ${A.claim}) with its status (falsifier_pending, falsifier_pending_status), ` +
   `whether proofs/<id>/attack.md exists (attack_exists: true or false; always return it), and whether the ticket asks for a repair (repair, polish, restyle or record an argument, or answer a negative review) rather than a first proof, with what it asks, ` +
-  `and, when its ask carries the marker "amendment for verify T-NNNN pass <pass>", that verify ticket and pass (for_verify, for_verify_pass). Write nothing else.`,
+  `and, when its ask carries the marker "amendment for verify T-NNNN pass <pass>", that verify ticket and pass (for_verify, for_verify_pass); ` +
+  'and whether it is a repair answering a GAP verdict of an Expert review of this claim (gap_verdict: its ask, or the verify ticket it answers, names a GAP run), with that run\'s blocking line verbatim (gap_blocking). Write nothing else.',
 ]), { label: 'state', phase: 'State', agentType: CLERK, schema: STATE, effort: 'low' })
 if (!st) return Object.assign(out, { outcome: 'not-started', reason: 'the state stage returned nothing' })
 if (!st.ok) return Object.assign(out, { outcome: 'not-started', reason: st.stop_reason || 'no reason given' })
@@ -398,6 +425,15 @@ if (forVerify) {
   out.for_verify = forVerify
   out.notes.push(`a repair for the verify pass of ${forVerify}${st.for_verify_pass ? ' (pass ' + st.for_verify_pass + ')' : ''}: no verify ticket is filed (run B of that pass is the second verdict)`)
 }
+// #127 phase 3d, D4 (b) (the human, 2026-12-02): a repair after a GAP whose blocking names no
+// step (an unpinned GAP) is written in the step form; so is a composite proof kept together
+// (checked on the attempt that comes back, by steps.py). A blocking line names a step when it
+// holds a step number <n>k.
+const RE_STEP_NO = /<\d+>\d+/
+const gapBlocking = String(st.gap_blocking || '').trim()
+const d4Repair = repair && st.gap_verdict === true && !RE_STEP_NO.test(gapBlocking)
+out.steps = { d4_repair: d4Repair, gap_blocking: gapBlocking || null }
+if (d4Repair) out.notes.push(`a repair after a GAP whose blocking names no step (${gapBlocking ? JSON.stringify(gapBlocking.slice(0, 160)) : 'no blocking line'}): the step form is required (D4 (b))`)
 if (/^proved$/.test(st.status) && !repair) {
   return Object.assign(out, { outcome: 'already-proved', already_proved: true,
     reason: `${A.claim} is proved and the ticket asks for no repair: nothing attempted, the ticket left as it was (rerun with mode repair, or deliver it with a result starting "already proved: ", the marker --check accepts for no attempt (#100), or cancel it)` })
@@ -565,6 +601,8 @@ const proved = await launchMax(`Prove ${A.claim} (home ${A.home}) in the attempt
   (st.attempts.length ? `Earlier attempts: ${st.attempts.join(', ')} (a repair is this new attempt; the old ones stay). ` : '') +
   (attacked ? 'Read proofs/<id>/attack.md first. ' : '') +
   (repair ? `This is a repair of a ${st.status} claim${T ? ' (ticket ' + T + ': tickets_get it)' : ''}: ${st.repair_ask || 'what the ticket asks'}. Fix exactly that in this new attempt, and make the record edits the ticket asks (the statement only if it asks). ` : '') +
+  (d4Repair ? 'The GAP this repair answers named no single step: write ## Proof in the step form, with form: steps in the frontmatter (D4 (b), the human, 2026-12-02; references/notebook-editing.md, "Proof attempts in the step form"), so the next review can pin what fails; an attempt in prose is not complete. ' : '') +
+  'A composite proof kept together (run-in Step or Case paragraphs) is written in the step form (form: steps; D4 (b)): one in prose is not complete. ' +
   modulo + ' Set no status.',
   { label: 'attempt', phase: 'Attempt', agentType: PROVER }, MODEL_STAGE)
 if (proved === null) return Object.assign(out, { outcome: 'lost', reason: 'the prover returned nothing (a limit?): nothing further launched' })
@@ -578,7 +616,9 @@ const readOutcome = label => launch(STAGE('attempt-outcome', [`Read ${p.path}: r
   'fix-unclear = no route to close it is known; needs-assumption = closing it needs a hypothesis the statement does not carry now (a new assumption in the statement itself; resting on a registered statement is not one); ' +
   'not-a-gap = the item says there is no gap ("None", "none in the argument from its stated inputs"); rests_on = the registry ids the item says the proof rests on. ' +
   'whether the frontmatter has a dependencies: key and its items verbatim, the registry ids and bib:<key>#<pinpoint> citations its "## Inputs and their status" section names, ' +
-  'and which of those the section marks as not used by the proof. Write nothing.']),
+  'and which of those the section marks as not used by the proof; for each gap item the step it names (step: "- [fix-unclear] <1>4: ..." names <1>4; else empty), ' +
+  'the frontmatter\'s form: field (form), whether ## Proof has a line opening with a bold step number such as **<1>1.** (step_lines), ' +
+  'and whether ## Proof has two or more lines opening with a bold run-in label **Step n or **Case n (run_in_labels). Write nothing.']),
   { label, phase: 'File', agentType: CLERK, schema: OUTCOME, effort: 'low' })
 // the declared dependencies: a list in the frontmatter, holding every input the Inputs section
 // names as used (one ref matches another written with or without its namespace). An empty
@@ -616,7 +656,12 @@ const normGap = g => {
   // "None." written as an item, unclassed or read (not tagged) as fix-known, is not a gap; a
   // class the prover tagged on the item stands as written (finding 6)
   if (!x.tagged && (cls === '' || cls === 'fix-known') && NONE_TEXT.test(text) && !clean(x.rests_on).length) cls = 'not-a-gap'
-  return { text, class: cls, tagged: !!x.tagged, rests_on: clean(x.rests_on) }
+  const ng = { text, class: cls, tagged: !!x.tagged, rests_on: clean(x.rests_on) }
+  // #127 phase 3d: the step a gap names, and (from the step parse) the conjecture it is
+  const step = String(x.step || '').trim()
+  if (step) ng.step = step
+  if (x.conjecture) ng.conjecture = String(x.conjecture)
+  return ng
 }
 const classify = (x, deps) => {
   const all = (x.gaps || []).map(normGap).filter(g => g.text || g.class)
@@ -663,6 +708,58 @@ if (preFix(o) && dc.gaps.length) {
 }
 const deps = dc.deps
 const depGaps = dc.gaps
+// ---- #127 phase 3d: a stepped attempt's outcome is read from the step parse --------------------
+// When the attempt declares form: steps or writes steps (or a prose attempt may owe the form: a
+// repair after an unpinned GAP, run-in Step/Case labels), one clerk stage runs registry.py steps
+// --json --prove and returns its "prove" object; the code checks it against the exit code. Its
+// violations are fix-known gaps (the attempt is incomplete), its GAP steps are the gaps with their
+// step and class (replacing the clerk's reading of those items), and the step form owed under D4 (b)
+// but not written is a fix-known gap. complete stands only on a clean parse.
+const stepGaps = []
+const stepped0 = String(o.form || '').trim() === 'steps' || o.step_lines === true
+let sv = null
+if (stepped0 || o.run_in_labels === true || d4Repair) {
+  const cmd = `py ${AR}/academy/scripts/registry.py steps ${A.claim} --attempt ${p.path} --json --prove`
+  const r = await launch(STAGE('steps', [`Run \`${cmd}\` once, from the home (python3 where there is no py), and return its exit code (exit_code) and, from the JSON it prints, ` +
+    'the fields of its "prove" object verbatim (form, stepped, composite, violations, gap_steps, gaps); ran true when it printed JSON. Fix nothing, write nothing.']),
+    { label: 'steps', phase: 'File', agentType: CLERK, schema: STEPS, effort: 'low' })
+  const code = r && typeof r.exit_code === 'number' ? r.exit_code : null
+  const viol = r && Array.isArray(r.violations) ? r.violations : []
+  const why = !r ? 'the steps stage returned nothing' : !r.ran ? 'the command printed no JSON'
+    : code === 2 ? 'the attempt or the claim was not found (exit 2)'
+    : code === null ? 'no exit code was reported'
+    : (code === 1) !== (viol.length > 0) ? `exit ${code} with ${viol.length} violation(s) reported (the code does not match the parse)` : ''
+  if (why) {
+    out.notes.push(`the step parse of ${p.path} was not read: ${why}` + (stepped0 ? ': the attempt is not complete until it is' : ''))
+    if (stepped0) stepGaps.push({ text: `the step parse could not be read (${why}): run \`${cmd}\` and fix what it reports`, class: 'fix-known', tagged: true })
+  } else {
+    sv = r
+    for (const v of viol) {
+      stepGaps.push({ text: `the step form: ${v.step ? v.step + ': ' : ''}${v.message || 'a violation'}${v.line ? ' (line ' + v.line + ')' : ''}`,
+        class: 'fix-known', tagged: true, step: v.step || '' })
+    }
+    for (const g of r.gaps || []) {
+      if (!g || !g.step) continue
+      stepGaps.push({ text: `${g.step}: ${g.text || ''}`.trim(), class: String(g.class || '').trim(), tagged: true,
+        rests_on: g.rests_on || [], step: g.step, conjecture: g.gap ? g.conjecture || '' : '' })
+    }
+    // a GAP step the parse found with no Gaps entry is a violation, already above
+  }
+  const steppedNow = sv ? !!sv.stepped : stepped0
+  const owed = d4Repair ? 'a repair after a GAP whose blocking named no step' : sv && sv.composite ? 'a composite proof kept together (run-in Step/Case labels)' : ''
+  if (owed && !steppedNow) {
+    stepGaps.push({ text: `the step form is required (D4): ${owed} is written in the step form (form: steps), and ${p.path} is prose`, class: 'fix-known', tagged: true })
+    out.notes.push(`D4 (b): ${owed}, and the attempt came back in prose: not complete`)
+  }
+  Object.assign(out.steps, { stepped: steppedNow, parsed: !!sv, composite: sv ? !!sv.composite : null,
+    violations: sv ? (sv.violations || []).length : null, gap_steps: sv ? sv.gap_steps || [] : [], d4_required: !!owed })
+}
+if (stepGaps.length) {
+  // the parse's items replace the clerk's items naming the same step; the others stay
+  const named = new Set(stepGaps.map(g => g.step).filter(Boolean))
+  const stepOf = g => { const x = typeof g === 'string' ? { text: g } : (g || {}); return String(x.step || '').trim() || ((/^\s*(?:\[[^\]]*\]\s*)?(<\d+>\d+(?:\.<\d+>\d+)*)\s*[:.]/.exec(String(x.text || '')) || [])[1] || '') }
+  o = Object.assign({}, o, { gaps: (o.gaps || []).filter(g => !named.has(stepOf(g))).concat(stepGaps) })
+}
 const gc = classify(o, deps)
 const gapText = g => (g.class ? `[${g.class}] ` : '') + g.text
 out.gaps = gc.real.map(g => g.text)
@@ -680,8 +777,8 @@ if (dropped.length) out.notes.push(`Gaps items read as no gap: ${dropped.map(g =
 // otherwise only a fix-unclear or needs-assumption gap; undeclared dependencies, fix-known gaps
 // and a dependency on unreviewed inputs never do
 const falsifierWhy = () => {
-  if (String(o.outcome || '').trim() === 'failed') return { file: true, targets: gc.real.map(gapText) }
-  if (gc.falsifying.length) return { file: true, targets: gc.falsifying.map(gapText) }
+  if (String(o.outcome || '').trim() === 'failed') return { file: true, targets: gc.real.map(gapText), gaps: gc.real }
+  if (gc.falsifying.length) return { file: true, targets: gc.falsifying.map(gapText), gaps: gc.falsifying }
   return { file: false, why: gc.real.length || depGaps.length
     ? 'no gap is fix-unclear or needs-assumption (#126): ' + (gc.blocking.length ? 'fix-known gaps only' : depGaps.length ? 'only the dependencies list is undeclared' : 'only dependencies on declared inputs')
     : 'no gap listed and the outcome is not failed (#126)' }
@@ -715,11 +812,20 @@ async function fileFalsifier() {
   const waived = await scopedWaiver()
   if (waived) { out.notes.push(`no falsifier filed: ${waived} (#126)`); out.falsifier_skipped = waived; return '' }
   const target = gl.length ? gl.join('; ') : `the attempt's outcome ${o.outcome || 'without outcome'}, no gap listed`
+  // #127 phase 3d (design 5): a GAP step is stated as the conjecture to attack (the statement's
+  // hypotheses, the step's ASSUME, the assertions of the steps it cites, then its PROVE), from
+  // the step parse; several such steps go in one falsifier, each named
+  const stepT = (fw.gaps || []).filter(g => g.step && g.conjecture)
+  const stepAsk = stepT.length
+    ? ` The attempt is in the step form: attack ${stepT.length === 1 ? 'its GAP step ' + stepT[0].step : 'each of its GAP steps ' + stepT.map(g => g.step).join(', ')} of ${p.path}, stated as ${stepT.length === 1 ? 'a conjecture' : 'conjectures'} (each names its step): ` +
+      stepT.map((g, i) => `(${i + 1}) ${oneLine(g.conjecture, 600)}`).join(' ') + '; a counterexample to one refutes that step, and says whether it refutes the claim.'
+    : ''
+  if (stepT.length) out.falsifier_steps = stepT.map(g => g.step)
   const r = await launch(`WORKFLOW STAGE file-falsifier of the academy-prove workflow (lead-researcher, workflow mode): do this only and return the structured result; launch no agent. ` +
     `Claim: ${A.claim}. Home: ${A.home}. The proof attempt ${p.path} is ${o.outcome || 'without outcome'} and ${A.claim} has no falsifier on record and none pending. ` +
     `File exactly one ticket to the Scientist instance (tickets_create from your instance: kind experiment, or test when one named example settles it; to the scientist@ instance of the workspace, workspace_get), ` +
     `title "Falsifier for ${A.claim}", ask: an experiment or test that tries to break ${A.claim} where the attempt failed (${oneLine(target, 600)}): a search over the class it quantifies over, its standard examples first, ` +
-    `reporting the bound and the class searched; the ask names the statement it attacks as "statement hash ${hashNow || '<the claim\'s statement hash>'}" and asks that the lab claim record it as falsifies: ["${A.claim}@<that hash>"]; deliverable "what it found: nothing in the class searched, or a counterexample with its certificate", refs [${A.claim}, file:<instance>/${p.path}]${T ? ', parent ' + T : ''}. ` +
+    `reporting the bound and the class searched;${stepAsk} the ask names the statement it attacks as "statement hash ${hashNow || '<the claim\'s statement hash>'}" and asks that the lab claim record it as falsifies: ["${A.claim}@<that hash>"]; deliverable "what it found: nothing in the class searched, or a counterexample with its certificate", refs [${A.claim}, file:<instance>/${p.path}]${T ? ', parent ' + T : ''}. ` +
     'Write nothing else, set no status. Return the ticket id; a refusal verbatim.',
     { label: 'file falsifier', phase: 'File', agentType: LEAD, schema: FILED, effort: 'low' })
   if (!r || !r.ticket) { out.notes.push('the falsifier was not filed: ' + (r ? r.refusal || 'no ticket id returned' : 'the stage returned nothing')); return '' }
@@ -941,7 +1047,8 @@ return await end()
 async function settleInputs(verifyTicket) {
   const ids = out.inputs_to_settle || []
   if (!ids.length) return ''
-  const r = await launch(STAGE('inputs', [`Run \`py ${AR}/researcher/scripts/prove_inputs.py inputs --claim ${A.claim} --ids ${ids.join(' ')}${A.instance ? ' --instance ' + A.instance : ''} --json\` ` +
+  const stepped = !!(out.steps && out.steps.stepped && out.steps.parsed)
+  const r = await launch(STAGE('inputs', [`Run \`py ${AR}/researcher/scripts/prove_inputs.py inputs --claim ${A.claim} --ids ${ids.join(' ')}${A.instance ? ' --instance ' + A.instance : ''}${stepped ? ' --attempt ' + p.path : ''} --json\` ` +
     '(from the home; python3 where there is no py) and return its rows verbatim as rows (ok true when it ran). Write nothing.']),
     { label: 'inputs', phase: 'File', agentType: CLERK, schema: INPUT_ROWS, effort: 'low' })
   if (!r || !r.ok) { out.notes.push('the unreviewed inputs were not looked up: no ticket filed or linked for them'); return '; inputs not looked up' }
@@ -950,11 +1057,18 @@ async function settleInputs(verifyTicket) {
   const want = rows.filter(x => (x.action === 'verify' && /^expert@/.test(x.to || '')) || (x.action === 'prove' && /^researcher@/.test(x.to || '')))
   const odd = rows.filter(x => !linked.includes(x) && !want.includes(x) && x.action !== 'none')
   if (odd.length) out.notes.push(`input rows not acted on (no ticket or receiver of the right role): ${odd.map(x => x.id + ' ' + x.action).join(', ')}`)
-  out.input_tickets = linked.map(x => ({ id: x.id, ticket: x.ticket, action: 'link' }))
+  // #127 phase 3d: a stepped attempt's row names the steps using the input and the items that
+  // stay proved-modulo it; the ticket filed for it says so
+  const where = x => {
+    const ss = (x.steps || []).filter(Boolean), is = (x.items || []).filter(Boolean)
+    return ss.length ? `; used at step${ss.length > 1 ? 's' : ''} ${ss.join(', ')}${is.length ? ` (item${is.length > 1 ? 's' : ''} ${is.join(', ')} stay proved-modulo it until it is settled)` : ''}` : ''
+  }
+  const at = x => (x.steps || []).length ? { steps: x.steps, items: x.items || [] } : {}
+  out.input_tickets = linked.map(x => Object.assign({ id: x.id, ticket: x.ticket, action: 'link' }, at(x)))
   if (want.length) {
     const spec = want.map(x => x.action === 'verify'
-      ? `- ${x.id}: tickets_create to ${x.to}, kind verify, title "Verify ${x.id}", ask "Review ${x.id}: an unreviewed input (${x.status || 'sketch'}) that the complete attempt on ${A.claim} rests on (its verify ticket ${verifyTicket})", deliverable "A verification packet with two verdicts, or one negative verdict.", refs [${x.id}, ${A.claim}]${T ? ', parent ' + T : ''}`
-      : `- ${x.id}: tickets_create to ${x.to}, kind prove, title "Prove ${x.id}", ask "Take ${x.id} to a reviewable proof: an input (${x.status || 'status unknown'}) that the complete attempt on ${A.claim} rests on (its verify ticket ${verifyTicket})", deliverable "A complete proof attempt with its verify ticket, or the gaps.", refs [${x.id}, ${A.claim}]${T ? ', parent ' + T : ''}`).join('\n')
+      ? `- ${x.id}: tickets_create to ${x.to}, kind verify, title "Verify ${x.id}", ask "Review ${x.id}: an unreviewed input (${x.status || 'sketch'}) that the complete attempt on ${A.claim} rests on (its verify ticket ${verifyTicket})${oneLine(where(x), 300)}", deliverable "A verification packet with two verdicts, or one negative verdict.", refs [${x.id}, ${A.claim}]${T ? ', parent ' + T : ''}`
+      : `- ${x.id}: tickets_create to ${x.to}, kind prove, title "Prove ${x.id}", ask "Take ${x.id} to a reviewable proof: an input (${x.status || 'status unknown'}) that the complete attempt on ${A.claim} rests on (its verify ticket ${verifyTicket})${oneLine(where(x), 300)}", deliverable "A complete proof attempt with its verify ticket, or the gaps.", refs [${x.id}, ${A.claim}]${T ? ', parent ' + T : ''}`).join('\n')
     const fr = await launch(`WORKFLOW STAGE file-inputs of the academy-prove workflow (lead-researcher, workflow mode): do this only and return the structured result; launch no agent. ` +
       `Claim: ${A.claim}. Home: ${A.home}.${A.instance ? ' File from ' + A.instance + '.' : ''} File exactly these tickets, one each, nothing else, and set no status:\n${spec}\n` +
       'Return, for each input, the ticket id; a refusal verbatim instead of an id.',
@@ -974,7 +1088,7 @@ async function settleInputs(verifyTicket) {
           out.notes.push(`ANOMALY: the ticket ${g.ticket} for the input ${g.id} is not a ${x ? x.action : '?'} ticket to ${x ? x.to : '?'} naming it`)
           continue
         }
-        out.input_tickets.push({ id: x.id, ticket: g.ticket, action: x.action })
+        out.input_tickets.push(Object.assign({ id: x.id, ticket: g.ticket, action: x.action }, at(x)))
       }
     }
   }
