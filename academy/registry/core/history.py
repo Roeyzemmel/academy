@@ -125,9 +125,10 @@ def _env_in(git, tree, label, extract, memo):
     as the engine reads the sections), or None."""
     for path, sha in tree:
         if label in _labels(git, sha, memo):
-            if (label, sha) not in memo:
-                memo[(label, sha)] = extract(label, git.blob(sha))
-            env = memo[(label, sha)]
+            key = ("env", label, sha)
+            if key not in memo:
+                memo[key] = extract(label, git.blob(sha))
+            env = memo[key]
             return (path, env) if env else None
     return None
 
