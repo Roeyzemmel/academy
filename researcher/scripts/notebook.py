@@ -37,6 +37,10 @@ Usage (from a Researcher home, or with --home):
     py notebook.py campaign-check --rounds N --agents M [--runs K --profile P] [--cloud]
                                                     validate and normalize the campaign caps
     py notebook.py attempt ID [--create] [--by WHO]  path of the next proof attempt
+    py notebook.py promote-step ID STEP [--id NEW] [--attempt PATH] [--by WHO] [--apply]
+                                                    a step of a stepped attempt becomes its
+                                                    own claim object (#127): dry run by
+                                                    default; --apply writes it
     py notebook.py journal [--date YYYY-MM-DD] [--create]
     py notebook.py scaffold HOME [--dry-run]         copy templates/notebook into a home
     py notebook.py status [--json]                   counts, attempts, reviews waiting
@@ -621,6 +625,137 @@ class Notebook(object):
                 "ref": self.ref(oid), "n": str(n), "by": by, "date": ac.today()}))
         return path, n
 
+    # -- step promotion (#127, phase 3d) ------------------------------------
+    def _attempt_file(self, oid, given=None):
+        """The attempt a promotion reads: ``given`` (relative to the cwd, then the home),
+        else the record's ``proof:``, else the newest ``proofs/<id>/attempt-<n>.md``."""
+        if given:
+            for p in (given, os.path.join(self.home, given)):
+                if os.path.isfile(p):
+                    return os.path.abspath(p)
+            raise ac.AcademyError("no attempt file %s" % given)
+        obj = self.find(oid) or {}
+        if obj.get("proof") and os.path.isfile(os.path.join(self.home, obj["proof"])):
+            return os.path.abspath(os.path.join(self.home, obj["proof"]))
+        path, n = self.attempt_path(oid)
+        if n > 1:
+            prev = os.path.join(os.path.dirname(path), "attempt-%d.md" % (n - 1))
+            if os.path.isfile(prev):
+                return os.path.abspath(prev)
+        raise ac.AcademyError("%s has no proof attempt (give --attempt)" % self.ref(oid))
+
+    def _next_id(self, prefix):
+        nums = [int(m.group(1)) for o in self.objects()
+                for m in [re.match(r"^%s-(\d+)$" % re.escape(prefix), o["id"])] if m]
+        return "%s-%d" % (prefix, max(nums + [0]) + 1)
+
+    def promote_step(self, ref, step, new_id=None, attempt=None, apply=False,
+                     by="prover"):
+        """A level-1 (or deeper) step of a stepped attempt becomes its own claim object
+        (the design of #127, sections 2.1 and 5; ``steps_ops.promote`` does the text):
+        the new object (``sketch`` with its first attempt, the step's argument; ``open``
+        with none for a GAP leaf), and the attempt with the step's body replaced by
+        ``BY <new id>`` and the new id in ``dependencies:``. An attempt still
+        ``in-progress`` is edited in place; any other is never overwritten: the change is
+        a new attempt (the record's ``proof:`` is left for the prover to move). Returns
+        the plan; writes only with ``apply``."""
+        _registry_path()
+        from registry.core import federation, steps, steps_ops
+        oid = self.bare(ref)
+        obj = self.find(oid)
+        if not obj:
+            raise ac.AcademyError("no object %s" % self.ref(oid))
+        path = self._attempt_file(oid, attempt)
+        text = rs.read_text(path) or ""
+        rel = os.path.relpath(path, self.home).replace("\\", "/")
+        hyps = items = None
+        hyp_texts, item_texts = {}, {}
+        try:
+            stc = federation.store(self.ns, self.home).structure(oid) if self.ns else None
+        except Exception:      # noqa: BLE001 -- an unreadable registry: the attempt's statement
+            stc = None
+        if stc is not None:
+            hyps, items = list(stc["hypotheses"]), list(stc["items"])
+            hyp_texts = dict(stc["hypotheses"])
+            item_texts = {k: v for k, v in (stc.get("texts") or {}).items() if v}
+        meta = ac.read_frontmatter(rs.read_text(obj["path"]) or "")[0]
+        statement = str(meta.get("statement") or "")
+        a = steps.analyse(text, rel, hyps, items)
+        if not a.steps:
+            raise ac.AcademyError("%s is not in the step form: nothing to promote" % rel)
+        if new_id:
+            nid = self.bare(new_id)
+        else:
+            m = re.match(r"^(.*?)-\d+$", oid)
+            if not m:
+                raise ac.AcademyError("give --id (no prefix in %s)" % oid)
+            nid = self._next_id(m.group(1))
+        if self.find(nid):
+            raise ac.AcademyError("%s already exists" % self.ref(nid))
+        new_ref = self.ref(nid)
+        try:
+            r = steps_ops.promote(a, text, step, new_ref, hyp_texts, item_texts, statement,
+                                  note="notebook.py promote-step, %s" % ac.today())
+        except steps_ops.PromoteError as exc:
+            raise ac.AcademyError(str(exc))
+        name = steps_ops._full(a, step) or step
+        before = {f.message for f in a.violations}
+        after = steps.analyse(r["parent"], rel, hyps, items)
+        added = [f.text(rel) for f in after.violations if f.message not in before]
+        in_place = str(a.meta.get("outcome") or "").strip() == "in-progress"
+        if in_place:
+            parent_path = path
+            parent_text = r["parent"]
+        else:
+            parent_path, n = self.attempt_path(oid)
+            parent_text = re.sub(r"(?m)^attempt:.*$", "attempt: %d" % n, r["parent"], count=1)
+            parent_text = re.sub(r"(?m)^date:.*$", "date: %s" % ac.today(), parent_text,
+                                 count=1)
+            parent_text = re.sub(r"(?m)^by:.*$", "by: %s" % by, parent_text, count=1)
+        new_attempt = None
+        nproblems = []
+        npath = os.path.join(self.paths["proofs"], self.proof_folder(nid), "attempt-1.md")
+        if r["attempt"] is not None:
+            new_attempt = (
+                "---\nobject: %s\nattempt: 1\nby: %s\ndate: %s\noutcome: in-progress\n"
+                "form: steps\ndependencies: [%s]\n---\n\n## Statement as attempted\n\n%s\n\n"
+                "## Strategy\n\nPromoted from step %s of %s (%s) by notebook.py promote-step: "
+                "the step's argument, its hypotheses renamed H1, H2, ... It is reviewed as a "
+                "proof of its own.\n\n## Proof\n\n%s\n## Inputs and their status\n\n%s\n\n"
+                "## Related statements\n\n## Gaps\n\nNone.\n"
+                % (new_ref, by, ac.today(), ", ".join(r["dependencies"]),
+                   "\n".join(r["statement_lines"]), name, self.ref(oid), rel, r["attempt"],
+                   "\n".join("- %s" % d for d in r["dependencies"]) or "None."))
+            nproblems = [f.text("attempt-1.md")
+                         for f in steps.analyse(new_attempt, "attempt-1.md").violations]
+        plan = {"claim": self.ref(oid), "step": name, "new": new_ref, "status": r["status"],
+                "statement": r["statement_lines"], "hypotheses": r["hypotheses"],
+                "dependencies": r["dependencies"], "attempt": rel,
+                "parent_file": os.path.relpath(parent_path, self.home).replace("\\", "/"),
+                "in_place": in_place,
+                "new_attempt": (os.path.relpath(npath, self.home).replace("\\", "/")
+                                if new_attempt is not None else None),
+                "problems": added + nproblems, "applied": False}
+        if not apply:
+            return plan
+        if plan["problems"]:
+            raise ac.AcademyError("not applied: " + "; ".join(plan["problems"]))
+        title = "Step %s of %s: %s" % (name, self.ref(oid), r["conclusion"][:60])
+        deps = [self.bare(d) for d in r["dependencies"] if not d.startswith("bib:")]
+        opath = self.new_object("claim", nid, title, " ".join(r["statement_lines"]),
+                                r["status"], depends_on=deps,
+                                by="promote-step of %s %s (%s)" % (self.ref(oid), name, by))
+        otext = rs.read_text(opath) or ""
+        otext = otext.replace("## Statement\n\n" + " ".join(r["statement_lines"]),
+                              "## Statement\n\n" + "\n".join(r["statement_lines"]), 1)
+        if new_attempt is not None:
+            ac.atomic_write(npath, new_attempt)
+            otext = fm_edit(otext, {"proof": plan["new_attempt"]})
+        ac.atomic_write(opath, otext)
+        ac.atomic_write(parent_path, parent_text)
+        plan.update(applied=True, object=os.path.relpath(opath, self.home).replace("\\", "/"))
+        return plan
+
     def journal_path(self, date=None, create=False):
         date = date or ac.today()
         if not ac.RE_DATE.match(date):
@@ -651,6 +786,13 @@ class Notebook(object):
                 "objects": [{"kind": k, "status": s, "count": c}
                             for (k, s), c in sorted(counts.items())],
                 "attempts": attempts, "reviews_waiting_for_B": waiting}
+
+
+def _registry_path():
+    """Put the academy's registry package (``<academy repo>/academy``) on ``sys.path``."""
+    plugin = os.path.join(ac.repo_root(), "academy")
+    if plugin not in sys.path:
+        sys.path.insert(0, plugin)
 
 
 def scaffold(home, dry_run=False):
@@ -864,6 +1006,10 @@ def main(argv=None):
     p.add_argument("--cloud", action="store_true"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("attempt"); p.add_argument("id"); p.add_argument("--create", action="store_true")
     p.add_argument("--by", default="prover")
+    p = sub.add_parser("promote-step"); p.add_argument("id"); p.add_argument("step")
+    p.add_argument("--id", dest="new_id"); p.add_argument("--attempt")
+    p.add_argument("--by", default="prover"); p.add_argument("--apply", action="store_true")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("journal"); p.add_argument("--date"); p.add_argument("--create", action="store_true")
     p = sub.add_parser("scaffold"); p.add_argument("target"); p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("status"); p.add_argument("--json", action="store_true")
@@ -934,6 +1080,26 @@ def main(argv=None):
             path, n = nb.attempt_path(args.id, args.create, args.by)
             print(path.replace("\\", "/"))
             return 0
+        if args.cmd == "promote-step":
+            plan = nb.promote_step(args.id, args.step, args.new_id, args.attempt, args.apply,
+                                   args.by)
+            if args.json:
+                print(json.dumps(plan, ensure_ascii=False, indent=1))
+            else:
+                print("%s %s of %s as %s (%s)" % ("promoted" if plan["applied"] else
+                                                  "would promote", plan["step"],
+                                                  plan["claim"], plan["new"], plan["status"]))
+                for ln in plan["statement"]:
+                    print("  " + ln)
+                print("  the attempt: %s (%s)" % (plan["parent_file"], "edited in place"
+                                                  if plan["in_place"] else "a new attempt"))
+                if plan["new_attempt"]:
+                    print("  its first attempt: %s" % plan["new_attempt"])
+                for p_ in plan["problems"]:
+                    print("  problem: " + p_)
+                if not plan["applied"]:
+                    print("(dry run: --apply writes it)")
+            return 1 if plan["problems"] else 0
         if args.cmd == "journal":
             print(nb.journal_path(args.date, args.create).replace("\\", "/"))
             return 0

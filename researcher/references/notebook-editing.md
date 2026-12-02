@@ -133,8 +133,29 @@ BY H2, <1>1, <1>2, nb:LEM-7#C4. DEF nb:DEF-2.
   `DEPTH: <why>` before them; never level 4. A body past about five lines is split or
   extracted.
 - **Never cite a step from outside its attempt**: what another proof needs is a claim
-  object first (a promoted step: `claims_new`, its body as `attempt-1.md`, and the step
-  becomes `BY ns:NEW-1`). Asides "not used in the proof" go under the attempt's notes.
+  object first (a promoted step, below). Asides "not used in the proof" go under the
+  attempt's notes.
+
+**Promoting a step** (#127, phase 3d). A step used elsewhere, or more general than its
+proof (writing-style rule 3), becomes its own claim object with
+`notebook.py promote-step <claim> <step> [--id NEW] [--attempt PATH]`: a dry run that prints
+the new statement and the files it would write; `--apply` writes them. Without `--id` the new
+id is the next free number of the claim's prefix. The new statement (one `**H<n>.**` line per
+hypothesis, then `Then ...`) takes as hypotheses, in order, the statement's hypotheses that a
+step of the promoted subtree cites (with the record's text when it is structured), the
+ASSUME / CASE of the step and of its ancestors, and the assertion of each step or item outside
+the subtree that a step inside it cites; its conclusion is what the step proves (a CASE: its
+parent's goal). The object is `sketch`, its `proof:` its `attempt-1.md`: the step's argument,
+its sub-steps moved up to level 1 and every reference to one of those hypotheses renamed to
+its `H` (`outcome: in-progress`, reviewed as a proof of its own). In the attempt the step keeps
+its assertion; its body and sub-steps give way to `BY <new id>` and the references that
+supply the new hypotheses (with a comment recording the promotion), and `dependencies:` gains
+the new id and drops what only the removed lines cited. An attempt still `in-progress` is
+edited in place; any other is never overwritten: the change is the next attempt, and moving
+the record's `proof:` to it is the prover's. A GAP leaf is promoted as an `open` object with
+no attempt, and its *Gaps* entry becomes `- [fix-known] <step>: rests on <new id>` (a
+dependency, settled by its own ticket). A QED step is never promoted, nor a step whose
+subtree holds another GAP step.
 
 **When the form is required** (the human, 2026-12-02, D4 (b)): a composite proof kept
 together (writing-style rule 5), and a repair after a GAP whose `blocking` named no single

@@ -692,5 +692,115 @@ class InboxTests(Workspace):
         self.assertIn("empty", out)
 
 
+STEPPED = """---
+object: s9:LEM-20
+attempt: 2
+by: prover
+date: 2026-12-02
+outcome: {outcome}
+form: steps
+dependencies: [s9:LEM-7, s9:LEM-8]
+---
+
+## Statement as attempted
+
+**H1.** S compact.
+**C1.** the first.
+
+## Proof
+
+**<1>1.** A setting fact.  BY H1, s9:LEM-7.
+**<1>2.** ASSUME x marked. PROVE u(x) is torsion.
+  **<2>1.** G is finite.  BY <1>1, s9:LEM-8.
+  **<2>2.** QED.  BY <2>1, <1>2.
+**<1>3.** PROVE C1.  BY <1>2.
+
+## Inputs and their status
+
+- s9:LEM-7, s9:LEM-8
+
+## Gaps
+
+None.
+"""
+
+
+class PromoteStepTests(Workspace):
+    """#127 phase 3d: notebook.py promote-step, a dry run by default."""
+
+    def setUp(self):
+        super().setUp()
+        self.nb = notebook.Notebook(self.R)
+        write(os.path.join(self.R, "objects", "claim", "LEM-20.md"),
+              record("sketch", "LEM-20", extra="proof: proofs/LEM-20/attempt-2.md\n"))
+        write(os.path.join(self.R, "objects", "claim", "LEM-21.md"), record("open", "LEM-21"))
+        self.att = os.path.join(self.R, "proofs", "LEM-20", "attempt-2.md")
+
+    def put(self, outcome="complete"):
+        write(self.att, STEPPED.format(outcome=outcome))
+
+    def test_dry_run_writes_nothing(self):
+        self.put()
+        plan = self.nb.promote_step("s9:LEM-20", "<1>2")
+        self.assertFalse(plan["applied"])
+        self.assertEqual(plan["new"], "s9:LEM-22")                 # the next free LEM number
+        self.assertEqual(plan["status"], "sketch")
+        # the ASSUME first, then the outside step it cites (steps_ops' order)
+        self.assertEqual(plan["statement"], ["**H1.** x marked", "**H2.** A setting fact",
+                                             "Then u(x) is torsion."])
+        self.assertEqual(plan["problems"], [])
+        self.assertFalse(plan["in_place"])                       # a complete attempt: a new one
+        self.assertEqual(plan["parent_file"], "proofs/LEM-20/attempt-3.md")
+        self.assertIsNone(self.nb.find("LEM-22"))
+        self.assertFalse(os.path.exists(os.path.join(self.R, "proofs", "LEM-20", "attempt-3.md")))
+        self.assertEqual(rs.read_text(self.att), STEPPED.format(outcome="complete"))
+        rc, out, _err = self.run_script("notebook.py", "promote-step", "LEM-20", "<1>2")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("would promote <1>2 of s9:LEM-20 as s9:LEM-22 (sketch)", out)
+        self.assertIn("(dry run: --apply writes it)", out)
+
+    def test_apply_on_a_complete_attempt_writes_a_new_attempt(self):
+        self.put()
+        plan = self.nb.promote_step("s9:LEM-20", "<1>2", "LEM-30", apply=True)
+        self.assertTrue(plan["applied"])
+        obj = self.nb.find("LEM-30")
+        self.assertEqual((obj["kind"], obj["status"], obj["proof"]),
+                         ("claim", "sketch", "proofs/LEM-30/attempt-1.md"))
+        otext = rs.read_text(obj["path"])
+        self.assertIn("## Statement\n\n**H1.** x marked\n**H2.** A setting fact\nThen", otext)
+        self.assertIn("depends_on: [LEM-8]", otext)
+        first = rs.read_text(os.path.join(self.R, "proofs", "LEM-30", "attempt-1.md"))
+        self.assertIn("**<1>1.** G is finite.  BY H2, s9:LEM-8.", first)
+        self.assertIn("**<1>2.** QED.  BY <1>1, H1.", first)
+        self.assertIn("dependencies: [s9:LEM-8]", first)
+        self.assertEqual(rs.read_text(self.att), STEPPED.format(outcome="complete"))  # kept
+        new = rs.read_text(os.path.join(self.R, "proofs", "LEM-20", "attempt-3.md"))
+        self.assertIn("attempt: 3", new)
+        self.assertIn("**<1>2.** ASSUME x marked. PROVE u(x) is torsion.  BY s9:LEM-30, <1>2, <1>1.", new)
+        self.assertNotIn("G is finite", new)
+        self.assertIn("dependencies: [s9:LEM-7, s9:LEM-30]", new)  # LEM-8 moved to the new claim
+        # the record's proof: is the prover's to move
+        self.assertIn("proof: proofs/LEM-20/attempt-2.md", rs.read_text(
+            os.path.join(self.R, "objects", "claim", "LEM-20.md")))
+
+    def test_an_in_progress_attempt_is_edited_in_place(self):
+        self.put("in-progress")
+        plan = self.nb.promote_step("s9:LEM-20", "<1>2", "LEM-30", apply=True)
+        self.assertTrue(plan["in_place"])
+        self.assertIn("BY s9:LEM-30", rs.read_text(self.att))
+
+    def test_refusals(self):
+        self.put()
+        for args in (("s9:LEM-20", "<1>9"), ("s9:LEM-20", "<1>2.<2>2")):    # no step; a QED
+            with self.assertRaises(ac.AcademyError):
+                self.nb.promote_step(*args)
+        with self.assertRaises(ac.AcademyError):
+            self.nb.promote_step("s9:LEM-20", "<1>2", "LEM-21")              # taken
+        write(self.att, STEPPED.format(outcome="complete").replace("form: steps\n", "")
+              .split("## Proof")[0] + "## Proof\n\nProse.\n")
+        with self.assertRaises(ac.AcademyError):
+            self.nb.promote_step("s9:LEM-20", "<1>2")                         # prose
+
+
 if __name__ == "__main__":
     unittest.main()

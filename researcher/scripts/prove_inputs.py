@@ -2,7 +2,8 @@
 """prove_inputs.py -- what the prove workflow does about an attempt's falsifier and inputs (#126).
 
     py prove_inputs.py waiver --claim NS:ID [--ticket T-NNNN] [--cowork SLUG] [--home DIR] [--json]
-    py prove_inputs.py inputs --claim NS:ID --ids ID [ID ...] [--instance researcher@x] [--json]
+    py prove_inputs.py inputs --claim NS:ID --ids ID [ID ...] [--instance researcher@x]
+                              [--attempt PATH] [--json]
 
 ``waiver`` (#126, point 4): whether the human waived falsifiers for this claim by a ruling
 scoped wider than one ticket, so a failed attempt files none. Two places hold such a ruling,
@@ -28,6 +29,11 @@ as ``[{id, status, action, ticket, to, why}]``:
 * ``verify`` -- a sketch (a proof exists, unreviewed): a verify ticket to the Expert ``to``;
 * ``prove`` -- open, conjectured or unknown: a prove ticket to the Researcher instance that
   owns its namespace (``to``).
+
+With ``--attempt`` (an attempt in the step form, #127 phase 3d) each row also carries
+``steps`` (the steps whose ``BY`` cites the input) and ``items`` (the items whose closure
+holds it, so stay proved-modulo it until it is settled); both are empty for a prose attempt
+or an input no ``BY`` line cites. The ticket filed for the input names them.
 
 Both read only (the board, the registry, the plan); the workflow files what ``inputs`` names.
 """
@@ -166,10 +172,11 @@ def waiver(claim, ticket_meta=None, cowork=None, home=None, board_path=None):
 # inputs
 # ----------------------------------------------------------------------------
 
-def plan_inputs(claim, ids, metas, status_of, instances, instance=None):
+def plan_inputs(claim, ids, metas, status_of, instances, instance=None, uses=None):
     """The rows of ``inputs`` (module docstring). ``metas`` are the board's tickets,
     ``status_of`` maps a qualified id to its registry status (None when unknown),
-    ``instances`` is workspace.json's ``instances``."""
+    ``instances`` is workspace.json's ``instances``, ``uses`` the step tree's
+    ``{input: {"steps", "items"}}`` (``steps_ops.input_uses``; None: no step columns)."""
     own_ns = _ns(claim)
     expert = next((n for n, i in sorted(instances.items()) if i.get("role") == "expert"), "")
     owner = {i.get("ns"): n for n, i in sorted(instances.items())
@@ -191,6 +198,10 @@ def plan_inputs(claim, ids, metas, status_of, instances, instance=None):
         st = str(st or "").strip().lower()
         row = {"id": qid, "status": st or "unknown", "action": "none", "ticket": "", "to": "",
                "why": ""}
+        if uses is not None:
+            hit = next((v for k, v in uses.items() if same_ref(k, qid)), None) or {}
+            row["steps"] = list(hit.get("steps") or [])
+            row["items"] = list(hit.get("items") or [])
         if st in SETTLED:
             row["why"] = "%s already" % st
             rows.append(row)
@@ -217,9 +228,7 @@ def plan_inputs(claim, ids, metas, status_of, instances, instance=None):
 
 
 def _registry_status(qid):
-    plugin = os.path.join(ac.repo_root(), "academy")
-    if plugin not in sys.path:
-        sys.path.insert(0, plugin)
+    _registry_import()
     from registry.core import federation, workspace as rws
     ns, _, name = qid.partition(":")
     info = rws.namespaces().get(ns)
@@ -228,6 +237,38 @@ def _registry_status(qid):
         return None
     rec = federation.store(ns, home).get(name)
     return rec.status if rec is not None else None
+
+
+def _registry_import():
+    plugin = os.path.join(ac.repo_root(), "academy")
+    if plugin not in sys.path:
+        sys.path.insert(0, plugin)
+
+
+def step_uses(claim, attempt_path):
+    """``steps_ops.input_uses`` of an attempt (None when it is not in the step form or
+    cannot be read), its hypotheses and items those of the claim's record when it is
+    structured, else of the attempt's own statement."""
+    _registry_import()
+    from registry.core import federation, steps, steps_ops, workspace as rws
+    text = _read(attempt_path)
+    if text is None:
+        return None
+    hyps = items = None
+    ns, _, name = str(claim).partition(":")
+    try:
+        info = rws.namespaces().get(ns)
+        home = info and info.get("home")
+        if home and os.path.isdir(str(home)):
+            s = federation.store(ns, home).structure(name)
+            if s is not None:
+                hyps, items = list(s["hypotheses"]), list(s["items"])
+    except Exception:    # noqa: BLE001 -- an unreadable registry: the attempt's statement
+        hyps = items = None
+    a = steps.analyse(text, attempt_path, hyps, items)
+    if not a.steps:
+        return None
+    return steps_ops.input_uses(a)
 
 
 def _board(ws):
@@ -248,6 +289,8 @@ def main(argv=None):
     i.add_argument("--claim", required=True)
     i.add_argument("--ids", nargs="+", required=True)
     i.add_argument("--instance")
+    i.add_argument("--attempt", help="the attempt the inputs come from: in the step form, "
+                                      "each row names the steps and items using the input")
     i.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     ws = ac.load_workspace()
@@ -259,8 +302,12 @@ def main(argv=None):
         board_path = board.get("path") if isinstance(board, dict) else board
         res = waiver(a.claim, meta, a.cowork, a.home, board_path)
     else:
+        uses = step_uses(a.claim, a.attempt) if a.attempt else None
         res = plan_inputs(a.claim, a.ids, _board(ws), _registry_status,
-                          (ws or {}).get("instances") or {}, a.instance)
+                          (ws or {}).get("instances") or {}, a.instance,
+                          uses)
+        if a.attempt and uses is None:
+            res = [dict(r, steps=[], items=[]) for r in res]
     print(json.dumps(res, indent=1) if a.json else json.dumps(res))
     return 0
 
