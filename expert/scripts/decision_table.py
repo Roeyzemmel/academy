@@ -1555,7 +1555,7 @@ def registry_items(qid):
         sv = st.structure(rid)
         if not sv:
             return None
-        return {"hash": st.statement_hash(rid),
+        return {"hash": st.statement_hash(rid), "hashes": st.statement_hash_forms(rid),
                 "items": {k: {"hash": sv["hashes"].get(k), "status": v[0],
                               "modulo": list(v[1])} for k, v in sv["items"].items()}}
     except Exception:        # an unreadable registry: decided as a whole statement
@@ -1641,7 +1641,7 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
         if g:
             g["item"] = k
             ih = ((reg or {}).get("items") or {}).get(k, {}).get("hash")
-            if ih and whole_now and run_hash == whole_now:
+            if ih and whole_now and run_hash in ((reg or {}).get("hashes") or [whole_now]):
                 g["item_hash"] = ih
             elif reg:
                 r["anomalies"].append("item %s: the statement changed since the runs (hash "

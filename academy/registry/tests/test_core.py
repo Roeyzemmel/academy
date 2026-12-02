@@ -250,6 +250,21 @@ class TestRewordGrounds(unittest.TestCase):
             self.assertFalse(ok, h)
             self.assertIn("current", " ".join(why))
 
+    def test_the_current_hash_may_be_given_in_its_forms(self):
+        # 2026-12-02: a verdict stored on the legacy form of the current statement (taken
+        # with the notes in it) still grounds a change; the first form names it
+        self.assertTrue(self.check(self.grounds(), h=["CUR", "NEW"])[0])
+        ok, why = self.check(self.grounds(), h=["CUR", "OTHER"])
+        self.assertFalse(ok)
+        self.assertIn("current CUR", " ".join(why))
+        blind = {"basis": "proof", "producer_role": "author", "verdicts": [
+            {"verdict": "CONFIRMED", "run_id": r, "grader_role": "expert",
+             "statement_hash": "LEGACY", "ref": "p/%s.md" % r} for r in ("a", "b")]}
+        self.assertTrue(grounds.check_grounds("proved", blind, ("CUR", "LEGACY"))[0])
+        ok, why = grounds.check_grounds("proved", blind, ("CUR", "X"))
+        self.assertFalse(ok)
+        self.assertIn("current CUR", " ".join(why))
+
     def test_the_mixed_hashes_without_mode_are_still_refused(self):
         g = self.grounds()
         del g["mode"]

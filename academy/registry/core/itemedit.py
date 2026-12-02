@@ -100,7 +100,8 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
                            % (ih, key, now)]
         ok, why = _grounds.check_grounds(status, g, None, human=human)
     else:
-        ok, why = _grounds.check_grounds(status, g, st.statement_hash(rec.id), human=human)
+        ok, why = _grounds.check_grounds(status, g, st.statement_hash_forms(rec.id),
+                                         human=human)
     if not ok:
         return ok, why
     refs = _grounds.check_verdict_refs(g, _resolver(st.home), rec.qid,
