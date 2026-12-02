@@ -53,6 +53,9 @@ REPAIR_BEFORE = {"confirmed_pass": "2026-11-01-T-0007", "reviewed_proof": "proof
 RELATED_NONE = {"related": [], "queries": ["registry.py find GEO"]}
 WAIVER_NONE = {"ok": True, "waived": False, "why": "no cowork on the ticket"}
 INPUTS_NONE = {"ok": True, "rows": []}
+# #127 phase 3d: the step parse (registry.py steps --json --prove) of a clean stepped attempt
+STEPS_CLEAN = {"ran": True, "exit_code": 0, "form": "steps", "stepped": True, "composite": False,
+               "violations": [], "gap_steps": [], "gaps": []}
 
 
 def done(**kw):
@@ -76,6 +79,9 @@ class ProveTests(unittest.TestCase):
         # the inputs stage (only for a complete attempt resting on unreviewed inputs) links none
         plan.setdefault("waiver", [WAIVER_NONE])
         plan.setdefault("inputs", [INPUTS_NONE])
+        # #127 phase 3d: the steps stage (only for a stepped attempt, or one that may owe the
+        # step form) reads a clean parse
+        plan.setdefault("steps", [STEPS_CLEAN])
         d = tempfile.mkdtemp(prefix="acad-pv-")
         self.addCleanup(shutil.rmtree, d, True)
         h = os.path.join(d, "h.js")
@@ -1213,6 +1219,189 @@ class FalsifierOnFailureTests(unittest.TestCase):
     def test_the_state_stage_is_asked_whether_one_is_pending(self):
         _r, _l, calls = self.run_wf(dict(ProveTests.COMPLETE))
         self.assertIn("falsifier_pending", calls[0]["prompt"])
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class StepFormTests(unittest.TestCase):
+    """#127 phase 3d (design section 5; the human's decisions of 2026-12-02): a stepped
+    attempt's outcome is read from the step parse (registry.py steps --json --prove, through
+    the clerk), a GAP step's falsifier attacks the step as a conjecture, D4 (b) is enforced on
+    a repair after an unpinned GAP and on a composite proof, and the input rows name their
+    steps."""
+    run_wf = ProveTests.run_wf
+    NONE = FalsifierOnFailureTests.NONE
+    FILES = {"file falsifier": [FalsifierOnFailureTests.FILED_F],
+             "check falsifier": [FalsifierOnFailureTests.CHECK_F]}
+
+    def plan(self, outcome, steps=None, st=None, **extra):
+        p = dict(ProveTests.COMPLETE, state=[state(**(st if st is not None else self.NONE))],
+                 outcome=[outcome])
+        if steps is not None:
+            p["steps"] = [steps]
+        p.update(extra)
+        return p
+
+    def stepped(self, **kw):
+        return done(**dict(dict(form="steps", step_lines=True), **kw))
+
+    def test_a_clean_stepped_attempt_is_complete(self):
+        res, labels, calls = self.run_wf(self.plan(self.stepped()))
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertLess(labels.index("outcome"), labels.index("steps"))
+        self.assertLess(labels.index("steps"), labels.index("file verify"))
+        c = calls[labels.index("steps")]
+        self.assertEqual(c["agentType"], "researcher:review-clerk")
+        self.assertIn("registry.py steps flat:GEO-3 --attempt proofs/GEO-3/attempt-2.md --json --prove", c["prompt"])
+        self.assertEqual(c["schema"]["required"], [])
+        self.assertTrue(res["steps"]["stepped"])
+        self.assertTrue(res["steps"]["parsed"])
+        # a prose attempt reads no parse (the stage is not run)
+        res, labels, _c = self.run_wf(self.plan(done()))
+        self.assertNotIn("steps", labels)
+
+    def test_violations_make_it_incomplete_with_fix_known_gaps(self):
+        sv = dict(STEPS_CLEAN, exit_code=1, violations=[
+            {"step": "<1>2", "line": 31, "message": "BY <1>4: a forward reference (<1>4 comes after)"}])
+        res, labels, calls = self.run_wf(self.plan(self.stepped(), sv))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertNotIn("file verify", labels)
+        self.assertNotIn("file falsifier", labels)                         # fix-known only
+        close = calls[-1]["prompt"]
+        self.assertIn("the step form: <1>2: BY <1>4: a forward reference", close)
+        g = [x for x in res["gap_classes"] if x.get("step") == "<1>2"]
+        self.assertEqual((g[0]["class"], g[0]["tagged"]), ("fix-known", True))
+        self.assertEqual(res["steps"]["violations"], 1)
+
+    def test_a_parse_that_does_not_check_out_is_not_complete(self):
+        for sv in (None, dict(STEPS_CLEAN, ran=False), dict(STEPS_CLEAN, exit_code=2),
+                   dict(STEPS_CLEAN, exit_code=0, violations=[{"step": "", "message": "x"}]),
+                   dict(STEPS_CLEAN, exit_code=1)):
+            res, labels, _c = self.run_wf(self.plan(self.stepped(), sv) if sv is not None
+                                          else dict(self.plan(self.stepped()), steps=[None]))
+            self.assertEqual(res["outcome"], "attempt-incomplete", sv)
+            self.assertTrue(any("the step parse of" in n for n in res["notes"]), sv)
+
+    def gap_step(self, cls, step="<1>4"):
+        return {"step": step, "class": cls, "text": "no bound on the height", "rests_on": [], "gap": True,
+                "conjecture": "%s: under the statement's hypotheses (H1), given <1>3: v is a cylinder, v is bounded." % step}
+
+    def test_a_gap_step_with_each_class(self):
+        for cls, filed in (("fix-unclear", True), ("needs-assumption", True), ("fix-known", False)):
+            o = self.stepped(outcome="partial", gaps=[{"text": "<1>4: no bound on the height", "class": cls,
+                                                       "tagged": True, "step": "<1>4"}])
+            sv = dict(STEPS_CLEAN, gap_steps=["<1>4"], gaps=[self.gap_step(cls)])
+            res, labels, calls = self.run_wf(self.plan(o, sv, **(self.FILES if filed else {})))
+            self.assertEqual(res["outcome"], "attempt-incomplete", cls)
+            self.assertEqual("file falsifier" in labels, filed, cls)
+            g = [x for x in res["gap_classes"] if x.get("step") == "<1>4"]
+            self.assertEqual(len(g), 1, cls)                               # the parse replaced the clerk's item
+            self.assertEqual(g[0]["class"], cls)
+            if filed:
+                f = next(c for c in calls if c["label"] == "file falsifier")["prompt"]
+                self.assertIn("attack its GAP step <1>4", f)
+                self.assertIn("<1>4: under the statement's hypotheses (H1), given <1>3: v is a cylinder, v is bounded.", f)
+                self.assertEqual(res["falsifier_steps"], ["<1>4"])
+            else:
+                self.assertNotIn("falsifier_steps", res)
+
+    def test_several_gap_steps_go_in_one_falsifier(self):
+        o = self.stepped(outcome="partial", gaps=[])
+        sv = dict(STEPS_CLEAN, gap_steps=["<1>2", "<1>4"],
+                  gaps=[self.gap_step("fix-unclear", "<1>2"), self.gap_step("fix-known", "<1>3"),
+                        self.gap_step("needs-assumption", "<1>4")])
+        res, labels, calls = self.run_wf(self.plan(o, sv, **self.FILES))
+        self.assertEqual(labels.count("file falsifier"), 1)
+        f = next(c for c in calls if c["label"] == "file falsifier")["prompt"]
+        self.assertIn("each of its GAP steps <1>2, <1>4", f)
+        self.assertIn("(1) <1>2: under", f)
+        self.assertIn("(2) <1>4: under", f)
+        self.assertNotIn("<1>3: under", f)                               # a fix-known step is not attacked
+        self.assertEqual(res["falsifier_steps"], ["<1>2", "<1>4"])
+
+    def repair_plan(self, outcome, blocking, **extra):
+        st = dict(self.NONE, status="sketch", repair=True, repair_ask="answer the GAP of pass P",
+                  gap_verdict=True, gap_blocking=blocking)
+        return self.plan(outcome, st=st, **dict({"repair before": [REPAIR_BEFORE],
+                                                 "repair after": [RepairRecordTests.SAME]}, **extra))
+
+    def test_a_repair_after_an_unpinned_gap_requires_the_step_form(self):
+        prose = done()
+        sv = dict(STEPS_CLEAN, form="", stepped=False)
+        res, labels, calls = self.run_wf(self.repair_plan(prose, "the induction does not close", steps=[sv]))
+        brief = next(c for c in calls if c["label"] == "attempt")["prompt"]
+        self.assertIn("write ## Proof in the step form", brief)
+        self.assertIn("the step form is required (D4)", " ".join(res["notes"]) + calls[-1]["prompt"])
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertNotIn("file falsifier", labels)                         # fix-known
+        self.assertTrue(res["steps"]["d4_repair"])
+        self.assertTrue(res["steps"]["d4_required"])
+        self.assertIn("steps", labels)                                     # the script decides it is prose
+        # the same repair written in the step form is complete
+        res, labels, _c = self.run_wf(self.repair_plan(self.stepped(), "the induction does not close"))
+        self.assertEqual(res["outcome"], "verify-filed")
+        # a GAP verdict with no blocking line is unpinned too
+        res, _l, calls = self.run_wf(self.repair_plan(prose, "", steps=[sv]))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+
+    def test_a_repair_after_a_pinned_gap_may_stay_prose(self):
+        res, labels, calls = self.run_wf(self.repair_plan(done(), "<1>4.<2>2: the torsion needs G finite"))
+        brief = next(c for c in calls if c["label"] == "attempt")["prompt"]
+        self.assertNotIn("write ## Proof in the step form", brief)
+        self.assertNotIn("steps", labels)
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertFalse(res["steps"]["d4_repair"])
+        # and a repair that answers no GAP verdict is not held to it
+        st = dict(self.NONE, status="sketch", repair=True, repair_ask="restyle", gap_verdict=False, gap_blocking="")
+        res, labels, _c = self.run_wf(self.plan(done(), st=st, **{"repair before": [REPAIR_BEFORE]}))
+        self.assertFalse(res["steps"]["d4_repair"])
+        self.assertEqual(res["outcome"], "verify-filed")
+
+    def test_a_composite_prose_proof_is_refused(self):
+        o = done(run_in_labels=True)
+        res, labels, calls = self.run_wf(self.plan(o, dict(STEPS_CLEAN, form="", stepped=False, composite=True)))
+        self.assertIn("steps", labels)
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertIn("a composite proof kept together", calls[-1]["prompt"])
+        self.assertIn("the step form is required (D4)", calls[-1]["prompt"])
+        # the brief says so to every prover
+        self.assertIn("A composite proof kept together", next(c for c in calls if c["label"] == "attempt")["prompt"])
+        # labels the script does not call composite (an attempt dated before the ruling) pass
+        res, labels, _c = self.run_wf(self.plan(o, dict(STEPS_CLEAN, form="", stepped=False, composite=False)))
+        self.assertEqual(res["outcome"], "verify-filed")
+
+    def test_input_rows_name_their_steps_and_items(self):
+        gaps = [{"text": "<1>3: rests on flat:FND-48, unreviewed", "class": "fix-known", "tagged": True,
+                 "rests_on": ["flat:FND-48"], "step": "<1>3"}]
+        o = self.stepped(gaps=gaps, dependencies=["flat:FND-48"], inputs_listed=["flat:FND-48"])
+        sv = dict(STEPS_CLEAN, gaps=[{"step": "<1>3", "class": "fix-known", "text": "rests on flat:FND-48, unreviewed",
+                                      "rests_on": ["flat:FND-48"], "gap": False, "conjecture": "x"}])
+        rows = [{"id": "flat:FND-48", "status": "sketch", "action": "verify", "to": "expert@t", "ticket": "",
+                 "steps": ["<1>3"], "items": ["C2", "C3"]}]
+        plan = self.plan(o, sv, inputs=[{"ok": True, "rows": rows}],
+                         **{"file inputs": [{"filed": [{"id": "flat:FND-48", "ticket": "T-0041"}]}],
+                            "check inputs": [{"tickets": [{"id": "T-0041", "found": True, "to": "expert@t",
+                                                           "kind": "verify", "refs": ["flat:FND-48"]}]}]})
+        res, labels, calls = self.run_wf(plan)
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertIn("--attempt proofs/GEO-3/attempt-2.md", next(c for c in calls if c["label"] == "inputs")["prompt"])
+        f = next(c for c in calls if c["label"] == "file inputs")["prompt"]
+        self.assertIn("used at step <1>3 (items C2, C3 stay proved-modulo it until it is settled)", f)
+        self.assertEqual(res["input_tickets"], [{"id": "flat:FND-48", "ticket": "T-0041", "action": "verify",
+                                                 "steps": ["<1>3"], "items": ["C2", "C3"]}])
+        # a prose attempt's inputs stage takes no --attempt
+        res, labels, calls = self.run_wf(ScopedWaiverAndInputsTests.complete_on(ScopedWaiverAndInputsTests(), "flat:FND-48"))
+        self.assertNotIn("--attempt", next(c for c in calls if c["label"] == "inputs")["prompt"])
+
+    def test_the_outcome_stage_asks_for_the_step_fields(self):
+        _r, _l, calls = self.run_wf(ProveTests.COMPLETE)
+        c = next(x for x in calls if x["label"] == "outcome")
+        for k in ("step", "form", "step_lines", "run_in_labels"):
+            self.assertIn(k, json.dumps(c["schema"]))
+        self.assertIn("run_in_labels", c["prompt"])
+        self.assertNotIn("form", c["schema"]["required"])
+        st = calls[0]
+        self.assertIn("gap_blocking", st["prompt"])
+        self.assertNotIn("gap_verdict", st["schema"]["required"])
 
 
 @unittest.skipUnless(NODE, "node is not installed")

@@ -28,7 +28,7 @@ Commands of the engine itself, for every repo:
                                           paper's `\\label{it:..}` items), each item at the
                                           record's status; --write adds it to the record
                                           (one record, never in bulk: lazy migration, #127)
-    py -m registry steps <ns:id> [--attempt PATH] [--json] [--closure] [--hashes]
+    py -m registry steps <ns:id> [--attempt PATH] [--json] [--closure] [--hashes] [--prove]
                                           the step tree of a proof attempt written in the
                                           step form (#127; core/steps.py): each step with
                                           its BY / DEF, the findings (V violations, W
@@ -38,7 +38,9 @@ Commands of the engine itself, for every repo:
                                           the per-pass steps.json. The attempt is --attempt,
                                           else the record's `proof:`, else the newest
                                           proofs/<id>/attempt-<n>.md. Exit 1 on a violation,
-                                          2 when the record or attempt is not found
+                                          2 when the record or attempt is not found.
+                                          --json --prove adds `prove`: what the prove
+                                          workflow reads (core/steps_ops.py, #127 3d)
     py -m registry requote [--write] [--report FILE]   the R2 requote (fsl-claims only)
     py -m registry stale [--ns NS] [--section S] [--json]
                                           the proved / proved-modulo claims whose statement
@@ -69,7 +71,7 @@ import re
 import sys
 from pathlib import Path
 
-from .core import discharge, federation, graph, stale, steps, structure, workspace
+from .core import discharge, federation, graph, stale, steps, steps_ops, structure, workspace
 from .profiles import module
 
 ENGINE_COMMANDS = ("graph", "classes", "federation", "requote", "statement", "stale",
@@ -119,6 +121,10 @@ def _engine(repo, argv):
     sp.add_argument("--json", action="store_true", help="the steps.json data")
     sp.add_argument("--closure", action="store_true", help="each item's closure")
     sp.add_argument("--hashes", action="store_true", help="each step's hash and edges")
+    sp.add_argument("--prove", action="store_true",
+                    help="with --json: add `prove`, what the prove workflow reads (the "
+                         "violations, each GAP step with its class and conjecture, D4 (b); "
+                         "core/steps_ops.py)")
     sl = sub.add_parser("stale")
     sl.add_argument("--ns", help="one namespace (default: this repo's own, else every "
                                  "namespace reachable from it)")
@@ -344,10 +350,12 @@ def _steps_cmd(repo, a):
         print(f"steps: no attempt file for `{a.id}` (give --attempt PATH)", file=sys.stderr)
         return 2
     hyps = items = None
+    hyp_texts = {}
     if rec is not None:
         s = federation.store_from(rec.ns, repo).structure(rec.id)
         if s is not None:
             hyps, items = list(s["hypotheses"]), list(s["items"])
+            hyp_texts = dict(s["hypotheses"])
     own = rec.ns if rec is not None else (workspace.repo_ns(repo) or "")
     assess = assessor(own, repo)
     try:
@@ -357,8 +365,12 @@ def _steps_cmd(repo, a):
     an = steps.analyse(path.read_text(encoding="utf-8"), rel, hyps, items, assess)
     subject = rec.qid if rec is not None else a.id
     if a.json:
-        print(json.dumps(steps.steps_json(an, subject, rel, assess), indent=2,
-                         ensure_ascii=False))
+        data = steps.steps_json(an, subject, rel, assess)
+        if a.prove:
+            stmt = str(rec.fields.get("statement") or "") if rec is not None else ""
+            data["prove"] = steps_ops.prove_view(an, path.read_text(encoding="utf-8"),
+                                                 hyp_texts, stmt)
+        print(json.dumps(data, indent=2, ensure_ascii=False))
         return 1 if an.violations else 0
     print(f"steps: {subject} ({rel}), form: {an.form or '(none)'}, {len(an.steps)} steps")
     hs = steps.hashes(an) if a.hashes else {}

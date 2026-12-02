@@ -89,5 +89,66 @@ class InputsTests(unittest.TestCase):
         self.assertEqual((rows[0]["status"], rows[0]["action"]), ("unknown", "prove"))
 
 
+STEPPED = """---
+object: flat:FND-38
+attempt: 2
+by: prover
+date: 2026-12-02
+outcome: complete
+form: steps
+dependencies: [flat:FND-48, flat:FND-49]
+---
+
+## Statement as attempted
+
+**H1.** S compact.
+**C1.** the first.
+**C2.** the second.
+
+## Proof
+
+**<1>1.** PROVE C1.  BY H1, flat:FND-48#C2.
+**<1>2.** A middle fact.  BY <1>1, flat:FND-49.
+**<1>3.** PROVE C2.  BY <1>2.
+
+## Gaps
+
+None.
+"""
+
+
+class StepColumnsTests(unittest.TestCase):
+    """#127 phase 3d: for a stepped attempt each row names the steps citing the input and
+    the items whose closure holds it."""
+    INSTANCES = InputsTests.INSTANCES
+
+    def test_rows_name_steps_and_items(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "attempt-2.md")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(STEPPED)
+            uses = pi.step_uses("flat:FND-38", path)
+        self.assertEqual(uses["flat:FND-48"], {"steps": ["<1>1"], "items": ["C1", "C2"]})
+        rows = {r["id"]: r for r in pi.plan_inputs(
+            "flat:FND-38", ["flat:FND-48", "FND-49", "flat:FND-50"], [],
+            {"flat:FND-48": "sketch", "flat:FND-49": "open", "flat:FND-50": "open"}.get,
+            self.INSTANCES, uses=uses)}
+        self.assertEqual((rows["flat:FND-48"]["steps"], rows["flat:FND-48"]["items"]),
+                         (["<1>1"], ["C1", "C2"]))
+        self.assertEqual((rows["flat:FND-49"]["steps"], rows["flat:FND-49"]["items"]),
+                         (["<1>2"], ["C2"]))
+        self.assertEqual((rows["flat:FND-50"]["steps"], rows["flat:FND-50"]["items"]), ([], []))
+
+    def test_a_prose_attempt_has_no_step_columns(self):
+        prose = STEPPED.replace("form: steps\n", "").split("## Proof")[0] + "## Proof\n\nBy FND-48.\n"
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "attempt-2.md")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(prose)
+            self.assertIsNone(pi.step_uses("flat:FND-38", path))
+        rows = pi.plan_inputs("flat:FND-38", ["flat:FND-48"], [], {}.get, self.INSTANCES)
+        self.assertNotIn("steps", rows[0])                 # no --attempt: the rows as before
+
+
 if __name__ == "__main__":
     unittest.main()

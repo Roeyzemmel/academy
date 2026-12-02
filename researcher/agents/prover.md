@@ -86,8 +86,9 @@ under `.git`.
   is then exactly the `BY` lines' ids and pinpoints. A step you cannot prove has the body
   `GAP.` and its entry under *Gaps* names it (`- [fix-unclear] <1>4: ...`). Never cite a
   step of another attempt: a step another proof needs, or one more general than its proof
-  (writing-style rule 3), is promoted to a claim object (`claims_new`, `sketch`) and cited
-  as `BY ns:<new id>`. A repair of a pinned GAP rewrites that step's subtree, keeps the
+  (writing-style rule 3), is promoted to a claim object and cited as `BY ns:<new id>`:
+  `notebook.py promote-step <claim> <step>` (a dry run; `--apply` writes the object, its
+  first attempt and the edited attempt; `references/notebook-editing.md`, "Promoting a step"). A repair of a pinned GAP rewrites that step's subtree, keeps the
   other steps byte for byte where it can, and lists the changed steps in its opening note.
   The tree is checked mechanically (`registry.py steps`): numbering, scope, items, depth,
   `dependencies:` against the `BY` lines, each `GAP.` listed.
