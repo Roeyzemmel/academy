@@ -152,6 +152,73 @@ class RunBranchCheckpointTests(CheckpointBase):
                          run(self.sub, "rev-parse", RUN_BRANCH))
         self.assertEqual(self.tags(self.sub), ["ticket/T-0001/1"])      # no second tag
 
+    def refuse_tags(self):
+        """The remote refuses every tag ref (#148: a git proxy that cuts off a push
+        carrying refs/tags/...), as a pre-receive hook."""
+        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        with open(hook, "w", encoding="utf-8", newline="\n") as f:
+            f.write("#!/bin/sh\nwhile read old new ref; do case \"$ref\" in refs/tags/*) "
+                    "echo \"no tags here\" >&2; exit 1;; esac; done\nexit 0\n")
+        os.chmod(hook, 0o755)
+        return hook
+
+    def test_a_refused_tag_does_not_stop_the_branch(self):
+        # #148: the atomic push with the tags fails; the branch goes alone, and the
+        # tags are reported as not pushed, not as a failed checkpoint
+        hook = self.refuse_tags()
+        self.write(self.sub, "one.txt")
+        rc, out, err = self.cp("--ticket", "T-0001", "--run", RUN)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(run(self.remote, "rev-parse", "refs/heads/" + RUN_BRANCH),
+                         run(self.sub, "rev-parse", RUN_BRANCH))
+        self.assertEqual(run(self.remote, "tag", "-l"), "")
+        self.assertIn("tags not pushed", out)
+        self.assertIn("ticket/T-0001/1", out)
+        self.assertNotIn("PUSH FAILED", out)
+        # every later checkpoint still lands its branch, carrying the unpushed tags
+        self.write(self.sub, "two.txt")
+        rc, out, err = self.cp("--ticket", "T-0002", "--run", RUN)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(run(self.remote, "rev-parse", "refs/heads/" + RUN_BRANCH),
+                         run(self.sub, "rev-parse", RUN_BRANCH))
+        self.assertIn("ticket/T-0001/1", out)
+        self.assertIn("ticket/T-0002/1", out)
+        # once the remote takes tags again, the next checkpoint pushes them
+        os.remove(hook)
+        self.write(self.sub, "three.txt")
+        rc, out, err = self.cp("--ticket", "T-0002", "--run", RUN)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(run(self.remote, "tag", "-l").splitlines(),
+                         ["ticket/T-0001/1", "ticket/T-0002/1", "ticket/T-0002/2"])
+
+    def test_a_refused_branch_is_still_a_failed_push(self):
+        # the fallback is for the tags only: a remote that refuses the branch fails
+        hook = os.path.join(self.remote, "hooks", "pre-receive")
+        with open(hook, "w", encoding="utf-8", newline="\n") as f:
+            f.write("#!/bin/sh\necho nope >&2\nexit 1\n")
+        os.chmod(hook, 0o755)
+        self.write(self.sub, "one.txt")
+        rc, out, err = self.cp("--ticket", "T-0001", "--run", RUN)
+        self.assertEqual(rc, 1)
+        self.assertIn("PUSH FAILED", out)
+
+    def test_ship_push_tags_false_keeps_the_tags_local(self):
+        with open(os.path.join(self.root, "workspace.json"), "w", encoding="utf-8") as f:
+            json.dump({"instances": {}, "shipPushTags": False}, f)
+        self.write(self.sub, "one.txt")
+        rc, out, err = self.cp("--ticket", "T-0001", "--run", RUN)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.tags(self.sub), ["ticket/T-0001/1"])
+        self.assertEqual(run(self.remote, "tag", "-l"), "")
+        self.assertEqual(run(self.remote, "rev-parse", "refs/heads/" + RUN_BRANCH),
+                         run(self.sub, "rev-parse", RUN_BRANCH))
+        self.assertNotIn("tags not pushed", out)
+        # the tickets command reads them from the local repo
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ship.main(["tickets", "sub", RUN_BRANCH]), 0)
+        self.assertIn("ticket/T-0001/1", out.getvalue())
+
     def test_tickets_lists_the_tags_of_a_run_branch(self):
         for tid, name in (("T-0001", "one.txt"), ("T-0002", "two.txt"), ("T-0001", "three.txt")):
             self.write(self.sub, name)

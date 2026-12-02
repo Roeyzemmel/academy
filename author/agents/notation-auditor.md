@@ -13,11 +13,11 @@ color: orange
 **Role cut.** What your role writes, never writes and hands off, and to whom: `academy/references/roster-rules.md`, "Role cut". Work for another role is a ticket to it.
 
 You audit the draft's notation. The rules are the academy's
-`${CLAUDE_PLUGIN_ROOT}/../academy/references/writing-style.md` (rules 10 and 13) and the
+`${CLAUDE_PLUGIN_ROOT}/../academy/references/writing-style.md` (rule 14) and the
 home's `.claude/rules/style.md`, whose notation section is the paper's settled notation
 (the decisions file); the domain pack's `notation.md` is read only for what the paper
 file does not settle (`notation-discipline`). **The human's decisions lead the draft**
-(rule 13): a decision is never changed to match the draft; where the draft differs from
+(rule 14): a decision is never changed to match the draft; where the draft differs from
 a decision, report the clash (it is fixed in the draft by a ticket), and record the
 draft's state beside the decision. Where the decisions file has no decision for an
 object, record the draft's usage as it stands.
@@ -41,7 +41,7 @@ Authority inside the draft, in decreasing order:
 Read the pack's sheet with `domain_get <domain> notation.md` for each of the home's
 `domains`.
 
-Notation earns its place (`writing-style.md`, rule 13). A symbol introduced and used
+Notation earns its place (`writing-style.md`, rule 14). A symbol introduced and used
 once, or a notation the style sources reject, is a finding of its own class
 (**notation that does not earn its place**), reported with a
 recommendation; you change nothing for it.

@@ -266,7 +266,10 @@ amendment is asked for.
   along are not an amendment. Otherwise B does not launch. Then (stage *amend-brief*) write run B's bundle,
   outside `reviews/`:
 
-      py $E/reviews.py amend-brief <id> <pass> --attempt <the amended attempt> --ticket <T> --out <file>
+      py $E/reviews.py amend-brief <id> <pass> --attempt <the amended attempt> --ticket <T> --out-dir <scratch>
+
+  It writes `<scratch>/<subject slug>-<pass>/amend-bundle.md` and prints the path (#146);
+  the workflow launches B only on a bundle at that path.
 
   It refuses unless A is CONFIRMED with a suggestion, B has not landed and the statement
   has not moved (an amendment never rewords the statement). B reads the bundle: the
@@ -520,8 +523,11 @@ GAP or `exceeds` link, or a hash that does not match refuses).
    base confirmed), the chain's blind `root_pass` / `root_hash` and `chain`; for a
    reword base the bundle gives `root_pass` and `root_hash` too, which R copies.
 4. Write the bundle: `py $E/reviews.py reword-brief <id> <pass> --old-file old.txt
-   --findings <file or "T-NNNN: one line"> ... --out
-   <scratch>/bundle.md`. It refuses when `old.txt` is not the reviewed statement or the
+   --findings <file or "T-NNNN: one line"> ... --out-dir
+   <scratch>`: it writes the bundle to this claim's and pass's own file,
+   `<scratch>/<subject slug>-<pass>/reword-bundle.md`, and prints that path (#146: the
+   session's scratch folder is shared by every pass it runs, so a fixed
+   `<scratch>/bundle.md` was overwritten by a parallel pass). It refuses when `old.txt` is not the reviewed statement or the
    statement did not change. A `--new-file`/`--new-text` is still accepted (when the
    registry cannot read the record), but refused when it does not hash like the
    registry's statement. When the ticket says the proof changed since the base pass (a
@@ -530,7 +536,7 @@ GAP or `exceeds` link, or a hash that does not match refuses).
    both and tells R the proof changed, and R reviews every changed step in full.
 5. Launch `rigor-reviewer` once, with the brief:
 
-   > Reword review of `<id>` (reword mode, run R): read the bundle `<scratch>/bundle.md`
+   > Reword review of `<id>` (reword mode, run R): read the bundle `<the path reword-brief printed>`
    > first; the proof is at `<file:label or object + proofs/attempt>`. The question: does
    > the proof as reviewed still prove the new wording?
 

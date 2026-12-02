@@ -18,13 +18,15 @@
                                                       the same, on a renamed record whose
                                                       base pass is filed under OLD_ID, an
                                                       id SUBJECT's record supersedes (T-0476)
-    py reviews.py amend-brief SUBJECT PASS [--attempt F] [--ticket T] [--out FILE]
+    py reviews.py amend-brief SUBJECT PASS [--attempt F] [--ticket T] [--out-dir SCRATCH]
                                                       run B's bundle in amend mode: run A's
                                                       suggested dependencies and the amended
                                                       proof, never A's report (2026-11-20)
     py reviews.py reword-brief SUBJECT PASS (--old-file F | --old-text T)
                   [--new-file F | --new-text T] [--findings F_OR_TEXT ...]
-                  [--ticket T] [--out FILE]           the reword run's brief bundle
+                  [--ticket T] [--out-dir SCRATCH]    the reword run's brief bundle
+                                                      (--out-dir: written to its own file,
+                                                      <SCRATCH>/<subject>-<pass>/, #146)
     py reviews.py steps-json SUBJECT PASS [--attempt F]
                                                       write the attempt's step tree into the
                                                       pass folder (steps.json, #127) when the
@@ -129,6 +131,29 @@ def subject_dir(home, subject):
 def pass_dir(home, subject, pass_name):
     p = pass_name if pass_name and RE_PASS.match(pass_name) else ex.slug_id(pass_name or "")
     return os.path.join(subject_dir(home, subject), p or "unpaired")
+
+
+def bundle_path(scratch, subject, pass_name, kind="reword"):
+    """Where a pass's brief bundle goes under the session's scratch folder ``scratch``:
+    ``<scratch>/<subject slug>-<pass>/<kind>-bundle.md`` (``kind`` reword or amend). One
+    file per claim and pass (#146: two reword passes run side by side in one session
+    shared ``<scratch>/bundle.md``, and the second overwrote the first's)."""
+    p = pass_name if pass_name and RE_PASS.match(pass_name) else ex.slug_id(pass_name or "")
+    return os.path.join(scratch, "%s-%s" % (ex.slug_id(subject or "unknown"), p or "unpaired"),
+                        "%s-bundle.md" % ex.slug_id(kind))
+
+
+def _write_bundle(text, out=None, out_dir=None, subject="", pass_name="", kind="reword"):
+    """Write a brief bundle to ``out``, or to its per-pass path under ``out_dir``
+    (``bundle_path``), and print the path; with neither, print the bundle."""
+    path = out or (bundle_path(out_dir, subject, pass_name, kind) if out_dir else None)
+    if not path:
+        print(text, end="")
+        return
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    print(path.replace("\\", "/"))
 
 
 def new_pass(ticket=None, now=None):
@@ -844,6 +869,9 @@ def main(argv=None):
                                               "reviewed, inlined for comparison")
     rb.add_argument("--out", help="write the bundle here (outside reviews/) instead of "
                                   "printing it")
+    rb.add_argument("--out-dir", help="the session's scratch folder: write the bundle to "
+                                      "its own file there, <dir>/<subject>-<pass>/"
+                                      "<kind>-bundle.md (#146), and print the path")
     rb.add_argument("--home")
     am = sub.add_parser("amend-brief")
     am.add_argument("subject")
@@ -853,6 +881,9 @@ def main(argv=None):
     am.add_argument("--ticket")
     am.add_argument("--out", help="write the bundle here (outside reviews/) instead of "
                                   "printing it")
+    am.add_argument("--out-dir", help="the session's scratch folder: write the bundle to "
+                                      "its own file there, <dir>/<subject>-<pass>/"
+                                      "<kind>-bundle.md (#146), and print the path")
     am.add_argument("--home")
     sj = sub.add_parser("steps-json", help="write the attempt's steps.json into the pass "
                         "folder (#127; a stepped proof only)")
@@ -944,13 +975,7 @@ def main(argv=None):
         except Refused as exc:
             sys.stderr.write("reviews: refused: %s\n" % exc)
             return 1
-        if args.out:
-            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-            with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
-            print(args.out.replace("\\", "/"))
-        else:
-            print(text, end="")
+        _write_bundle(text, args.out, args.out_dir, args.subject, args.pass_name, "reword")
         return 0
     if args.cmd == "amend-brief":
         try:
@@ -959,13 +984,7 @@ def main(argv=None):
         except Refused as exc:
             sys.stderr.write("reviews: refused: %s\n" % exc)
             return 1
-        if args.out:
-            os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
-            with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
-            print(args.out.replace("\\", "/"))
-        else:
-            print(text, end="")
+        _write_bundle(text, args.out, args.out_dir, args.subject, args.pass_name, "amend")
         return 0
     if args.cmd == "steps-json":
         if not split_subject(args.subject)[0]:

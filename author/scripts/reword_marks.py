@@ -30,7 +30,9 @@ For every claim of kind ``stale`` (``registry.core.stale.find``):
    ``array``/``tabular``-like environment) or of a structural token is reported as not
    marked; the others are marked. A struck unit that holds a macro, a formula or a group
    is boxed, ``\\mbox{...}`` (``soul``'s ``\\st`` cannot rebuild ``\\cref`` or
-   ``\\textbf`` even inside braces; it takes a box as one unit).
+   ``\\textbf`` even inside braces; it takes a box as one unit). A reference in struck
+   words is written as its label, ``\\texttt{X}`` (#150: the label may be gone, and a
+   live ``\\cref`` would render ``??``); ``check_paper`` ignores references there.
 4. The marked environment must strip back to the current text (the same hash), or
    nothing is written.
 
@@ -42,6 +44,13 @@ level of kind ``mark`` (docs/config.md) and the preamble defines ``\\Reworded`` 
 and reported. Each file is rewritten only when it changed, with its line endings kept;
 a written statement is read back through the engine and must hash as before, or its file
 is restored and the run fails.
+
+**Whose reviewed text** (#151): the environment found by a stale record's label is
+another record's statement when its first registry label is another record that does not
+supersede it (a record merged into that statement keeps its label there as an alias).
+That record's reviewed text is not this statement's: it is skipped, reported as an
+ambiguous base, and does not keep marks on the environment. A rename (the owner
+``supersedes`` the label, directly or through a chain) is the same statement's history.
 
 Exit codes: 0 done (dry run: nothing failed to read); 1 a statement could not be
 recovered or a write was undone; 2 an error (no Author home, no library, no engine).
@@ -303,13 +312,40 @@ def atoms(text):
     return out
 
 
+#: the reference commands a struck unit shows as label text (#150): the reviewed text may
+#: name a label that no longer exists, which would render "??" and trip check_paper's R6
+RE_STRUCK_RANGE = re.compile(r"\\[cC]refrange\*?\s*\{([^{}]*)\}\s*\{([^{}]*)\}")
+RE_STRUCK_REF = re.compile(r"\\(cref|Cref|ref|eqref|autoref|Autoref|pageref|cpageref|Cpageref"
+                           r"|nameref|namecref|nameCref|labelcref)(?![A-Za-z@])\*?\s*\{([^{}]*)\}")
+_TT_ESCAPES = {"_": "\\_", "&": "\\&", "#": "\\#", "%": "\\%", "$": "\\$",
+               "~": "\\textasciitilde{}", "^": "\\textasciicircum{}", "\\": "/"}
+
+
+def _label_text(label):
+    return "\\texttt{%s}" % "".join(_TT_ESCAPES.get(c, c) for c in label.strip())
+
+
+def neutral_refs(text):
+    """``text`` with every reference written as its label in typewriter (``\\cref{X}`` ->
+    ``\\texttt{X}``, ``\\eqref{X}`` -> ``(\\texttt{X})``, a range as both ends), so
+    struck words never point at a label (#150). Statement hashes ignore ``\\Struck``
+    content, so this moves no hash."""
+    text = RE_STRUCK_RANGE.sub(lambda m: "%s--%s" % (_label_text(m.group(1)),
+                                                     _label_text(m.group(2))), text)
+    return RE_STRUCK_REF.sub(lambda m: ("(%s)" if m.group(1) == "eqref" else "%s")
+                             % _label_text(m.group(2)), text)
+
+
 def _struck_text(units):
     """The words a ``\\Struck`` shows: a unit holding a macro, a formula or a group is
     boxed (``\\mbox{...}``), since ``soul``'s ``\\st`` fails to rebuild ``\\cref``,
     ``\\textbf`` or ``\\{`` in math even inside braces (pdflatex, 2026-11-27) and takes a
-    box as one unit."""
-    return " ".join("\\mbox{%s}" % u.text if any(c in u.text for c in "\\${") else u.text
-                    for u in units)
+    box as one unit. References are label text (``neutral_refs``, #150)."""
+    out = []
+    for u in units:
+        t = neutral_refs(u.text)
+        out.append("\\mbox{%s}" % t if any(c in t for c in "\\${") else t)
+    return " ".join(out)
 
 
 def mark(old, new):
@@ -545,6 +581,37 @@ def where(home, label):
     return None
 
 
+RE_ENV_LABEL = re.compile(r"\\label\{([^{}]*)\}")
+
+
+def _supersedes(store, rid, limit=64):
+    """The ids record ``rid`` supersedes, directly or through the records it supersedes (a
+    chain of renames, T-0476), namespace prefix dropped."""
+    out, todo = set(), [rid]
+    while todo and len(out) < limit:
+        rec = store.records.get(todo.pop())
+        sup = (rec.fields if rec is not None and isinstance(rec.fields, dict) else {}) \
+            .get("supersedes")
+        for x in (sup if isinstance(sup, (list, tuple)) else [sup] if sup else []):
+            x = str(x or "").strip()
+            x = x.split(":", 1)[1] if x.startswith(store.ns + ":") else x
+            if x and x not in out:
+                out.add(x)
+                todo.append(x)
+    return out
+
+
+def env_owner(store, env_text, label):
+    """The record whose statement the environment ``env_text`` (found by ``label``) is:
+    its first ``\\label`` that is a registry record. ``label`` reviewed this text's
+    ancestor only when it is that record, or one the owner supersedes (a rename); a
+    record merged into another statement keeps its own label there as an alias, and its
+    reviewed text is another statement's (#151). ``(owner, own)``."""
+    owner = next((lab.strip() for lab in RE_ENV_LABEL.findall(env_text)
+                  if lab.strip() in store.records), label)
+    return owner, owner == label or label in _supersedes(store, owner)
+
+
 def plan(home, library=None, labels=None):
     """What a run would do: ``{"items": [...], "remove": [...], "kept": [...]}``.
 
@@ -579,6 +646,19 @@ def plan(home, library=None, labels=None):
         current_raw = text[span[0]:span[1]]
         row["had_marks"] = has_marks(current_raw)
         current = strip_in_place(current_raw)
+        owner, own = env_owner(store, current, label)
+        if not own:
+            # #151: an alias label of another record's statement (a record merged into
+            # it): its review chain is not this environment's, so its reviewed text is
+            # never diffed against it
+            row["alias_of"] = owner
+            row["reason"] = ("ambiguous base: \\label{%s} sits in the statement of %s, a "
+                             "record that does not supersede it (a record merged into "
+                             "another's statement); its reviewed text is not this "
+                             "statement's, so nothing is marked from it (mark %s superseded, "
+                             "or review the merged statement)" % (label, owner, label))
+            out.append(row)
+            continue
         if hash_of(current) != it["hash"]:
             row["reason"] = ("its environment hashes to %s here, not %s as the registry "
                              "reads it" % (hash_of(current), it["hash"]))
@@ -604,7 +684,8 @@ def plan(home, library=None, labels=None):
             row["marked"] = marked
         out.append(row)
     _one_per_environment(out)
-    stale_labels = {i["id"] for i in items}
+    # a stale alias of another record's statement (#151) does not keep its marks
+    stale_labels = {r["label"] for r in out if not r.get("alias_of")}
     remove, kept = [], []
     for path, text, span, rids in marked_statements(home, store):
         rel = os.path.relpath(path, home).replace("\\", "/")
@@ -802,7 +883,8 @@ def main(argv=None):
                   "mark); --apply refuses until it does")
         for p in problems:
             print("problem: " + p)
-    lost = any(r["recovered"] is None for r in result["items"])
+    # an alias of a merged record (#151) is skipped with its reason, not a lost text
+    lost = any(r["recovered"] is None and not r.get("alias_of") for r in result["items"])
     return 1 if (lost or problems) else 0
 
 

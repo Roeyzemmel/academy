@@ -45,7 +45,16 @@ every caller; the human releases a file by hand in `.claude/preamble-release.txt
   `author.bib.acceptedWarnings` [none]; any other is new and yours. The checker's BUILD
   line counts the accepted ones apart.
 - The mechanical gate is `check_paper.py [--strict]`; its known open findings are the
-  file named by `gate.baseline`, and a finding outside it is a regression. It
+  file named by `gate.baseline`, and a finding outside it is a regression. Its **W6**
+  findings are the style pattern table (the plugin's `references/style-patterns.md`, plus
+  the rows under `## Style patterns` in the home's `.claude/rules/style.md`, same seven
+  columns: `id | pattern | scope | test | level | source | message`): a sentence that
+  begins with a symbol, a sentence over 50 words, two inferences in one, the tense, person
+  and connective rules. They are warnings only: they enter the baseline, never fail
+  `--strict` or a gate, and are fixed by a writer in prose only; one in the text of a
+  reviewed claim (`statement text of <label>`; the test: the plugin's `references/style-patterns.md`)
+  is listed for the human, since rewording it is a reword. Remarks, definitions,
+  examples and unreviewed claims are prose. `check_paper.py --style` prints only them. It
   regenerates `Drafts/statements.md`, which is **generated**: never hand-edit it, rerun
   the script. Its "blocking" section follows the `thm:` statements of
   `author.mainResults.file` [`sections/introduction.tex`] and the `labels` listed there.

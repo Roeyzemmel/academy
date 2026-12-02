@@ -21,12 +21,12 @@ proof kept together and for a repair after a GAP whose blocking named no single 
 ## Strategy
 
 <!-- the plan and the intuition: a few sentences; a fuller paragraph, with a sketch of the
-figure, for a composite proof kept together (academy/references/writing-style.md, rules 3 and 5) -->
+figure, for a composite proof kept together (academy/references/writing-style.md, rules 8 and 10) -->
 
 ## Proof
 
 <!-- as it would appear in the paper: deduction only, every inference with its reason,
-intermediate results split out as their own claim objects (writing-style.md, rule 3).
+intermediate results split out as their own claim objects (writing-style.md, rule 8).
 Or, with `form: steps`, a step tree (the Researcher's references/notebook-editing.md, "Proof
 attempts in the step form"; `registry.py steps <id>` checks it):
   **<1>1.** <one-sentence assertion>.  BY H1, nb:LEM-2#C1, bib:key#Theorem 3.

@@ -10,7 +10,7 @@ tex, edits **only** the notation section of the home's `.claude/rules/style.md` 
 not yet moved keeps `notation-decisions.md`), and files one `notation` ticket to the
 Expert for rows that belong in the domain pack. Precedence (the academy
 `notation-discipline` skill): the paper's `style.md` > the academy's `writing-style.md` >
-the domain pack; the draft and the paper file: `writing-style.md`, rule 13.
+the domain pack; the draft and the paper file: `writing-style.md`, rule 14.
 
 ## The brief
 

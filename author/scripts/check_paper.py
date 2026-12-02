@@ -5,6 +5,7 @@ The Author plugin's copy (plan section 3.6), run as
 
     py ${CLAUDE_PLUGIN_ROOT}/scripts/check_paper.py [--root HOME] [--strict]
         [--registry Drafts/statements.md] [--no-registry] [--no-log] [--config FILE]
+        [--style | --no-style]
 
 Configuration
 -------------
@@ -52,12 +53,23 @@ What it does
    PATH to resolve a ``file:line``; missing either, or any parse failure, is a
    single skip note rather than an error, and the scan never fails the build by
    itself.
+8. **W6 style** (#141, warnings only, never blocking): the style pattern table
+   (``references/style-patterns.md``, plus the rows of the home's
+   ``.claude/rules/style.md`` under ``## Style patterns``) over the prose of every section
+   file (``tex2prose.py``), one line per hit:
+   ``file:line: style:<rule>#<key>: [W6] "<the sentence's tex>" <message>``. The key is
+   the rule and the sentence, so the baseline keeps it across line drift. The text of a
+   reviewed claim (``record_reviewed``: the human's ruling of 2026-12-01) is said so
+   (``statement text of <label>``) and listed for the human; every other sentence,
+   remarks, definitions, examples and unreviewed claims included, is prose. Never fixed
+   by a script. Printed under ``STYLE``; ``--strict`` and the gates ignore W6;
+   ``--style`` prints only these, ``--no-style`` skips them.
 
 The script never writes to any ``.tex`` file.  Section files are read with
 ``newline=""`` so their CRLF endings are never touched.
 
-Exit codes: 0 clean, 1 violations (with ``--strict``, also warnings), 2 parse or
-I/O error.
+Exit codes: 0 clean, 1 violations (with ``--strict``, also warnings other than W6), 2
+parse or I/O error.
 """
 
 from __future__ import annotations
@@ -80,6 +92,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 import _academy as _ac  # noqa: E402  (the vendored academy_common: levels, tex defaults)
+import style_patterns as _sp  # noqa: E402  (W6: the style pattern table, #141)
+import tex2prose as _t2p  # noqa: E402
 
 # --------------------------------------------------------------------------
 # Vocabulary of the preamble: defaults, overridden by academy.json (configure)
@@ -151,6 +165,12 @@ MAIN_RESULTS: Dict[str, object] = dict(DEFAULT_MAIN_RESULTS)
 LABEL_PREFIXES: Tuple[str, ...] = ()
 ENFORCE_LABEL_PREFIXES = False
 NOTE_MAX_LINES = 3
+#: every margin-note macro (human, coauthors, machine): their text is not prose (W6)
+NOTE_MACROS: List[str] = []
+#: rules that are reported but never fail ``--strict`` or a gate (W6, #141)
+NON_BLOCKING_KINDS = ("W6",)
+#: the paper's own style file, whose ``## Style patterns`` rows extend the table
+STYLE_FILE = ".claude/rules/style.md"
 RE_CLAUDE = re.compile(r"(?!)")
 MAIN_TEX = DEFAULT_MAIN
 BUILD_DIR = DEFAULT_BUILD_DIR
@@ -181,7 +201,7 @@ def configure(author: Optional[dict] = None) -> None:
     global REGISTRY_DEFAULT, DEFINITION_ENVS, LEVEL_KIND, LEVEL_COLOUR, SKETCH_LEVELS
     global LEVEL_ORDER, ESTABLISHED, ACCEPTED_BIB_WARNINGS, MAIN_RESULTS, RE_REF
     global QUESTION_ENVS
-    global NOTE_MAX_LINES, LABEL_PREFIXES, ENFORCE_LABEL_PREFIXES, MARK_LEVEL
+    global NOTE_MAX_LINES, LABEL_PREFIXES, ENFORCE_LABEL_PREFIXES, MARK_LEVEL, NOTE_MACROS
     a = author if isinstance(author, dict) else {}
     th = a.get("theorems") if isinstance(a.get("theorems"), dict) else {}
     THEOREM_ENVS = set(th.get("all") or DEFAULT_THEOREM_ENVS)
@@ -217,6 +237,7 @@ def configure(author: Optional[dict] = None) -> None:
     MAIN_RESULTS = _ac.author_tex(a, "mainResults")
     NOTE_MAX_LINES = int(_ac.author_tex(a, "notes").get("maxLines") or 3)
     notes = a.get("noteMacros") if isinstance(a.get("noteMacros"), dict) else {}
+    NOTE_MACROS = _t2p.note_macros(a) or list(m.lstrip("\\") for m in DEFAULT_MACHINE_MACROS)
     machine = [m.strip().lstrip("\\") for m in (notes.get("machine")
                                                 or DEFAULT_MACHINE_MACROS) if m.strip()]
     # an optional kind in brackets (#110: \Claude[await]{...}; machine_notes.py)
@@ -491,7 +512,7 @@ class RefUse:
 
 @dataclass
 class Finding:
-    kind: str             # "R1" ... "R8", "W1" ... "W5", "BUILD"
+    kind: str             # "R1" ... "R8", "W1" ... "W6", "BUILD"
     severity: str         # "V" (violation) or "W" (warning)
     file: str
     line: int
@@ -540,10 +561,31 @@ def _heading_at(headings: Sequence[Tuple[int, str, str]], offset: int,
     return section, subsection
 
 
+def _blank_struck(text: str) -> str:
+    """``text`` with every ``\\Struck{...}`` (the reword marks' removed words, #137)
+    blanked to spaces, newlines kept: those words are the reviewed text, and a label
+    they name may be gone, so a reference there is not one of the paper's (#150)."""
+    if "\\Struck" not in text:
+        return text
+    out, i = [], 0
+    while True:
+        m = _ac.RE_REWORD_MARK.search(text, i)
+        while m is not None and m.group(1) != "Struck":
+            m = _ac.RE_REWORD_MARK.search(text, m.end())
+        end = _ac.tex_group_end(text, m.end()) if m else None
+        if m is None or end is None:
+            out.append(text[i:])
+            return "".join(out)
+        out.append(text[i:m.start()])
+        out.append("".join(c if c == "\n" else " " for c in text[m.start():end + 1]))
+        i = end + 1
+
+
 def _collect_refs(fragment: str) -> Tuple[List[str], List[str]]:
-    """All labels referenced in a fragment, and all citation keys with pinpoints."""
+    """All labels referenced in a fragment (outside struck words, #150), and all
+    citation keys with pinpoints."""
     labels: List[str] = []
-    for m in RE_REF.finditer(fragment):
+    for m in RE_REF.finditer(_blank_struck(fragment)):
         for part in m.group(2).split(","):
             part = part.strip()
             if part:
@@ -671,7 +713,7 @@ def parse_file(path: str, relpath: str, default_section: str) -> Tuple[
     # the last statement that began at or before the reference)
     starts = [(s.line, s.label) for s in statements]
     ref_uses: List[RefUse] = []
-    for m in RE_REF.finditer(text):
+    for m in RE_REF.finditer(_blank_struck(text)):
         line = index.line(m.start())
         owner = "-"
         for sline, slabel in starts:
@@ -1276,6 +1318,163 @@ def rule_reword_marks(paper: Paper, root: Optional[str],
     return out
 
 
+def _snippet(text: str, limit: int = 100) -> str:
+    text = text.replace('"', "'")
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+
+def style_rows(root: str) -> List["_sp.Row"]:
+    """The plugin's style rows merged with the home's own (``STYLE_FILE``); a row that
+    does not parse is said on stderr and skipped."""
+    extra, problems = _sp.load_rows(os.path.join(root, *STYLE_FILE.split("/")))
+    for problem in problems:
+        print("NOTE: W6 style row skipped: %s" % problem, file=sys.stderr)
+    return _sp.merge(_sp.default_rows(), extra)
+
+
+#: the statuses whose text is reviewed whatever the evidence (the human's ruling of
+#: 2026-12-01, #141): a positive proof review, or the human's attestation
+REVIEWED_STATUSES = ("proved", "proved-modulo")
+
+#: the verdict words of a proof review that leave a sketch's text under review (positive,
+#: or a pending pass: run A confirmed, B to come); a GAP or DISPROVED does not
+REVIEW_POSITIVE_VERDICTS = ("CONFIRMED", "PLAUSIBLE")
+
+_RE_REVIEW_REF = re.compile(r"(?:^|[/:@])reviews/")
+
+
+def record_reviewed(record) -> bool:
+    """Whether a paper claim record's text is under a proof review (#141, the human's
+    ruling of 2026-12-01): kind ``claim`` (the record's ``kind:``), and status proved or proved-modulo, or a
+    ``sketch`` carrying a ``verdict`` or ``audit`` evidence row whose file is a review
+    under the library (``.../reviews/...``) with a CONFIRMED or PLAUSIBLE verdict.
+    Definitions, examples and conjectures, an open or conjectured claim, a refuted one and
+    a sketch without such a row are not."""
+    if record is None:
+        return False
+    kind = (record.fields or {}).get("kind") or record.type
+    if str(kind) != "claim":
+        return False
+    status = str(record.status or "")
+    if status in REVIEWED_STATUSES:
+        return True
+    if status != "sketch":
+        return False
+    cells = getattr(record, "evidence_cells", None)
+    for ev in record.fields.get("evidence") or []:
+        try:
+            kind, ref, verdict = (cells(ev) if cells else
+                                  tuple(c.strip() for c in (str(ev).split("|") + ["", ""])))[:3]
+        except Exception:               # noqa: BLE001 -- an odd row is no review
+            continue
+        word = (str(verdict).split() or [""])[0].upper()
+        if (str(kind).strip() in ("verdict", "audit") and _RE_REVIEW_REF.search(str(ref))
+                and word in REVIEW_POSITIVE_VERDICTS):
+            return True
+    return False
+
+
+def reviewed_labels(root: str, labels: Set[str]) -> Tuple[Dict[str, Optional[bool]],
+                                                            Optional[str]]:
+    """``({label: reviewed}, problem)``: each label's paper record read through the
+    registry engine (the home's namespace, ``paper`` by default). ``None`` for a label
+    whose record exists but cannot be parsed; with ``problem`` set, the registry could not
+    be read at all and the map is empty."""
+    try:
+        import reword_marks
+        eg = reword_marks.engine()
+        ns = eg["workspace"].repo_ns(root) or "paper"
+        store = eg["federation"].store(ns, root)
+    except Exception as exc:            # noqa: BLE001 -- said, never fatal
+        return {}, str(exc) or exc.__class__.__name__
+    if store is None:
+        return {}, "no registry store for `paper` at %s" % root
+    broken = set()
+    for err in getattr(store, "errors", []) or []:
+        m = re.match(r"(.+?\.md)\s*:", str(err))
+        if m:
+            stem = os.path.basename(m.group(1))[:-3]
+            broken.add(stem.replace("__", ":"))
+    out: Dict[str, Optional[bool]] = {}
+    for label in labels:
+        try:
+            rec = store.get(label)
+        except Exception:               # noqa: BLE001
+            rec = None
+        out[label] = None if rec is None and label in broken else record_reviewed(rec)
+    return out, None
+
+
+#: label prefixes that never name a statement's registry record
+_NON_RECORD_LABELS = ("it:", "eq:", "fig:", "sec:", "tab:")
+
+
+def statement_labels(stmt: "Statement") -> List[str]:
+    """Every label of a statement that may name its record: the first and any kept beside
+    it (``\\label{prop:x} \\label{lem:x}``, an old label after a rename), never an item,
+    equation, figure or section label."""
+    out = [stmt.label] if stmt.label and stmt.label != "(unlabelled)" else []
+    for lab in RE_LABEL.findall(stmt.body or ""):
+        lab = lab.strip()
+        if lab and lab not in out and not lab.startswith(_NON_RECORD_LABELS):
+            out.append(lab)
+    return out
+
+
+def rule_style(paper: Paper, root: str) -> List[Finding]:
+    """W6 (#141, warning, never blocking): the style pattern table over every section
+    file's prose. Protected text is only the text of reviewed claims (the human's ruling
+    of 2026-12-01; ``record_reviewed``): a hit there names the statement and is listed
+    for the human, since rewording it is a reword. A hit in a remark, a definition, an
+    example, a question or a claim with no review is prose the writer may rephrase. An
+    unreadable registry or record counts as reviewed, and a NOTE on stderr says so."""
+    rows = style_rows(root)
+    if not rows:
+        return []
+    owner = {(s.file, s.line): s for s in paper.statements}
+    prose_envs = COMMENTARY_ENVS | DEFINITION_ENVS | QUESTION_ENVS
+    hits = []
+    for rel, _section in collect_inputs(root):
+        path = os.path.join(root, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            continue
+        src = read_tex(path)
+        prose = _t2p.extract(src, NOTE_MACROS, THEOREM_ENVS)
+        hits.extend((rel, hit) for hit in _sp.check(prose, rows, src))
+    claims = {}             # (file, line) -> the statement's own labels
+    for rel, hit in hits:
+        if hit.statement is not None and hit.statement[0] not in prose_envs:
+            stmt = owner.get((rel, hit.statement[1]))
+            if stmt is not None:
+                claims[(rel, hit.statement[1])] = statement_labels(stmt)
+    wanted = {lab for labs in claims.values() for lab in labs}
+    reviewed: Dict[str, Optional[bool]] = {}
+    if wanted:
+        reviewed, problem = reviewed_labels(root, set(wanted))
+        if problem:
+            print("NOTE: W6: the paper registry could not be read (%s): the text of every "
+                  "theorem-like statement other than a remark, definition or question is "
+                  "treated as reviewed (listed for the human)" % problem, file=sys.stderr)
+            reviewed = {label: None for label in wanted}
+        unreadable = sorted(lab for lab, v in reviewed.items() if v is None)
+        if unreadable and not problem:
+            print("NOTE: W6: the registry record of %s could not be read: its text is "
+                  "treated as reviewed (listed for the human)" % ", ".join(unreadable),
+                  file=sys.stderr)
+    out: List[Finding] = []
+    for rel, hit in hits:
+        msg = '"%s" %s' % (_snippet(hit.tex), hit.message)
+        if hit.statement is not None:
+            env, line = hit.statement
+            labels = claims.get((rel, line)) or []
+            if any(reviewed.get(lab, False) is not False for lab in labels):
+                msg += (" (statement text of %s: report only; rewording a reviewed "
+                        "statement is a reword, not a style fix)" % labels[0])
+        out.append(Finding("W6", "W", rel, hit.line, "style:%s#%s" % (hit.rule, hit.key),
+                           msg))
+    return out
+
+
 def run_rules(paper: Paper, root: Optional[str] = None) -> List[Finding]:
     findings: List[Finding] = []
     findings.extend(paper.anomalies)
@@ -1604,7 +1803,8 @@ def report(findings: List[Finding], summary: Optional[BuildSummary],
            registry_path: Optional[str], statements: int) -> int:
     """Print the findings and return the exit code."""
     violations = [f for f in findings if f.severity == "V"]
-    warnings = [f for f in findings if f.severity == "W"]
+    warnings = [f for f in findings if f.severity == "W" and f.kind not in NON_BLOCKING_KINDS]
+    style = [f for f in findings if f.kind in NON_BLOCKING_KINDS]
 
     print("Parsed %d theorem-like statements." % statements)
     print("")
@@ -1620,11 +1820,22 @@ def report(findings: List[Finding], summary: Optional[BuildSummary],
     if not warnings:
         print("  none")
     print("")
+    if style:
+        print_style(style)
     if summary is not None:
         print(summary.render())
     if registry_path:
         print("Registry written: %s" % registry_path)
     return len(violations)
+
+
+def print_style(style: List[Finding]) -> None:
+    print("STYLE (%d; warnings only, never blocking)" % len(style))
+    for f in style:
+        print("  " + f.render())
+    if not style:
+        print("  none")
+    print("")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1649,6 +1860,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "the nearest .claude/academy.json at or above --root)")
     parser.add_argument("--defaults", action="store_true",
                         help="ignore any academy.json and use the built-in vocabulary")
+    style_group = parser.add_mutually_exclusive_group()
+    style_group.add_argument("--style", action="store_true",
+                             help="print only the W6 style findings (no registry, no "
+                                  "build summary); exit 0 unless the paper cannot be read")
+    style_group.add_argument("--no-style", action="store_true",
+                             help="skip the W6 style table")
     args = parser.parse_args(argv)
 
     if args.self_test:
@@ -1671,6 +1888,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("I/O ERROR: %s" % exc, file=sys.stderr)
         return 2
 
+    if args.style:
+        style = rule_style(paper, root)
+        print("Parsed %d theorem-like statements." % len(paper.statements))
+        print("")
+        print_style(style)
+        return 0
+
     findings = run_rules(paper, root)
     summary = None if args.no_log else summarise_build(root)
 
@@ -1678,11 +1902,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.no_registry:
         registry_path = os.path.join(root, args.registry.replace("/", os.sep))
         write_registry(paper, registry_path, findings)
+    if not args.no_style:
+        findings = findings + rule_style(paper, root)
 
     violations = report(findings, summary, registry_path, len(paper.statements))
     if summary is not None:
         violations += summary.errors + summary.undefined + summary.qq + len(summary.corrupted)
-    warnings = sum(1 for f in findings if f.severity == "W")
+    warnings = sum(1 for f in findings
+                   if f.severity == "W" and f.kind not in NON_BLOCKING_KINDS)
     if violations:
         return 1
     if args.strict and warnings:

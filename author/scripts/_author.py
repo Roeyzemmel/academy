@@ -172,10 +172,17 @@ def load_baseline(home, config):
         return set()
 
 
+#: checker rules that are reported and recorded in the baseline but never block a gate
+#: (W6, the style table: warnings only, #141)
+NON_BLOCKING_RULES = ("W6",)
+
+
 def new_findings(home, config, output):
-    """The findings in ``output`` that the recorded baseline does not accept."""
+    """The findings in ``output`` that the recorded baseline does not accept, without the
+    non-blocking rules (``NON_BLOCKING_RULES``), which no gate blocks on."""
     base = load_baseline(home, config)
-    return {k: v for k, v in findings(output).items() if k not in base}
+    return {k: v for k, v in findings(output).items()
+            if k not in base and k.rsplit("|", 1)[-1] not in NON_BLOCKING_RULES}
 
 
 # ----------------------------------------------------------------------------
