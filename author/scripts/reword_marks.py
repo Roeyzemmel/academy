@@ -45,6 +45,13 @@ and reported. Each file is rewritten only when it changed, with its line endings
 a written statement is read back through the engine and must hash as before, or its file
 is restored and the run fails.
 
+**Whose reviewed text** (#151): the environment found by a stale record's label is
+another record's statement when its first registry label is another record that does not
+supersede it (a record merged into that statement keeps its label there as an alias).
+That record's reviewed text is not this statement's: it is skipped, reported as an
+ambiguous base, and does not keep marks on the environment. A rename (the owner
+``supersedes`` the label, directly or through a chain) is the same statement's history.
+
 Exit codes: 0 done (dry run: nothing failed to read); 1 a statement could not be
 recovered or a write was undone; 2 an error (no Author home, no library, no engine).
 """
@@ -574,6 +581,37 @@ def where(home, label):
     return None
 
 
+RE_ENV_LABEL = re.compile(r"\\label\{([^{}]*)\}")
+
+
+def _supersedes(store, rid, limit=64):
+    """The ids record ``rid`` supersedes, directly or through the records it supersedes (a
+    chain of renames, T-0476), namespace prefix dropped."""
+    out, todo = set(), [rid]
+    while todo and len(out) < limit:
+        rec = store.records.get(todo.pop())
+        sup = (rec.fields if rec is not None and isinstance(rec.fields, dict) else {}) \
+            .get("supersedes")
+        for x in (sup if isinstance(sup, (list, tuple)) else [sup] if sup else []):
+            x = str(x or "").strip()
+            x = x.split(":", 1)[1] if x.startswith(store.ns + ":") else x
+            if x and x not in out:
+                out.add(x)
+                todo.append(x)
+    return out
+
+
+def env_owner(store, env_text, label):
+    """The record whose statement the environment ``env_text`` (found by ``label``) is:
+    its first ``\\label`` that is a registry record. ``label`` reviewed this text's
+    ancestor only when it is that record, or one the owner supersedes (a rename); a
+    record merged into another statement keeps its own label there as an alias, and its
+    reviewed text is another statement's (#151). ``(owner, own)``."""
+    owner = next((lab.strip() for lab in RE_ENV_LABEL.findall(env_text)
+                  if lab.strip() in store.records), label)
+    return owner, owner == label or label in _supersedes(store, owner)
+
+
 def plan(home, library=None, labels=None):
     """What a run would do: ``{"items": [...], "remove": [...], "kept": [...]}``.
 
@@ -608,6 +646,19 @@ def plan(home, library=None, labels=None):
         current_raw = text[span[0]:span[1]]
         row["had_marks"] = has_marks(current_raw)
         current = strip_in_place(current_raw)
+        owner, own = env_owner(store, current, label)
+        if not own:
+            # #151: an alias label of another record's statement (a record merged into
+            # it): its review chain is not this environment's, so its reviewed text is
+            # never diffed against it
+            row["alias_of"] = owner
+            row["reason"] = ("ambiguous base: \\label{%s} sits in the statement of %s, a "
+                             "record that does not supersede it (a record merged into "
+                             "another's statement); its reviewed text is not this "
+                             "statement's, so nothing is marked from it (mark %s superseded, "
+                             "or review the merged statement)" % (label, owner, label))
+            out.append(row)
+            continue
         if hash_of(current) != it["hash"]:
             row["reason"] = ("its environment hashes to %s here, not %s as the registry "
                              "reads it" % (hash_of(current), it["hash"]))
@@ -633,7 +684,8 @@ def plan(home, library=None, labels=None):
             row["marked"] = marked
         out.append(row)
     _one_per_environment(out)
-    stale_labels = {i["id"] for i in items}
+    # a stale alias of another record's statement (#151) does not keep its marks
+    stale_labels = {r["label"] for r in out if not r.get("alias_of")}
     remove, kept = [], []
     for path, text, span, rids in marked_statements(home, store):
         rel = os.path.relpath(path, home).replace("\\", "/")
@@ -831,7 +883,8 @@ def main(argv=None):
                   "mark); --apply refuses until it does")
         for p in problems:
             print("problem: " + p)
-    lost = any(r["recovered"] is None for r in result["items"])
+    # an alias of a merged record (#151) is skipped with its reason, not a lost text
+    lost = any(r["recovered"] is None and not r.get("alias_of") for r in result["items"])
     return 1 if (lost or problems) else 0
 
 

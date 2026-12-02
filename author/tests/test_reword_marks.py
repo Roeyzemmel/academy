@@ -298,6 +298,60 @@ class RewordMarks(unittest.TestCase):
         self.assertNotIn("[R8]", cp_out)
         self.assertNotIn("[W5]", cp_out)
 
+    def merge_bar_into_foo(self, supersedes=""):
+        """lem:bar, proved on its own reviewed text, is folded into prop:foo: its
+        environment goes and its label stays on prop:foo's as an alias (#151)."""
+        self.sb.write(os.path.join(self.home, "claims", "paper", "lem__bar.md"),
+                      "---\nid: paper:lem:bar\ntitle: lem:bar\nstatus: proved\n"
+                      "where: sections/a.tex\nhistory:\n  - 2026-11-02 | proved | x\n---\n")
+        self.sb.write(self.tex, TEX_OLD)
+        h_bar = self.hash_now("lem:bar")
+        self.assertNotEqual(h_bar, "None")
+        d = os.path.join(self.lib, "reviews", "paper", "lem-bar", "2026-11-01-T-0009")
+        for run in "AB":
+            self.sb.write(os.path.join(d, run + ".md"), RUN.format(
+                label="lem:bar", pass_="2026-11-01-T-0009", run=run, n=ord(run) - 64,
+                low=run.lower(), h=h_bar, extra=""))
+        self.sb.write(os.path.join(d, "decision.md"), "# decision\n\n- outcome: `confirmed`\n")
+        merged = TEX_OLD.replace("\\label{prop:alias}", "\\label{lem:bar}").replace(
+            "\n\\begin{lem}\\label{lem:bar}\nBar holds.\n\\end{lem}\n", "")
+        self.sb.write(self.tex, merged)
+        if supersedes:
+            path = os.path.join(self.home, "claims", "paper", "prop__foo.md")
+            self.sb.write(path, self.sb.read(path).replace(
+                "status: proved\n", "status: proved\nsupersedes: %s\n" % supersedes))
+        # prop:foo itself is reviewed on its current (merged) text: not stale
+        self.blind_pass("2026-11-03-T-0010", self.hash_now())
+        return merged
+
+    def test_a_merged_records_reviewed_text_is_never_struck_into_the_merge_target(self):
+        merged = self.merge_bar_into_foo()
+        self.configure()
+        data = json.loads(self.script("--json")[1])
+        (item,) = data["items"]
+        self.assertEqual(item["label"], "lem:bar")
+        self.assertIsNone(item["marked"])
+        self.assertIn("ambiguous base", item["reason"])
+        self.assertIn("prop:foo", item["reason"])
+        code, out, err = self.script("--apply")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("ambiguous base", out)
+        self.assertEqual(self.sb.read(self.tex), merged)
+        # marks an earlier run wrote there from the alias are removed, not kept
+        self.sb.write(self.tex, merged.replace("Then every", "Then \\Struck{Bar holds.} every"))
+        code, out, err = self.script("--apply")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.sb.read(self.tex), merged)
+
+    def test_a_renamed_records_reviewed_text_still_marks_its_statement(self):
+        # the owner supersedes the alias (a rename, T-0476): the same statement's history
+        self.merge_bar_into_foo(supersedes="paper:lem:bar")
+        data = json.loads(self.script("--json")[1])
+        (item,) = data["items"]
+        self.assertEqual(item["label"], "lem:bar")
+        self.assertNotIn("ambiguous base", item["reason"])
+        self.assertIsNotNone(item["recovered"])
+
     def test_apply_refuses_a_write_that_would_move_a_hash(self):
         self.configure()
         env = TEX_NEW[TEX_NEW.index("\\begin{prop}"):TEX_NEW.index("\\end{prop}") + 10]
