@@ -105,6 +105,22 @@ subject-specific knowledge; it adds obligations and never removes one of the ste
    summary, a citing claim), compare hypothesis by hypothesis. A restatement that
    lost a hypothesis or gained a conclusion is a `global OVERSTATED` finding.
 
+**A stepped proof** (#127: an attempt with `form: steps`, its `## Proof` a tree of numbered
+steps `**<1>3.**`, sub-steps `<2>1` under their parent, full name `<1>3.<2>1`; the grammar is
+the Researcher's `references/notebook-editing.md`, "Proof attempts in the step form"). Do
+steps 1 and 3 first, without the tree. Then the tree is your starting ledger (step 2), not
+your conclusion: for each step, does its assertion follow from its `BY` line within those
+inputs' real hypotheses (a card for `bib:`, a status for an id, an ancestor's ASSUME or CASE
+in scope)? Is each `DEF` entry really notation only (a definition whose content the step
+uses is an input, step 5)? Does each `QED` follow from its siblings, and does the top level
+prove the statement as stated (true steps whose QED proves another statement are a `global
+OVERSTATED` finding)? An input a step uses but does not cite is an `add_dependency` naming the
+step. Name the step in every finding, and in `blocking` (`<1>4.<2>2: ...`, after the item
+when there are items: `C2: <1>4: ...`). A step whose body is `GAP.` is a gap the producer
+declared. Your brief gives the step skeleton (each step's assertion with its `BY` and
+`DEF`, from the pass's `steps.json`) when the proof is in the step form; read the steps
+themselves in the attempt.
+
 ## Reword mode (run R)
 
 Your brief says `run: R` and `mode: reword` and names a **bundle file** (written by
@@ -256,6 +272,26 @@ the union of theirs; `blocking` names the item (`C3: step 4 ...`). A hypothesis 
 item's proof uses is a finding (step 1): name it in the report, and give `gap_class:
 hypothesis` when it is the only one. A statement without named items: leave both
 lines out.
+
+**A stepped proof** also gets one line per run, after `items` (or after `gap_class`
+when there are no items), giving **one word per level-1 step** (#127, the human's
+decision D5 (B)):
+
+```
+steps: <step word [modulo ids]; one entry per level-1 step, in order, separated by ;>
+```
+
+for example `steps: <1>0 CONFIRMED; <1>1 CONFIRMED; <1>4 GAP; <1>6 CONFIRMED modulo
+nb:DEF-3; <1>7 CONFIRMED`, on one line. The word is one of the four: PLAUSIBLE for a
+step you could not check; a step's `modulo` lists the inputs that step's argument rests
+on that are not established. Every level-1 step gets an entry (a missing one is the
+anomaly `steps-incomplete`). A level-2 step is named, by its full name (`<1>4.<2>2 GAP`),
+only when it carries a finding, and then its parent's word is the weaker of the two.
+The table checks the line against the rest of the block: an item (or the whole verdict)
+is never stronger than a step of its proof (an item CONFIRMED over a GAP step is read
+at GAP, with an anomaly); an item's `modulo` contains the modulo of its steps;
+`blocking` names a step you call GAP. Decisions stay per item. A proof without steps:
+leave the line out.
 
 `gap_class` says what the blocking finding touches, and so who repairs it
 (`academy/references/roster-rules.md`, "Role cut"): `hypothesis` (a hypothesis is

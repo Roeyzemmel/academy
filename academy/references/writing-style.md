@@ -679,6 +679,18 @@ their status*, *Gaps*).
 - Intermediate results are split out as their own claim objects (rule 8), each with its
   own short proof.
 - Reasoning that did not survive goes under *Why it fails*, not into *Proof*.
+- **Steps or prose** (#127; the grammar: the Researcher's `references/notebook-editing.md`,
+  "Proof attempts in the step form"). *Proof* may be a tree of numbered steps (`**<1>2.**`,
+  each one sentence with a `BY` line of what it uses, `DEF` for definitions only unfolded,
+  each level ending in `QED`), with `form: steps` in the attempt's frontmatter. It is
+  required for a composite proof kept together (rule 5) and for a repair after a GAP whose
+  review named no single step, and optional otherwise; a proof of a few inferences stays
+  prose. The tree is the rule-5 composite proof with its reasons pulled into one line, never
+  a license for a long proof: the length limit (rule 3) holds for the whole, a level-1 step
+  past about five lines is split or extracted, and a third level (allowed only with a
+  `DEPTH:` reason) is a chain of lemmas that was missed. A step is never cited from another
+  proof (rule 3): promote it to a statement first. In the paper the steps become prose or
+  rule-5 paragraphs, never Lamport numbers.
 
 ## For reviewers
 

@@ -105,6 +105,7 @@ The inbox runs the same script for a `prove` ticket. The script:
      **After a reword GAP** (#147; newest decided pass `reword-gap` in `reviews.py list`): a reword
      on the confirmed pass, `Verify <claim> (reword of <pass>)`, even for a rewritten proof.
      The result: `record_change`, `record_verify`, `record_verify_why`.
+   - **Step form** (#127 3d): outcome, GAP-step falsifiers and D4 (b) from `registry.py steps --json --prove` (docs/workflows.md); `notebook.py promote-step`.
 
    On a ticket, the result line names the verify ticket and the dependencies, or the gaps
    and the falsifier ticket filed.

@@ -19,6 +19,12 @@ the base pass is filed under; it is kept (only when given) and must be a namespa
 (``ns:id``), else the stop is blocked once. A reword on a reword pass (#127) may also
 name ``root_pass`` and ``root_hash``, the chain's blind root; they are kept only when given.
 
+A stepped proof's run (#127, phase 3c) gives ``steps:``, one word per level-1 step
+(``<1>1 CONFIRMED; <1>4 GAP; <1>6 CONFIRMED modulo nb:DEF-3``): it is kept after the item
+keys, only when given. A line not in that shape blocks the stop once, naming what is
+wrong; a second stop lands it as written, and the decision table reports its problems as
+anomalies.
+
 **Idempotent by run.** A landing is keyed by the reviewer's agent id (the tail of
 ``run_id``): a second SubagentStop of the same reviewer -- the hook firing twice, a
 manual re-landing -- finds its record and leaves it (identical report) or rewrites it in
@@ -71,6 +77,10 @@ AMEND_KEYS = ("mode", "base_pass", "base_hash", "amended_with")
 #: a structured record's per-item reading (#127), written after ``gap_class`` only when the
 #: block gives it; a record without it is unchanged
 ITEM_KEYS = dt.ITEM_FIELDS
+#: a stepped proof's per-step words (#127, phase 3c: ``steps: <1>1 CONFIRMED; <1>4 GAP``),
+#: written after the item keys only when the block gives them; its shape is checked
+#: (``steps_problems``) and a bad one blocks the stop once
+STEP_KEYS = dt.STEP_FIELDS
 
 
 def record_keys(reword, base_subject=False, amend=False, suggests=False, chain=False,
@@ -79,11 +89,11 @@ def record_keys(reword, base_subject=False, amend=False, suggests=False, chain=F
     so a reword record of the same subject is unchanged; ``root_pass`` / ``root_hash``
     (#127, a reword on a reword: the chain's blind root) only when the block gave them;
     ``add_dependency`` only when the block suggests one, the amend keys only for an amend
-    run; ``items`` (#127): the per-item keys the block gave."""
+    run; ``items`` (#127): the per-item and per-step keys the block gave."""
     keys = RECORD_KEYS
     if items:
         i = keys.index("gap_class") + 1
-        keys = keys[:i] + tuple(k for k in ITEM_KEYS if k in items) + keys[i:]
+        keys = keys[:i] + tuple(k for k in ITEM_KEYS + STEP_KEYS if k in items) + keys[i:]
     if suggests:
         i = keys.index("modulo") + 1
         keys = keys[:i] + ("add_dependency",) + keys[i:]
@@ -99,7 +109,7 @@ def record_keys(reword, base_subject=False, amend=False, suggests=False, chain=F
 
 ASK = ("Close your report with the VERDICT block, exactly in the shape your "
        "instructions give (VERDICT, then subject, pass, run, verdict, modulo, model, "
-       "statement_hash, blocking, gap_class, ticket; add_dependency when you suggest one; items and hypotheses_used when the statement names its items; in reword mode also mode, base_pass, "
+       "statement_hash, blocking, gap_class, ticket; add_dependency when you suggest one; items and hypotheses_used when the statement names its items; steps when the proof is in the step form; in reword mode also mode, base_pass, "
        "base_hash, reword_scope, and base_subject, root_pass, root_hash when the bundle gives them; in amend mode also mode, base_pass, base_hash, "
        "amended_with), as the last thing in your final message. "
        "The hook that lands your verdict reads only that block.")
@@ -113,6 +123,26 @@ ASK_PASS = ("Your VERDICT block's %s is not a value from your brief (got %s). Co
             "subject, pass and statement_hash exactly as the brief gives them, and close "
             "with the VERDICT block again. If the brief gave none, say so in one line and "
             "close anyway: the record is then held aside for the review-chair.")
+
+
+ASK_STEPS = ("Your VERDICT block's steps line is not in its shape (%s). Write it on one line "
+             "as `steps: <1>1 CONFIRMED; <1>2 GAP; <1>3 CONFIRMED modulo <ids>`: one entry "
+             "per level-1 step of the proof, separated by `;`, each the step's number, one of "
+             "CONFIRMED, PLAUSIBLE, GAP, DISPROVED, and optionally `modulo` with the inputs; a "
+             "sub-step by its full name (<1>4.<2>2) only when it carries a finding. Close with "
+             "the VERDICT block again.")
+
+
+def steps_problems(block):
+    """What is wrong with a VERDICT block's ``steps:`` line (#127, phase 3c): the parser's
+    problems; empty when the line is absent or well formed."""
+    v = str((block or {}).get("steps") or "").strip()
+    if v.lower() in dt.NONE_WORDS:
+        return []
+    parsed, probs = dt.parse_steps(v)
+    if not parsed and not probs:
+        probs = ["no entry"]
+    return probs
 
 
 def agent_key(event):
@@ -254,7 +284,7 @@ def land(event, text, home, now=None, report=None):
     suggests = bool(rec.get("add_dependency"))
     if suggests:
         meta["add_dependency"] = rec["add_dependency"]
-    given = tuple(k for k in ITEM_KEYS
+    given = tuple(k for k in ITEM_KEYS + STEP_KEYS
                   if str(block.get(k) or "").strip().lower() not in dt.NONE_WORDS)
     for k in given:
         meta[k] = str(block.get(k)).strip()
@@ -309,6 +339,9 @@ def main():
         if probs:
             got = ", ".join("%s %r" % (p, (block.get(p) or "").strip()) for p in probs)
             return ac.emit_block(ASK_PASS % (" and ".join(probs), got))
+        sp = steps_problems(block)
+        if sp:
+            return ac.emit_block(ASK_STEPS % "; ".join(sp))
     home = ex.expert_home()
     if not home or not os.path.isdir(home):
         return _error("no Expert library home in workspace.json (%s); the report is only "

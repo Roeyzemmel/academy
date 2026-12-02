@@ -81,7 +81,11 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   > subject: `<id>` · pass: `<pass>` · run: `A` · statement_hash: `<hash>` ·
   > ticket: `<T-NNNN or none>`
 
-- Write nothing in the pass folder, the registry or the board about this review while
+  For a proof in the step form, the step skeleton that `reviews.py steps-json` printed
+  goes before the ids line, with the ask for the `steps:` line (section 1-steps).
+
+- Write nothing in the pass folder (but the `steps.json` of `reviews.py steps-json`,
+  written before run A), the registry or the board about this review while
   a run is in flight. A reviewer that could read a verdict mid-flight is no longer
   blind (the `review_blind_guard` hook enforces the reviews/ side of this).
 
@@ -137,6 +141,43 @@ record's status follows from them. With a `confirmed` / `confirmed-modulo` whole
 outcome the whole grounds still serve (`claims_propose_status` without `item` sets every
 item at once). An unused hypothesis (`hypotheses_used` missing one) is a finding for the
 record's `decision.md` and a `prove` ticket (class `hypothesis`) to the Researcher.
+
+## 1-steps. A stepped proof: one word per level-1 step (#127)
+
+An attempt in the step form (`form: steps`; its `## Proof` a tree `<1>1`, `<1>2`, ...)
+gets a `steps.json` in the pass folder at the pass's start: `py $E/reviews.py steps-json
+<id> <pass>` (the workflow's prepare stage runs it after `new-pass`) writes the
+attempt's `registry.py steps --json` there (the steps with their hashes, the item
+closures, the grammar's findings), keeps one already there, and writes nothing for a
+prose proof or a tex statement. It prints the step skeleton, which goes into both blind
+briefs, identical, after the obligation-ledger line; a later repair diffs its step hashes
+against it. Each run's verdict block then carries `steps: <1>1 CONFIRMED; <1>4 GAP; ...`,
+one word per level-1 step (a sub-step by its full name only with a finding), and
+`blocking` names a step.
+
+`decision_table.py` reads the `steps.json` beside A.md (`--steps` names another, `-`
+none). The decisions stay per item (or on the whole statement, section 1-items); it adds
+the consistency checks of the human's decision D5 (B), each an `anomaly` line:
+
+- `steps-incomplete`: a level-1 step the run gave no word; the run is read by its items
+  as today.
+- An item (or the whole verdict) CONFIRMED while a step of its closure (the step proving
+  it, the steps its `BY` lines reach) is weaker: the item is read at the weaker word, so
+  a GAP step holds exactly the items whose closure contains it and is routed as their
+  GAP. A CONFIRMED item lacking the modulo of its steps is read modulo it too.
+- A sub-step word stronger than its parent's, a step name that is not in the tree, a
+  `blocking` that names no step or a step the run does not call GAP.
+- The closure check (decision D8 (b)): each item's closure proposes its modulo (its
+  inputs not established at the pass's start) and the hypotheses it cites; a run whose
+  item modulo or `hypotheses_used` differs gets an anomaly `closure (D8): ...`. The
+  run's word decides: nothing is re-read.
+
+When A and B disagree, `steps.differ` names each step where their words differ, the
+summary says it, and every item to file carries `steps` and the same text, so the
+follow-up targets a step instead of "the proof". Put the step words of both runs and
+the anomalies in `decision.md`. A run without `steps:` on a stepped proof is read as
+today, with `steps_note`; a pass without `steps.json` (a prose proof, a pass opened
+before phase 3c) is decided exactly as before; a reword or amend pass is not checked.
 
 ## 1a. The falsifier, on a GAP verdict
 

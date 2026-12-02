@@ -247,6 +247,7 @@ from ..core import schema as _schema  # noqa: E402
 from ..core import workspace as _workspace  # noqa: E402
 from ..core import stale as _stale  # noqa: E402
 from ..core import structure as _structure  # noqa: E402
+from ..core import steps as _steps  # noqa: E402
 from ..core.edit import Doc as _Doc  # noqa: E402
 
 #: s1's own fields, kept beside the core ones in schema v2 (the home's data: the
@@ -898,7 +899,68 @@ def run_check(kb):
     _check_assumptions(kb)
     _check_proved_deps(kb)
     _check_stale(kb)
+    _check_steps(kb)
     return kb.errors, kb.warnings
+
+
+def _proofs_dir(root):
+    cfg = _workspace.read_config(root) or {}
+    rel = (cfg.get("paths") or {}).get("proofs") or "proofs"
+    return Path(root) / (rel[0] if isinstance(rel, list) else rel)
+
+
+def _attempt_parts(kb, obj):
+    """``(hypotheses, items)`` keys of the record an attempt's ``object:`` names, or
+    ``(None, None)`` when it is not structured or cannot be read from here."""
+    obj = str(obj or "").strip()
+    ns = _workspace.repo_ns(kb.root)
+    try:
+        if ":" in obj and obj.split(":", 1)[0] != ns:
+            from ..core import federation
+            _state, rec, _d = federation.resolve(obj, kb.root)
+            if rec is None:
+                return None, None
+            st = federation.store_from(rec.ns, kb.root)
+            rid = rec.id
+        else:
+            st = S1Store(ns or "", kb.root, kb=kb)
+            rid, _via = lookup(kb, obj.split(":", 1)[-1])
+            if rid is None:
+                return None, None
+        s = st.structure(rid)
+    except Exception:          # noqa: BLE001 -- a foreign home that cannot be read: skip
+        return None, None
+    if s is None:
+        return None, None
+    return list(s["hypotheses"]), list(s["items"])
+
+
+def _check_steps(kb):
+    """The step checks (#127, phase 3b; ``core/steps.py``) on every attempt that declares
+    ``form: steps``, as warnings (the human's decisions of 2026-12-02; ``registry.py
+    steps ID`` exits non-zero on the same violations), and the D4 (b) flag on a prose
+    composite proof written since the ruling."""
+    d = _proofs_dir(kb.root)
+    if not d.is_dir():
+        return
+    for p in sorted(d.glob("*/attempt-*.md")):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        rel = p.relative_to(kb.root).as_posix()
+        meta, _b, _f, _problem = _steps.split_attempt(text, rel)
+        if str(meta.get("form") or "").strip() == "steps":
+            hyps, items = _attempt_parts(kb, meta.get("object"))
+            a = _steps.analyse(text, rel, hyps, items)
+            for f in a.findings:
+                kb.warn(f"{rel}:{f.line}", "steps %s %s%s" % (
+                    "violation:" if f.level == "V" else "warning:",
+                    (f.step + ": ") if f.step else "", f.message))
+        elif _steps.composite_without_steps(text):
+            kb.warn(rel, "D4 (b): a composite proof kept together (run-in Step/Case labels) "
+                         "is written in the step form (`form: steps`; the Researcher's "
+                         "notebook-editing.md)")
 
 
 def _check_stale(kb):

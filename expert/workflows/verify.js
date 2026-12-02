@@ -172,6 +172,7 @@ const PREP = {
       required: ['request', 'request_status', 'attempt', 'reviewed_attempt'] },
     researcher: { type: 'string', description: 'blind mode: the instance field of `reviews.py researcher-for <claim> --party <each from and to of the ticket and its parent chain>` (a researcher@ instance, or human)' },
     researcher_why: { type: 'string', description: 'its why field, verbatim' },
+    steps: { type: 'string', description: 'the whole output of `reviews.py steps-json <claim> <pass>`, verbatim (a JSON object: written, kept, level1, skeleton, reason)' },
   },
   required: ['ok', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
 }
@@ -360,10 +361,11 @@ const prep = await launch(STAGE('prepare', [
   MODE === 'reword' ? `base_pass: ${A.base_pass || '(find it: reviews.py list; the last confirmed pass, blind or reword, #127)'}` : '',
   A.base_subject ? `base_subject: ${A.base_subject}` : '',
   A.findings ? `findings for the bundle: ${A.findings}` : '',
+  `Once the pass is open (a resumed pass too), run \`reviews.py steps-json ${A.claim} <pass>\` once (#127: it writes the attempt's steps.json into the pass folder when the proof is in the step form, keeps one already there, and writes nothing otherwise) and return its whole output verbatim as steps; fix nothing, whatever it prints.`,
   '',
   MODE === 'reword'
     ? `conclude.md section 7 steps 1-4: take the ticket, recover old.txt, check the old hash (for a reword base pass: the wording its R confirmed, #127), \`reviews.py new-pass <id> --reword-of <base pass>\` (with --base-subject when given), write the bundle with \`reviews.py reword-brief ... --out-dir <the session's scratch folder>\` (no --new-file: it takes the registry's statement; --out-dir writes it to this claim's and pass's own file and prints the path, which you return as bundle: never a shared <scratch>/bundle.md, #146); when the ticket's ask says the proof changed since the base pass (a repair after a reword GAP, #147: still a reword, even with the proof rewritten), add --proof-file <the attempt it names as the proof now> and --base-proof-file <the proof the base pass reviewed, when that file exists>, both absolute paths in the claim's home. statement_hash is the NEW statement's hash, the registry engine's: \`reviews.py hash --claim ${A.claim}\` (T-0464).`
-    : `conclude.md section 0: take the ticket (its budget field gates nothing: never block it for budget), pin and hash the statement with \`reviews.py hash --claim ${A.claim}\` (the registry engine's statement text, the hash claims_set_status checks; never a hand-copied extract, T-0464), open the pass (\`reviews.py new-pass\`, \`reviews.py dir\`). For a statement that lives in a tex file, location is the output line of \`statement.py <label> --where --home <that Author home>\` (the file and the line ranges of the statement and its proof): a section file is too large to read whole, and the reviewer has no shell to find the lines. Write nothing in the pass folder. ` +
+    : `conclude.md section 0: take the ticket (its budget field gates nothing: never block it for budget), pin and hash the statement with \`reviews.py hash --claim ${A.claim}\` (the registry engine's statement text, the hash claims_set_status checks; never a hand-copied extract, T-0464), open the pass (\`reviews.py new-pass\`, \`reviews.py dir\`). For a statement that lives in a tex file, location is the output line of \`statement.py <label> --where --home <that Author home>\` (the file and the line ranges of the statement and its proof): a section file is too large to read whole, and the reviewer has no shell to find the lines. Write nothing in the pass folder yourself (steps-json writes its steps.json). ` +
       'new-pass returns the open pass of this same ticket when one is open (a rerun, #89): then list in landed the run files already in its folder (A.md, B.md) with the statement_hash of each one\'s frontmatter. ' +
       'Report the claim\'s falsifier on record (falsifier; conclude.md section 0, the sources prove.js accepts, #117): one that attacked this claim; or one recorded on a declared input, or on the parent lead or direction item, whose class or statement covers it, saying how; ' +
       'or the ticket thread records one (a falsifier request on this claim, once it is back: its result); or the human waived it on the ticket or the claim (quote that thread line verbatim); else none. ' +
@@ -398,6 +400,27 @@ if (stale.length) {
   return { claim: A.claim, outcome: 'not-started', pass: prep.pass,
     reason: `the open pass ${prep.pass} of this ticket holds run(s) ${stale.join(', ')} that cannot be resumed (another statement hash, or B without A): abandon it (reviews.py abandon ${A.claim} ${prep.pass} --reason "statement changed") and run again` }
 }
+// #127 phase 3c: the pass's steps.json (written by the prepare stage's `reviews.py steps-json`,
+// read beside the runs by decision_table.py) and the step skeleton the blind briefs carry
+const notes = []
+const STEPS = (() => {
+  const t = String(prep.steps || '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
+  if (!t) { notes.push('the prepare stage returned no steps-json output: no step skeleton in the briefs'); return null }
+  try {
+    const v = JSON.parse(t)
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v
+  } catch (e) { /* refused below */ }
+  notes.push(`the steps-json output is no JSON object (${JSON.stringify(t.slice(0, 160))}): no step skeleton in the briefs`)
+  return null
+})()
+const LEVEL1 = STEPS && STEPS.written && Array.isArray(STEPS.level1) ? STEPS.level1.map(String) : []
+if (STEPS && STEPS.written) notes.push(`steps.json ${STEPS.kept ? 'kept (written at the pass\'s start)' : 'written'} in the pass folder: ${LEVEL1.length} level-1 steps${STEPS.violations ? `, ${STEPS.violations} violation(s) of the step grammar` : ''}`)
+else if (STEPS) notes.push(`no steps.json: ${STEPS.reason || 'no reason given'}`)
+const stepsBrief = LEVEL1.length && STEPS.skeleton
+  ? `The proof is in the step form (rigor-reviewer, "A stepped proof"): after you have pinned the statement down and tried to break it, take the step skeleton below as your starting ledger; ` +
+    `close with a steps: line in your VERDICT block, one word per level-1 step (${LEVEL1.join(', ')}), and name the step in blocking.\n` +
+    `Step skeleton (${STEPS.attempt || 'the attempt'}):\n${STEPS.skeleton}\n`
+  : ''
 const ids = `subject: ${A.claim} · pass: ${prep.pass} · run: RUN · statement_hash: ${prep.statement_hash} · ticket: ${ticket}`
 let amendBundle = ''      // set once the amend bundle is written (run B in amend mode)
 const brief = (run) => run === 'B' && amendBundle
@@ -409,10 +432,9 @@ const brief = (run) => run === 'B' && amendBundle
     `the proof is at ${prep.location}. The question: does the proof as reviewed still prove the new wording?\n` +
     ids.replace('RUN', 'R')
   : `Review ${A.claim}: its statement and proof are at ${prep.location}. The question: ${QUESTION} ` +
-    `Work through your obligation ledger before reading the proof.\n` + ids.replace('RUN', run)
+    `Work through your obligation ledger before reading the proof.\n` + stepsBrief + ids.replace('RUN', run)
 
 // ---- 2. Review: one run, checked by the table, relaunched once when it did not land ----
-const notes = []
 let amending = false      // run A suggested a dependency: B is an amend run (2026-11-20)
 const table = (run) => launch(STAGE('table', [
   `pass_dir: ${prep.pass_dir}`, `run: ${run}`, `claim: ${A.claim}`,
@@ -909,6 +931,7 @@ const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, no
          packet: done.packet, tickets: done.tickets, report: done.report, anomalies: extra, falsifier_request: falsifierRequest,
          settle: settled ? { outcome: settled.outcome, proposed_status: settled.proposed_status || null, modulo: settled.modulo, stops: settled.stops,
            problems: settled.problems, attempts: settled.attempts, filed: settleFiled } : null,
+         steps: STEPS && STEPS.written ? { file: STEPS.written, kept: !!STEPS.kept, level1: LEVEL1 } : null,
          launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
 if (falsifier && falsifier.counts) res.falsifier = { source: falsifier.source, on: falsifier.on || null, evidence: falsifier.evidence, found: falsifier.found }
 // the ticket's state is read by inbox.py --check itself (the concluder delivers it)

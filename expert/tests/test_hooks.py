@@ -131,6 +131,48 @@ class LandVerdictTests(unittest.TestCase):
             self.assertNotIn("items:", REPORT)
             self.assertIn("items:", fh.read())
 
+    def test_the_step_words_are_kept_in_the_record(self):
+        """#127 phase 3c: a stepped proof's run lands its ``steps:`` line (wrapped onto an
+        indented line, as the design writes it) and the decision table reads it back."""
+        import decision_table as dt
+        text = REPORT.replace("verdict: CONFIRMED", "verdict: GAP").replace(
+            "blocking: none", "blocking: <1>4.<2>2: the torsion needs G finite\n"
+            "steps: <1>0 CONFIRMED; <1>1 CONFIRMED; <1>2 CONFIRMED;\n"
+            "       <1>3 CONFIRMED; <1>4 GAP; <1>5 CONFIRMED modulo nb:DEF-3")
+        code, out, err = fixtures.run_script("land_verdict.py",
+                                             stop_event("expert:rigor-reviewer", text))
+        self.assertEqual(code, 0, err)
+        path = os.path.join(self.pass_dir(), "A.md")
+        with open(path, encoding="utf-8") as fh:
+            meta, _ = ac.read_frontmatter(fh.read())
+        self.assertEqual(meta["steps"], "<1>0 CONFIRMED; <1>1 CONFIRMED; <1>2 CONFIRMED; "
+                                        "<1>3 CONFIRMED; <1>4 GAP; <1>5 CONFIRMED modulo "
+                                        "nb:DEF-3")
+        r = dt.read_record(path)
+        self.assertEqual(r["steps"]["<1>4"], {"verdict": "GAP", "modulo": []})
+        self.assertEqual(r["steps"]["<1>5"]["modulo"], ["nb:DEF-3"])
+        self.assertEqual(r["step_problems"], [])
+        # a block without the line lands without the key (test_lands_the_record)
+        self.assertNotIn("steps", dt.parse_verdict_block(REPORT))
+
+    def test_a_steps_line_out_of_shape_blocks_once_then_lands(self):
+        text = REPORT.replace("blocking: none",
+                              "blocking: none\nsteps: step 1 fine, step 2 CONFIRMED")
+        code, out, err = fixtures.run_script("land_verdict.py",
+                                             stop_event("expert:rigor-reviewer", text))
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("steps line is not in its shape", out["reason"])
+        self.assertFalse(os.path.exists(os.path.join(self.pass_dir(), "A.md")))
+        code, out, err = fixtures.run_script("land_verdict.py",
+                                             stop_event("expert:rigor-reviewer", text,
+                                                        stop_hook_active=True))
+        path = os.path.join(self.pass_dir(), "A.md")
+        with open(path, encoding="utf-8") as fh:
+            meta, _ = ac.read_frontmatter(fh.read())
+        self.assertEqual(meta["steps"], "step 1 fine, step 2 CONFIRMED")
+        import decision_table as dt
+        self.assertTrue(dt.read_record(path)["step_problems"])
+
     def test_idempotent_by_run(self):
         # 2026-10-08: a second landing of the same run made A-2.md duplicates
         for _ in range(2):

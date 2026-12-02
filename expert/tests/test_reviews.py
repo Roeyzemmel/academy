@@ -741,5 +741,109 @@ class AmendBriefTests(unittest.TestCase):
             self.brief()
 
 
+STEPPED = """---
+object: nb:LEM-20
+attempt: 2
+by: prover
+date: 2026-12-02
+outcome: complete
+form: steps
+dependencies: [nb:LEM-7, nb:LEM-8]
+---
+
+## Statement as attempted
+
+**H1.** $u$ is a function on $M$.
+**C1.** $u$ is bounded.
+**C2.** $u$ is constant.
+
+## Proof
+
+**<1>1.** PROVE C1.  BY H1, nb:LEM-7.
+**<1>2.** PROVE C2.  BY C1, nb:LEM-8.
+  **<2>1.** u is harmonic.  BY H1.
+  **<2>2.** QED.  BY <2>1, <1>1.
+
+## Gaps
+
+None.
+"""
+
+
+class StepsJsonTests(unittest.TestCase):
+    """#127 phase 3c: ``reviews.py steps-json`` writes the attempt's step tree into the pass
+    folder at the pass's start (through ``registry.py steps --json``), once."""
+
+    def setUp(self):
+        self.sb = fixtures.Sandbox()
+        self.addCleanup(self.sb.close)
+
+    def run_cli(self, *args):
+        return fixtures.run_script("reviews.py", args=list(args) + ["--home", self.sb.lib])
+
+    def test_a_stepped_attempt_is_written_once(self):
+        att = self.sb.write("nb/proofs/LEM-20/attempt-2.md", STEPPED)
+        code, out, err = self.run_cli("steps-json", "nb:LEM-20", "2026-12-02-T-0009",
+                                      "--attempt", att)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["written"].endswith("/nb/LEM-20/2026-12-02-T-0009/steps.json"),
+                        out)
+        self.assertFalse(out["kept"])
+        self.assertEqual(out["level1"], ["<1>1", "<1>2"])
+        self.assertEqual(out["violations"], 0)
+        self.assertIn("<1>1 PROVE C1.  BY H1, nb:LEM-7", out["skeleton"])
+        self.assertIn("\n  <1>2.<2>1 u is harmonic.  BY H1", out["skeleton"])
+        self.assertIn("items: C1 <- <1>1; C2 <- <1>2", out["skeleton"])
+        with open(out["written"], encoding="utf-8") as fh:
+            data = json.load(fh)
+        self.assertEqual(data["subject"], "nb:LEM-20")
+        self.assertEqual([x["name"] for x in data["steps"]],
+                         ["<1>1", "<1>2", "<1>2.<2>1", "<1>2.<2>2"])
+        self.assertTrue(all(x["hash"] for x in data["steps"]))
+        self.assertEqual(data["items"]["C2"]["closure"],
+                         ["<1>1", "<1>2", "<1>2.<2>1", "<1>2.<2>2"])
+        # a rerun (a resumed pass) keeps the file: it records what run A reviewed
+        with open(att, "w", encoding="utf-8") as fh:
+            fh.write(STEPPED.replace("u is harmonic", "u is subharmonic"))
+        code, again, err = self.run_cli("steps-json", "nb:LEM-20", "2026-12-02-T-0009",
+                                        "--attempt", att)
+        self.assertTrue(again["kept"])
+        self.assertEqual(again["skeleton"], out["skeleton"])
+
+    def test_a_prose_attempt_writes_nothing(self):
+        prose = STEPPED.replace("form: steps\n", "").split("## Proof")[0] + \
+            "## Proof\n\nBy nb:LEM-7 and nb:LEM-8.\n\n## Gaps\n\nNone.\n"
+        att = self.sb.write("nb/proofs/LEM-20/attempt-1.md", prose)
+        code, out, err = self.run_cli("steps-json", "nb:LEM-20", "2026-12-02-T-0009",
+                                      "--attempt", att)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out["written"], "")
+        self.assertIn("not in the step form", out["reason"])
+        d = os.path.join(self.sb.lib, "reviews", "nb", "LEM-20", "2026-12-02-T-0009")
+        self.assertFalse(os.path.exists(os.path.join(d, "steps.json")))
+
+    def test_no_attempt_file_writes_nothing(self):
+        code, out, err = self.run_cli("steps-json", "paper:lem:x", "2026-12-02-T-0009")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out["written"], "")
+        self.assertIn("no step tree for paper:lem:x", out["reason"])
+
+    def test_the_decision_table_reads_it_beside_the_runs(self):
+        import decision_table as dt
+        att = self.sb.write("nb/proofs/LEM-20/attempt-2.md", STEPPED)
+        _c, out, _e = self.run_cli("steps-json", "nb:LEM-20", "2026-12-02-T-0009",
+                                   "--attempt", att)
+        a = os.path.join(os.path.dirname(out["written"]), "A.md")
+        with open(a, "w", encoding="utf-8") as fh:
+            fh.write("VERDICT\nsubject: nb:LEM-20\npass: 2026-12-02-T-0009\nrun: A\n"
+                     "verdict: CONFIRMED\nmodulo: none\nmodel: claude-fable-5-1\n"
+                     "statement_hash: abc123\nblocking: none\nsteps: <1>1 CONFIRMED\n")
+        st = dt.steps_beside(a)
+        self.assertEqual(st["subject"], "nb:LEM-20")
+        res = dt.decide(dt.read_record(a), steps=st, canon=lambda _q: None)
+        self.assertTrue(any("steps-incomplete: run A gave no word for <1>2" in x
+                            for x in res["anomalies"]), res["anomalies"])
+
+
 if __name__ == "__main__":
     unittest.main()
