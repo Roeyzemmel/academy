@@ -39,15 +39,15 @@ def old_hash(text):
 
 class TestNormalForm(unittest.TestCase):
     def h(self, text):
-        return model.statement_hash_of(text, macros=["\\Claude", "\\cl", "\\Roey"])
+        return model.statement_hash_of(text, macros=["\\Claude", "\\cl", "\\Ada"])
 
     def test_notes_anywhere_in_the_environment_do_not_count(self):
         h = self.h(STMT)
         for noted in (
-                STMT.replace("\\begin{lem}[Lift]", "\\begin{lem}[Lift] \\Roey{why closed?}"),
+                STMT.replace("\\begin{lem}[Lift]", "\\begin{lem}[Lift] \\Ada{why closed?}"),
                 STMT.replace("closed", "closed\\Claude{T-0001: from the lead}"),
                 STMT.replace("lifts.", "lifts. \\cl[check]{an {inner} group}"),
-                STMT.replace("\\end{lem}", "\\Roey{a}\\Claude{b}\n\\end{lem}")):
+                STMT.replace("\\end{lem}", "\\Ada{a}\\Claude{b}\n\\end{lem}")):
             self.assertEqual(self.h(noted), h, noted)
 
     def test_comments_do_not_count(self):

@@ -113,13 +113,13 @@ class Units(unittest.TestCase):
     def test_notes_comments_labels_and_the_environment_name_are_no_change(self):
         # the human's ruling of 2026-12-02: "comments do not count"
         old = "\\begin{lem}[Lift]\\label{l}\nA compact surface lifts.\n\\end{lem}"
-        new = ("\\begin{cor}[Lift]\\label{c} \\label{l} \\Roey{why?}\\Claude{T-1: x}\n"
+        new = ("\\begin{cor}[Lift]\\label{c} \\label{l} \\Ada{why?}\\Claude{T-1: x}\n"
                "A closed surface \\cl[check]{see} lifts. % a comment\n\\end{cor}")
-        macros = ["\\Roey", "\\Claude", "\\cl"]           # a home's author.noteMacros
+        macros = ["\\Ada", "\\Claude", "\\cl"]           # a home's author.noteMacros
         marked, rep = rm.mark(old, new, macros)
         self.assertEqual((rep["reworded"], rep["struck"], rep["unmarked"]), (1, 1, []), rep)
         self.assertIn("A \\Struck{compact} \\Reworded{closed} surface", marked)
-        for tok in ("\\Roey{why?}", "\\Claude{T-1: x}", "\\cl[check]{see}", "% a comment"):
+        for tok in ("\\Ada{why?}", "\\Claude{T-1: x}", "\\cl[check]{see}", "% a comment"):
             self.assertIn(tok, marked)
             self.assertNotIn("\\Reworded{" + tok, marked)
         self.assertEqual(rm.strip_in_place(marked), new)
