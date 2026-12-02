@@ -36,16 +36,21 @@ changed since the reviewed text are violet, `\Reworded{…}`, and the removed wo
 struck where they were, `\Struck{…}`. Violet, not purple (purple is the `\Claude` notes).
 
 - **Generated, never typed.** `scripts/reword_marks.py` (dry run by default, `--apply` to
-  write) takes every claim `registry.py stale` lists, recovers the reviewed text exactly
-  from the paper's git history (its hash must be the base pass's `statement_hash`, or the
-  statement is reported and left alone), diffs it word by word against the current text
-  and writes the marks; it removes them when the claim is no longer stale (the reword pass
+  write) takes every claim `registry.py stale` lists, recovers the newest verified version
+  exactly from the paper's git history (its hash, in any form, must be a verified
+  version's `statement_hash`: any positive pass, 2026-12-02), else takes the text
+  presented to the newest verified pass (the last commit by its date, reported as
+  such), or reports the statement and leaves it alone; diffs it word by word against the
+  current text and writes the marks; it removes them when the claim is no longer stale (the reword pass
   confirmed). A writer never adds, edits or removes a mark by hand: after a rewording,
   run the script.
 - **Outside the hash.** Every statement hash ignores the marks (`\Reworded{x}` as `x`,
-  `\Struck{x}` as nothing), so writing or removing them never voids a pass or a pin.
+  `\Struck{x}` as nothing), so writing or removing them never voids a pass or a pin. It
+  also ignores the margin notes, `%` comments, `\label`s and the environment's name
+  (2026-12-02): adding a note or turning a `lem` into a `cor` is no rewording.
 - **What is never marked**: environment boundaries, labels, `\item`, line breaks,
-  comments, list options. Display math is coloured but never struck (`soul`'s `\st` is
+  comments, notes, list options (notes, comments, labels and the environment's name are
+  no change at all). Display math is coloured but never struck (`soul`'s `\st` is
   text-mode only); the dry run lists what it left unmarked.
 - **The checker** (only with the level): W5 warns on a stale settled claim without marks
   (it reads as settled on its current text); R8 fails marks on a claim that is not stale.

@@ -11,7 +11,9 @@ markdown (stdout, or ``--out FILE``; ``--json`` prints the record instead). Sect
 1. **Paper changes by section**: per Author home, the commits of the window on its tex
    files, its registry and its statements view, and the statements added, removed,
    reworded (the registry's statement hash changed), ``note-only`` (the same hash once the
-   home's ``author.noteMacros`` calls and ``%`` comments are stripped), ``label-removed``
+   home's ``author.noteMacros`` calls and ``%`` comments are stripped), ``label-only`` /
+   ``environment-only`` (the same statement hash, its own labels / its environment's name
+   changed), ``label-removed``
    (the label left the tex), ``recoloured`` (the draft colour of ``Drafts/statements.md``)
    or with a status change, old and new status, file:line of the label at the head. The registry is read through its own profile (``registry.profiles.store_for``)
    from a snapshot of the home at the last commit before the window and the last commit
@@ -94,7 +96,6 @@ RE_WORK_BRANCH = re.compile(r"^\d{4}-\d{2}-\d{2}/[^/]+/[a-z]+$")
 RE_ATTEMPT = re.compile(r"^proofs/(.+)/attempt-\d+\.md$")
 RE_QID = re.compile(r"^([a-z0-9]+):(\S+)$")
 RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
-RE_COMMENT = re.compile(r"(?<!\\)%.*$", re.M)
 RE_TICKET_ID = re.compile(r"^T-\d{4,}$")
 RE_REFUTES = re.compile(r"(?i)would refute|refut|falsif")
 #: what the page never gathers, said on it so it does not look complete
@@ -132,10 +133,21 @@ def window(since=None, until=None, today=None):
     return s.isoformat(), u.isoformat()
 
 
+def _same_statement(o, n):
+    """What changed in a statement whose statement hash did not: its environment's name
+    and/or its own labels, else only its notes and comments."""
+    env = (o.get("env") or None) != (n.get("env") or None)
+    lab = list(o.get("labels") or []) != list(n.get("labels") or [])
+    if env and lab:
+        return "environment-and-label-only"
+    return "environment-only" if env else "label-only" if lab else "note-only"
+
+
 def diff_records(old, new):
     """The changed records between two ``{id: {"status", "hash", "norm"?}}`` maps, sorted by
     id (``norm``: the hash without margin notes and comments, when known):
-    ``{"id", "changes": [added|removed|reworded|note-only|status], "old_status", "new_status",
+    ``{"id", "changes": [added|removed|reworded|note-only|label-only|environment-only|
+    environment-and-label-only|status], "old_status", "new_status",
     "old_hash", "new_hash"}``; an unchanged record is left out."""
     out = []
     for rid in sorted(set(old) | set(new)):
@@ -147,9 +159,10 @@ def diff_records(old, new):
         else:
             changes = []
             if (o.get("hash") or None) != (n.get("hash") or None):
-                # the same text once the margin notes and comments are gone: note-only
+                # the same statement hash (no notes, comments, own labels, environment
+                # name): what else moved is said, else note-only
                 same = o.get("norm") is not None and o.get("norm") == n.get("norm")
-                changes.append("note-only" if same else "reworded")
+                changes.append(_same_statement(o, n) if same else "reworded")
             if (o.get("status") or "") != (n.get("status") or ""):
                 changes.append("status")
             if not changes:
@@ -162,57 +175,16 @@ def diff_records(old, new):
 
 
 def note_macros(cfg):
-    """Every margin-note macro of a home's ``author.noteMacros`` (sorted, deduplicated)."""
-    nm = ((cfg or {}).get("author") or {}).get("noteMacros") or {}
-    vals = nm.values() if isinstance(nm, dict) else [nm]
-    out = set()
-    for v in vals:
-        for m in ([v] if isinstance(v, str) else v or []):
-            if isinstance(m, str) and m.startswith("\\") and len(m) > 1:
-                out.add(m)
-    return sorted(out)
-
-
-def _skip_group(text, i, open_, close):
-    """The index after the balanced group opening at ``text[i]`` (or len(text))."""
-    depth = 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == open_:
-            depth += 1
-        elif c == close:
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        i += 1
-    return i
+    """Every margin-note macro of a home's ``author.noteMacros`` (sorted, deduplicated):
+    the registry engine's ``model.note_macros_of``, the one reading of that key."""
+    return sorted(_reg("core.model").note_macros_of(cfg))
 
 
 def strip_notes(text, macros):
     """``text`` without ``%`` comments and without each note macro's call (``\\m[opt]{arg}``,
-    the argument's braces balanced). A macro name only matches whole (``\\cl`` is not
-    ``\\claim``); a macro with no ``{`` after it is left alone."""
-    text = RE_COMMENT.sub("", text or "")
-    for m in sorted(macros, key=len, reverse=True):
-        pat = re.compile(re.escape(m) + r"(?![A-Za-z@])")
-        out, pos = [], 0
-        for hit in pat.finditer(text):
-            if hit.start() < pos:
-                continue
-            j = hit.end()
-            while j < len(text) and text[j] in " \t":
-                j += 1
-            if j < len(text) and text[j] == "[":
-                j = _skip_group(text, j, "[", "]")
-            if j < len(text) and text[j] == "{":
-                out.append(text[pos:hit.start()])
-                pos = _skip_group(text, j, "{", "}")
-        out.append(text[pos:])
-        text = "".join(out)
-    return text
+    the argument's braces balanced): the registry engine's ``model.strip_notes``, the one
+    the statement hash uses (2026-12-02)."""
+    return _reg("core.model").strip_notes(text, list(macros or []))
 
 
 def refutation_line(text):
@@ -473,14 +445,21 @@ def _load_records(ns, snap, cfg, macros=None):
     the snapshot ``snap``, read through its profile. ``norm`` (only with ``macros``, an
     Author home's note macros): the statement hash once the notes and comments are gone."""
     store_for = _reg("profiles").store_for
-    hash_of = _reg("core.model").statement_hash_of
+    model = _reg("core.model")
+    # "hash": the text as written (any edit shows); "norm": the statement hash, which
+    # ignores the notes and comments (2026-12-02), once the home's notes are gone too
+    raw_hash, hash_of = model.legacy_statement_hash_of, model.statement_hash_of
     if not os.path.isfile(os.path.join(snap, ".claude", "academy.json")):
         return {}
     st = store_for(ns, snap)
     out = {}
     for rid, r in st.records.items():
         text = st.statement_text(rid)
-        out[rid] = {"status": r.status or "", "hash": hash_of(text) if text is not None else None,
+        env = model.RE_TEX_OUTER_BEGIN.match(text or "")
+        own = [text[a:b] for a, b in model.own_label_spans(text)] if env else []
+        out[rid] = {"status": r.status or "", "env": env.group(1) if env else None,
+                    "labels": [re.sub(r"\s+", "", x)[7:-1] for x in own],
+                    "hash": raw_hash(text) if text is not None else None,
                     "norm": hash_of(strip_notes(text, macros))
                     if macros is not None and text is not None else None,
                     "title": r.title, "where_field": str(r.fields.get("where") or ""),
@@ -549,7 +528,9 @@ def _paper_changes(ns, old, new, old_snap, new_snap, cfg):
         # a label that left the tex is said so: the statement text then falls back to the
         # record's own, so its hash changes without any rewording
         if rid in new and rid in old and rid in locs_old and rid not in locs_new:
-            c["changes"] = ["label-removed" if x in ("reworded", "note-only") else x
+            c["changes"] = ["label-removed" if x in ("reworded", "note-only", "label-only",
+                                                      "environment-only",
+                                                      "environment-and-label-only") else x
                             for x in c["changes"]]
         loc = locs_new.get(rid) if rid in new else None
         c.update({"qid": "%s:%s" % (ns, rid), "title": rec.get("title") or "",
@@ -1114,7 +1095,9 @@ def render(data):
                                                    _short(h["head"])))
         L.append("")
         L.append("%d commit(s) on the tex files, the registry and the statements view. "
-                 "\"note-only\": only margin notes or comments changed."
+                 "\"note-only\": only margin notes or comments changed; \"label-only\" / "
+                 "\"environment-only\": only the statement's own labels / its environment's "
+                 "name changed."
                  % len(h["commits"]))
         if not h["changes"]:
             L += ["", "No statement added, reworded, recoloured or with a status change.", ""]

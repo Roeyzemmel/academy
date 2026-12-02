@@ -230,24 +230,55 @@ OUTCOMES = ("awaiting-b", "confirmed", "confirmed-modulo", "disagreement", "disp
 _CACHE = {}
 
 
+def _engine_model():
+    """The registry engine's ``model`` module: imported from the package, else (the
+    package not importable) loaded by path from ``<academy repo>/academy/registry/core/
+    model.py`` under a private name, else None."""
+    try:
+        plugin = os.path.join(ac.repo_root(), "academy")
+        if plugin not in sys.path:
+            sys.path.insert(0, plugin)
+        import importlib
+        return importlib.import_module("registry.core.model")
+    except ImportError:
+        pass
+    try:
+        import importlib.util
+        path = os.path.join(ac.repo_root(), "academy", "registry", "core", "model.py")
+        spec = importlib.util.spec_from_file_location("_expert_registry_model", path)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod        # its dataclasses look their module up
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:       # noqa: BLE001 -- no engine on this machine
+        return None
+
+
 def _engine_statement_hash_of():
     """``registry.core.model.statement_hash_of``, imported so this hash is always the
     engine's own -- the text ``py -m registry statement <ns:id>`` hashes -- rather than
-    a reimplementation that could silently drift from it. Falls back to an identical
-    local copy if the registry package cannot be found on this machine."""
+    a reimplementation that could silently drift from it (the package, else its
+    ``model.py`` loaded by path). Only with no engine on this machine at all, the hash
+    of the text without its reword marks (the form stored before 2026-12-02)."""
     if "fn" not in _CACHE:
-        try:
-            plugin = os.path.join(ac.repo_root(), "academy")
-            if plugin not in sys.path:
-                sys.path.insert(0, plugin)
-            from registry.core.model import statement_hash_of as fn
-        except ImportError:
+        mod = _engine_model()
+        fn = getattr(mod, "statement_hash_of", None) if mod is not None else None
+        if fn is None:
             def fn(text):
                 # the reword marks are not part of the statement (#137)
                 norm = " ".join(ac.strip_reword_marks(str(text or "")).split())
                 return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
         _CACHE["fn"] = fn
     return _CACHE["fn"]
+
+
+def statement_hash_forms(text):
+    """The forms a stored hash of ``text`` may have, the current one first (the engine's
+    ``statement_hash_forms``; a hash stored before 2026-12-02 on a LaTeX statement was
+    taken on the whole text, notes included)."""
+    mod = _engine_model()
+    fn = getattr(mod, "statement_hash_forms", None) if mod is not None else None
+    return fn(text) if fn is not None else [statement_hash(text)]
 
 
 def statement_hash(text):
@@ -1524,7 +1555,7 @@ def registry_items(qid):
         sv = st.structure(rid)
         if not sv:
             return None
-        return {"hash": st.statement_hash(rid),
+        return {"hash": st.statement_hash(rid), "hashes": st.statement_hash_forms(rid),
                 "items": {k: {"hash": sv["hashes"].get(k), "status": v[0],
                               "modulo": list(v[1])} for k, v in sv["items"].items()}}
     except Exception:        # an unreadable registry: decided as a whole statement
@@ -1610,7 +1641,7 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
         if g:
             g["item"] = k
             ih = ((reg or {}).get("items") or {}).get(k, {}).get("hash")
-            if ih and whole_now and run_hash == whole_now:
+            if ih and whole_now and run_hash in ((reg or {}).get("hashes") or [whole_now]):
                 g["item_hash"] = ih
             elif reg:
                 r["anomalies"].append("item %s: the statement changed since the runs (hash "

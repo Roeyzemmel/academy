@@ -241,9 +241,9 @@ def reword_problems(new_status, grounds, rows, statement_hash=None):
         elif base_hash and new == base_hash:
             probs.append("the statement did not change (statement_hash = base_hash): "
                          "the base pass's own grounds apply, not a reword")
-        elif statement_hash and new != statement_hash:
+        elif statement_hash and not _is_current(new, statement_hash):
             probs.append("the reword verdict's statement hash %s is not the claim's "
-                         "current %s" % (new, statement_hash))
+                         "current %s" % (new, _current(statement_hash)))
         if str(r.get("base_hash") or "").strip() != base_hash:
             probs.append("the reword verdict must name the base_hash %s it was checked "
                          "against (got %r)" % (base_hash or "?", r.get("base_hash")))
@@ -279,9 +279,30 @@ def norm_role(r):
     return r.split(":")[-1].strip()
 
 
+def _forms(statement_hash):
+    """The claim's current hash as a list of its forms (a string is one form)."""
+    if isinstance(statement_hash, (list, tuple, set, frozenset)):
+        return [str(h).strip() for h in statement_hash if str(h or "").strip()]
+    return [str(statement_hash).strip()] if statement_hash else []
+
+
+def _current(statement_hash):
+    forms = _forms(statement_hash)
+    return forms[0] if forms else ""
+
+
+def _is_current(h, statement_hash):
+    """Whether a verdict's hash ``h`` is the claim's current statement: one of its forms
+    (``model.statement_hash_forms``: a hash stored before 2026-12-02 on a LaTeX statement
+    was taken with its notes, comments, labels and environment name)."""
+    return str(h or "").strip() in _forms(statement_hash)
+
+
 def check_grounds(new_status, grounds, statement_hash=None, human=False,
                   statuses=CLAIM_STATUSES):
-    """``(ok, reasons)``: whether ``grounds`` justify ``new_status`` (module docstring)."""
+    """``(ok, reasons)``: whether ``grounds`` justify ``new_status`` (module docstring).
+    ``statement_hash``: the claim's current hash, or the list of its forms (the current
+    hash first, ``Store.statement_hash_forms``); a verdict on any form is on it."""
     if new_status not in statuses:
         return False, ["%r is not a registry status (%s)" % (new_status, ", ".join(statuses))]
     if not grounds:
@@ -381,11 +402,11 @@ def check_grounds(new_status, grounds, statement_hash=None, human=False,
             elif len(set(hashes)) != 1:
                 probs.append("the verdicts were given on different statements (hashes "
                              "differ)")
-            elif statement_hash and hashes[0] != statement_hash:
+            elif statement_hash and not _is_current(hashes[0], statement_hash):
                 probs.append("the verdicts' statement hash %s is not the claim's current %s "
                              "(the statement changed after the review: re-verify it, or for "
                              "a reword use grounds mode: reword with the base pass)"
-                             % (hashes[0], statement_hash))
+                             % (hashes[0], _current(statement_hash)))
         modulo = grounds.get("modulo") or []
         if new_status == "proved-modulo" and not modulo:
             probs.append("proved-modulo needs grounds.modulo (the missing inputs)")

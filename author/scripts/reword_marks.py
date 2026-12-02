@@ -14,21 +14,28 @@ typed, and every statement hash ignores them (``\\Reworded{x}`` hashes as ``x``,
 
 For every claim of kind ``stale`` (``registry.core.stale.find``):
 
-1. **The reviewed text** is recovered exactly: the paper's git history (every commit that
-   touched ``sections/``, all refs, newest first) is searched for a version of the
-   statement's environment -- extracted as the registry engine extracts it -- whose
-   statement hash is one the base pass's runs recorded (their ``statement_hash``; for a
-   reword pass, its run R's). A statement whose reviewed text cannot be recovered (never
-   committed, or a pass pinned on a hand-copied extract, T-0464) is reported and never
-   touched.
+1. **The base** is the newest verified version whose text can be recovered, from any
+   pass (the human's ruling of 2026-12-02: "it might be a diff from any verified
+   version"): the versions are the registry's (``registry.core.stale.find``: every
+   positive pass, a positive pass or an attestation the record's evidence cites), newest
+   first, and the paper's git history (every commit that touched ``sections/``, all refs,
+   newest first; ``registry.core.history``) is searched for a version of the statement's
+   environment -- extracted as the registry engine extracts it -- whose statement hash,
+   in any of its forms (``model.statement_hash_forms``), is the version's. When no
+   version matches exactly, the base is the **presented text**: the environment in the
+   last commit at or before the date of the newest verified pass (its folder name, else
+   its runs' ``run_id``), reported as ``base: presented text at <commit> (no exact hash
+   match)``. A statement with neither is reported and never touched.
 2. **The current text** is the environment as the engine reads it (marks stripped); it
    must hash as the stale list says.
 3. **The diff** is word by word (``reviews.py``'s ``word_diff`` is printed, the one a
    reword brief shows), on units that are balanced in LaTeX: an inline formula, a braced
    group, a bracketed optional argument is one unit, and ``\\begin``/``\\end``/``\\label``/
-   ``\\item``/``\\\\``/comments are never wrapped. A change inside display math (or an
-   ``array``/``tabular``-like environment) or of a structural token is reported as not
-   marked; the others are marked. A struck unit that holds a macro, a formula or a group
+   ``\\item``/``\\\\``/comments are never wrapped. As in the statement hash, margin notes
+   (the home's ``author.noteMacros``), ``%`` comments, ``\\label``s and the environment's
+   name are no change: they are left out of the diff, never marked and never reported.
+   A change inside display math (or an ``array``/``tabular``-like environment) or of a
+   structural token is reported as not marked; the others are marked. A struck unit that holds a macro, a formula or a group
    is boxed, ``\\mbox{...}`` (``soul``'s ``\\st`` cannot rebuild ``\\cref`` or
    ``\\textbf`` even inside braces; it takes a box as one unit). A reference in struck
    words is written as its label, ``\\texttt{X}`` (#150: the label may be gone, and a
@@ -62,7 +69,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -114,12 +120,12 @@ def engine():
         if plugin not in sys.path:
             sys.path.insert(0, plugin)
         try:
-            from registry.core import federation, model, stale, workspace
+            from registry.core import federation, history, model, stale, workspace
             from registry.profiles import fsl
         except ImportError as exc:
             raise Refused("the registry engine cannot be imported from %s (%s)"
                           % (plugin, exc))
-        _ENGINE.update(federation=federation, model=model, stale=stale,
+        _ENGINE.update(federation=federation, history=history, model=model, stale=stale,
                        workspace=workspace, fsl=fsl)
     return _ENGINE
 
@@ -198,13 +204,15 @@ def env_span(text, label):
 class Atom(object):
     """One unit of a statement: ``ctx`` is ``text``, ``math`` (display math) or ``none``
     (a picture, a table) at its start; ``markable`` whether it may be wrapped."""
-    __slots__ = ("start", "end", "text", "key", "markable", "ctx")
+    __slots__ = ("start", "end", "text", "key", "markable", "ctx", "ignored", "index")
 
     def __init__(self, start, end, text, markable, ctx):
         self.start, self.end, self.text = start, end, text
         self.key = " ".join(text.split())
         self.markable = markable
         self.ctx = ctx
+        self.ignored = False        # no wording: a note, a comment, a label (2026-12-02)
+        self.index = 0
 
     def __repr__(self):
         return "Atom(%r, %s%s)" % (self.text, self.ctx, "" if self.markable else ", fixed")
@@ -343,16 +351,50 @@ def _struck_text(units):
     box as one unit. References are label text (``neutral_refs``, #150)."""
     out = []
     for u in units:
-        t = neutral_refs(u.text)
+        t = neutral_refs(u.key)
         out.append("\\mbox{%s}" % t if any(c in t for c in "\\${") else t)
     return " ".join(out)
 
 
-def mark(old, new):
+RE_OUTER_ENV = re.compile(r"^\\(begin|end)\{[^{}]*\}")
+
+
+def wording(units, macros=None, text=None):
+    """``units`` keyed by their wording (the human's ruling of 2026-12-02, "comments do not
+    count", as the statement hash reads them): a margin note (``macros``, default the
+    engine's ``note_macros``), a ``%`` comment and a ``\\label`` are no wording -- such a
+    unit is ``ignored`` and left out of the diff --, a note inside a unit is dropped from
+    its key, and the outer environment's ``\\begin``/``\\end`` read without its name
+    (``lem`` -> ``cor`` is no change). Only the statement's own labels are ignored
+    (``model.own_label_spans`` of ``text``): an item label binds item verdicts. Returns
+    the units kept, in order."""
+    model = engine()["model"]
+    macros = model.note_macros() if macros is None else macros
+    own = {s for s, _e in model.own_label_spans(text)} if text is not None else None
+    for i, u in enumerate(units):
+        u.index = i
+        if u.text.lstrip().startswith("%") or (
+                u.text.startswith("\\label") and (own is None or u.start in own)):
+            u.ignored = True
+            continue
+        key = " ".join(model.strip_notes(u.text, macros).split())
+        if not key:
+            u.ignored = True
+            continue
+        if (i == 0 or i == len(units) - 1) and RE_OUTER_ENV.match(key):
+            key = RE_OUTER_ENV.sub(lambda m: "\\%s{}" % m.group(1), key)
+        u.key = key
+    return [u for u in units if not u.ignored]
+
+
+def mark(old, new, macros=None):
     """``(marked, report)``: the current statement ``new`` (no marks) with the reword
     marks against the reviewed ``old``; ``report`` = ``{"reworded": n, "struck": n,
-    "unmarked": [what was left unmarked]}``."""
-    a, b = atoms(old), atoms(new)
+    "unmarked": [what was left unmarked]}``. Notes, comments, labels and the
+    environment's name are no change (:func:`wording`); a changed run of words is never
+    wrapped across a label or a comment."""
+    full_b = atoms(new)
+    a, b = wording(atoms(old), macros, old), wording(full_b, macros, new)
     sm = difflib.SequenceMatcher(None, [x.key for x in a], [x.key for x in b],
                                  autojunk=False)
     wraps, inserts = [], []          # (start, end); (pos, text)
@@ -384,7 +426,10 @@ def mark(old, new):
                     rep["struck"] += len(keep)
         run = []
         for u in b[j1:j2] + [None]:
-            if u is not None and u.markable and (not run or run[-1].ctx == u.ctx):
+            if u is not None and u.markable and (not run or (
+                    run[-1].ctx == u.ctx and not any(
+                        x.ignored and not x.markable      # a label or a comment between
+                        for x in full_b[run[-1].index + 1:u.index]))):
                 run.append(u)
                 continue
             if run:
@@ -436,96 +481,73 @@ def strip_in_place(text):
 
 # --------------------------------------------------------------------------- git
 
-class GitTexts(object):
-    """The versions of ``sections/*.tex`` in the paper's history, read through one
-    ``git cat-file --batch``."""
-
-    def __init__(self, home):
-        self.home = home
-        self.blobs = {}
-        self.proc = None
-
-    def _git(self, *args):
-        res = subprocess.run(["git", "-C", self.home] + list(args), capture_output=True)
-        if res.returncode != 0:
-            raise Refused("git %s: %s" % (" ".join(args),
-                                          res.stderr.decode("utf-8", "replace").strip()))
-        return res.stdout.decode("utf-8", "replace")
-
-    def commits(self):
-        try:
-            out = self._git("log", "--all", "--format=%H", "--", "sections")
-        except Refused:
-            return []
-        return [c for c in out.split() if c]
-
-    def tree(self, commit):
-        """``[(path, blob)]`` of the ``sections/*.tex`` files at ``commit``, by name."""
-        rows = []
-        for ln in self._git("ls-tree", commit, "sections/").splitlines():
-            meta, _tab, path = ln.partition("\t")
-            parts = meta.split()
-            if len(parts) == 3 and parts[1] == "blob" and path.endswith(".tex"):
-                rows.append((path, parts[2]))
-        return sorted(rows)
-
-    def blob(self, sha):
-        if sha not in self.blobs:
-            if self.proc is None:
-                self.proc = subprocess.Popen(["git", "-C", self.home, "cat-file", "--batch"],
-                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-            self.proc.stdin.write((sha + "\n").encode())
-            self.proc.stdin.flush()
-            head = self.proc.stdout.readline().decode().split()
-            size = int(head[2]) if len(head) == 3 else 0
-            data = self.proc.stdout.read(size)
-            self.proc.stdout.read(1)
-            self.blobs[sha] = data.decode("utf-8", "replace")
-        return self.blobs[sha]
-
-    def close(self):
-        if self.proc is not None:
-            self.proc.stdin.close()
-            self.proc.wait()
-            self.proc = None
+def _extract(label, text):
+    return paper_statement(label, [text])
 
 
 def recover(home, wanted):
-    """``{label: {"text", "commit", "file"}}`` for the labels of ``wanted`` (label ->
-    the set of hashes its base pass recorded) whose reviewed environment some version of
-    ``sections/*.tex`` in the history holds; the newest such version wins."""
-    found, git = {}, GitTexts(home)
-    pending = dict(wanted)
-    seen_trees, memo = set(), {}
-    try:
-        for commit in git.commits():
-            if not pending:
-                break
-            tree = tuple(git.tree(commit))
-            if tree in seen_trees:
-                continue
-            seen_trees.add(tree)
-            for label in list(pending):
-                key = None
-                for path, sha in tree:
-                    if ("\\label{%s}" % label) in git.blob(sha):
-                        key = (path, sha)
-                        break
-                if key is None:
-                    continue
-                if (label, key) not in memo:
-                    env = paper_statement(label, [git.blob(key[1])])
-                    memo[(label, key)] = (env, hash_of(env) if env else None)
-                env, h = memo[(label, key)]
-                if h and h in pending[label]:
-                    found[label] = {"text": env, "commit": commit, "file": key[0]}
-                    del pending[label]
-    finally:
-        git.close()
-    return found
+    """``{label: {hash: {"text", "commit", "file", "time"}}}``: for each label of
+    ``wanted`` (label -> the hashes its verified versions recorded), the newest version of
+    its environment in the history (any ref) whose statement hash, in any of its forms,
+    is that hash (the engine's ``core.history.recover``)."""
+    return engine()["history"].recover(home, wanted, _extract)
+
+
+RE_DATE = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})")
+
+
+def _pass_date(v):
+    """``YYYY-MM-DD`` of a verified version: its pass name's date, else its run time."""
+    for x in (v.get("pass") or "", str(v.get("time") or "")):
+        m = RE_DATE.match(x)
+        if m:
+            return "%s-%s-%s" % m.groups()
+    return None
+
+
+def _presented_until(v):
+    """When the verified pass ``v`` was given its text: its first run's time when that
+    run is of the pass's own day (a run id of another day is not trusted), else the pass's
+    day (its end)."""
+    date = _pass_date(v)
+    run = str(v.get("first_run") or "")
+    if date and len(run) == 14 and run.isdigit() and run[:8] == date.replace("-", ""):
+        return run
+    return date
+
+
+def base_text(home, label, verified, found):
+    """The reword diff's base (the human's ruling of 2026-12-02): the newest verified
+    version (``verified``, newest first) whose text the history holds exactly
+    (``found``: :func:`recover`'s for this label), ``kind`` ``exact``; else, the text
+    the newest verified pass was presented with -- the statement's environment in the
+    last commit at or before the pass's first run, else the end of its day
+    (:func:`_presented_until`, ``core.history.presented``), ``kind`` ``presented``.
+    ``{"kind", "pass", "hash", "text", "commit", "file", "date", "until"}`` or None."""
+    for v in verified:
+        got = (found or {}).get(v["hash"])
+        if got:
+            return dict(got, kind="exact", pass_=v["pass"], hash=v["hash"],
+                        date=_pass_date(v), until=None)
+    hist = engine()["history"]
+    for v in verified:
+        until = _presented_until(v)
+        got = hist.presented(home, label, until, _extract) if until else None
+        if got:
+            return dict(got, kind="presented", pass_=v["pass"], hash=v["hash"],
+                        date=_pass_date(v), until=until)
+    return None
 
 
 # --------------------------------------------------------------------------- the plan
+
+def cfg_of(home):
+    """The home's academy.json ({} when unreadable)."""
+    try:
+        return ac.load_config(home) or {}
+    except Exception:       # noqa: BLE001 -- no config: the defaults
+        return {}
+
 
 def _sections(home):
     d = os.path.join(home, "sections")
@@ -624,7 +646,11 @@ def plan(home, library=None, labels=None):
     store, items = stale_items(home, library)
     if labels:
         items = [i for i in items if i["id"] in labels]
-    wanted = {i["id"]: {h for h in str(i["pass_hash"]).split("/") if h} for i in items}
+    for i in items:
+        i["verified"] = i.get("verified") or [
+            {"hash": h, "pass": i["pass"], "time": ""}
+            for h in str(i["pass_hash"]).split("/") if h]
+    wanted = {i["id"]: {v["hash"] for v in i["verified"]} for i in items}
     found = recover(home, wanted)
     out = []
     for it in items:
@@ -633,7 +659,7 @@ def plan(home, library=None, labels=None):
                "pass": it["pass"], "pass_hash": it["pass_hash"], "hash": it["hash"],
                "file": "", "lines": None, "recovered": None, "reason": "",
                "word_diff": "", "report": None, "marked": None, "had_marks": False,
-               "env": None}
+               "env": None, "base": None}
         loc = where(home, label)
         if loc is None:
             row["reason"] = "its environment is not in sections/*.tex"
@@ -664,17 +690,26 @@ def plan(home, library=None, labels=None):
                              "reads it" % (hash_of(current), it["hash"]))
             out.append(row)
             continue
-        rec = found.get(label)
+        rec = base_text(home, label, it["verified"], found.get(label))
         if rec is None:
+            newest = it["verified"][0] if it["verified"] else {"pass": it["pass"]}
             row["reason"] = ("the reviewed text cannot be recovered: no version of "
                              "sections/*.tex in the git history holds an environment of "
-                             "%s hashing to %s (the base pass %s)"
-                             % (label, it["pass_hash"], it["pass"]))
+                             "%s hashing to a verified hash (%s; the base pass %s), and "
+                             "none was committed by the date of the pass %s"
+                             % (label, ", ".join(v["hash"] for v in it["verified"])
+                                or it["pass_hash"], it["pass"], newest["pass"]))
             out.append(row)
             continue
         row["recovered"] = {"commit": rec["commit"], "file": rec["file"]}
-        row["word_diff"] = word_diff(rec["text"], strip(current))
-        marked, rep = mark(rec["text"], current)
+        row["base"] = {"kind": rec["kind"], "pass": rec["pass_"], "hash": rec["hash"],
+                       "commit": rec["commit"], "file": rec["file"], "date": rec["date"],
+                       "until": rec["until"]}
+        macros = sorted(set(engine()["model"].note_macros()) |
+                        set(engine()["model"].note_macros_of(cfg_of(home))))
+        row["word_diff"] = word_diff(engine()["model"].strip_notes(rec["text"], macros),
+                                     engine()["model"].strip_notes(strip(current), macros))
+        marked, rep = mark(rec["text"], current, macros)
         row["report"] = rep
         if hash_of(marked) != it["hash"]:
             row["reason"] = "the marked text would not hash as the statement (a bug): left"
@@ -818,8 +853,19 @@ def render(result, applied=False):
             "%d-%d" % tuple(r["lines"]) if r["lines"] else "?", r["pass"], r["pass_hash"])
         lines += ["", "## " + head]
         if r["recovered"]:
-            lines.append("reviewed text: %s at %s" % (r["recovered"]["file"],
-                                                     r["recovered"]["commit"][:12]))
+            base = r.get("base") or {}
+            lines.append("%s text: %s at %s" % (
+                "presented" if base.get("kind") == "presented" else "reviewed",
+                r["recovered"]["file"], r["recovered"]["commit"][:12]))
+            if base.get("kind") == "presented":
+                lines.append("base: presented text at %s (no exact hash match): the last "
+                             "commit by %s (%s of the verified pass %s, hash %s)"
+                             % (base["commit"][:12], base["until"],
+                                "the first run" if base["until"] != base["date"]
+                                else "the date", base["pass"], base["hash"]))
+            elif base:
+                lines.append("base: verified text of pass %s (hash %s)"
+                             % (base["pass"], base["hash"]))
             lines.append("word diff: " + r["word_diff"])
         if r["report"]:
             rep = r["report"]

@@ -104,7 +104,7 @@ if HERE not in sys.path:
 
 import _expert as ex  # noqa: E402
 import decision_table as dt  # noqa: E402
-from decision_table import statement_hash  # noqa: E402
+from decision_table import statement_hash, statement_hash_forms  # noqa: E402
 
 RE_SUBJECT = re.compile(r"^([a-z0-9][a-z0-9-]*):(.+)$")
 RE_PASS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -516,13 +516,22 @@ def reword_brief(home, subject, pass_name, old_text, new_text, findings=(), tick
     elif new_text is None:
         raise Refused("no new statement given")
     old_h, new_h = statement_hash(old_text), statement_hash(new_text)
-    if old_h != base_hash:
+    # a base_hash stored before 2026-12-02 was taken with the notes, comments, labels and
+    # environment name: it is matched in any of the text's forms
+    if base_hash not in statement_hash_forms(old_text):
         raise Refused("the old statement hashes to %s, not the base pass's base_hash %s: "
                       "give the statement exactly as the base pass reviewed it"
                       % (old_h, base_hash))
-    if new_h == base_hash:
-        raise Refused("the statement did not change (its hash is base_hash %s): the base "
-                      "pass's decision applies; no reword pass is needed" % base_hash)
+    if new_h == old_h or base_hash in statement_hash_forms(new_text):
+        if new_h == base_hash:
+            raise Refused("the statement did not change (its hash is base_hash %s): the "
+                          "base pass's decision applies; no reword pass is needed"
+                          % base_hash)
+        raise Refused("the statement did not change: it matches the base pass (legacy hash "
+                      "form): base_hash %s was taken before 2026-12-02 with the notes, "
+                      "comments, own labels and environment name, which no longer count "
+                      "(its hash now %s); the base pass's decision applies; no reword pass "
+                      "is needed" % (base_hash, new_h))
     if ticket is None:
         t = note.get("ticket")
         ticket = t if t and t != "none" else None
@@ -618,11 +627,11 @@ def amend_brief(home, subject, pass_name, attempt=None, ticket=None, current=Non
     h = a.get("statement_hash") or ""
     note = ""
     if current is not None:
-        _text, cur_h = current(subject)
+        cur_text, cur_h = current(subject)
         if cur_h is None:
             note = ("(the registry's statement of %s could not be read here: its hash was "
                     "not re-checked against run A's)" % subject)
-        elif cur_h != h:
+        elif cur_h != h and h not in statement_hash_forms(cur_text or ""):
             raise Refused("the statement of %s hashes to %s now, not run A's %s: an "
                           "amendment adds dependencies, it never rewords the statement; "
                           "the pass cannot carry it" % (subject, cur_h, h))

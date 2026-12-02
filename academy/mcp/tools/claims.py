@@ -133,6 +133,12 @@ class ClaimsBackend(object):
     def statement_hash(self, cid):
         return None
 
+    def statement_hash_forms(self, cid):
+        """The forms a stored hash of the statement may have, the current first: here the
+        one hash ``statement_hash`` gives (None when it gives none)."""
+        h = self.statement_hash(cid)
+        return [h] if h else None
+
     def discharge(self, cid):
         raise NotEnabled("a discharge (#127) needs the registry engine backend")
 
@@ -405,6 +411,16 @@ class RegistryBackend(ClaimsBackend):
             return None
         rid, _ = st.lookup(rest)
         return st.statement_hash(rid) if rid else None
+
+    def statement_hash_forms(self, cid):
+        """The forms a stored hash of the statement may have, the current first."""
+        ns, rest = split_id(cid)
+        try:
+            st = self._store(ns)
+        except ToolError:
+            return None
+        rid, _ = st.lookup(rest)
+        return (st.statement_hash_forms(rid) or None) if rid else None
 
     # -- writes ------------------------------------------------------------
     def new(self, cid, title, status="open", where=None, kind=None):
@@ -909,7 +925,7 @@ def _set_status(ctx, a):
             raise ToolError("refused: a discharge carries proved-modulo to proved only, "
                             "not %r" % status)
         return be.discharge(cid)
-    ok, reasons = check_grounds(status, a.get("grounds"), be.statement_hash(cid),
+    ok, reasons = check_grounds(status, a.get("grounds"), be.statement_hash_forms(cid),
                                 human=ctx.is_human)
     if not ok:
         raise ToolError("refused: the grounds do not support %s -> %s:\n- %s"

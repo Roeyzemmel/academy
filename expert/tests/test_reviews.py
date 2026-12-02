@@ -260,6 +260,31 @@ class RewordPassTests(unittest.TestCase):
                                       "--new-text", NEW)
         self.assertEqual(code, 1)
 
+    def test_a_base_hash_stored_before_the_notes_stopped_counting(self):
+        # 2026-12-02: the base pass hashed a LaTeX statement with its note in it (the
+        # legacy form); the brief takes that text, and a new text differing only by the
+        # note is no change
+        import hashlib
+        old = ("\\begin{lem}\\label{lem:strip-bound} \\Claude{a note}\n" + OLD +
+               "\n\\end{lem}")
+        legacy = hashlib.sha256(" ".join(old.split()).encode("utf-8")).hexdigest()[:16]
+        self.assertNotEqual(legacy, self.dt.statement_hash(old))
+        for run in ("A", "B"):
+            self.write_run(run, "CONFIRMED", h=legacy)
+        code, name, err = self.run_cli("new-pass", SUBJ, "--reword-of", self.base)
+        self.assertEqual(code, 0, err)
+        new = old.replace(OLD, NEW).replace(" \\Claude{a note}", "")
+        code, out, err = self.run_cli("reword-brief", SUBJ, name.strip(), "--old-text", old,
+                                      "--new-text", new)
+        self.assertEqual(code, 0, err)
+        self.assertIn("base_hash: %s" % legacy, out)
+        code, out, err = self.run_cli("reword-brief", SUBJ, name.strip(), "--old-text", old,
+                                      "--new-text", old.replace(" \\Claude{a note}", ""))
+        self.assertEqual(code, 1)
+        self.assertIn("did not change", err)
+        # review F9: the base matched in a legacy form is said so
+        self.assertIn("matches the base pass (legacy hash form)", err)
+
     def land_reword(self, pass_, base, base_hash, new_hash, run_id, verdict="CONFIRMED"):
         d = os.path.join(self.sb.lib, "reviews", "paper", "lem-strip-bound", pass_)
         os.makedirs(d, exist_ok=True)

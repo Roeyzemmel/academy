@@ -2,8 +2,16 @@
 
 A ``proved`` / ``proved-modulo`` claim is **stale** when its current statement hash (the
 one ``py -m registry statement <ns:id>`` prints and ``claims_set_status`` compares)
-differs from the hash of its **last positive review pass**: the newest pass folder under
-the library's ``reviews/<ns>/<id-slug>/`` that is closed by a ``decision.md`` (not
+is the hash of **no verified version** on record (the human's ruling of 2026-12-02: "it
+might be a diff from any verified version"): not of any positive review pass of its own,
+nor of a positive pass or a human attestation with a ``statement_hash`` that its
+record's evidence cites (:func:`evidence_verified`). A hash stored before the hash
+ignored notes, comments, labels and the environment's name (``model.statement_hash_of``)
+matches through ``model.statement_hash_forms``, or, for a paper statement, through the
+text it was taken of, read from git (``Store.verified_texts``, ``core.history``). Its
+**last positive review pass** -- the reword base, and the pass the warning names -- is
+the newest (:func:`pass_order`: by date, then by run time within a day) pass folder
+under the library's ``reviews/<ns>/<id-slug>/`` that is closed by a ``decision.md`` (not
 ``abandoned.md``) and that the Expert's own decision table
 (``expert/scripts/decision_table.py``) gives ``confirmed`` or ``confirmed-modulo``:
 
@@ -69,6 +77,7 @@ import sys
 from pathlib import Path
 
 from . import workspace
+from .model import statement_hash_of
 
 POSITIVE_STATUSES = ("proved", "proved-modulo")
 OPEN_DIR = ".open"
@@ -168,9 +177,26 @@ def subject_dir(root, qid):
     return Path(root) / ns / slug_id(cid)
 
 
+#: a memo of pass reads, live only during one :func:`find` (passes do not change then)
+_MEMO = None
+
+
+def _memo(kind, d, fn):
+    if _MEMO is None:
+        return fn()
+    key = (kind, str(d))
+    if key not in _MEMO:
+        _MEMO[key] = fn()
+    return _MEMO[key]
+
+
 def latest_records(d):
     """{run letter: (path, record fields)} of the pass folder ``d``: per letter (the
     record's ``run``, else the file's), the record with the greatest ``run_id``."""
+    return _memo("latest", d, lambda: _latest_records(d))
+
+
+def _latest_records(d):
     dt = decision_table()
     out = {}
     for n in sorted(os.listdir(d)):
@@ -271,7 +297,11 @@ def read_pass(d):
 def positive(d):
     """``{"hash", "hashes", "mode", "base_pass", "base_subject"}`` when the decision table
     gives the closed pass ``d`` ``confirmed`` / ``confirmed-modulo``, else None."""
-    d = Path(d)
+    out = _memo("positive", d, lambda: _positive(Path(d)))
+    return dict(out) if out is not None else None
+
+
+def _positive(d):
     dt = decision_table()
     if dt is None or not (d / "decision.md").is_file() or (d / "abandoned.md").is_file():
         return None
@@ -340,16 +370,141 @@ def reword_base_refusal(root, subject, base_pass):
         "the decision table gives %s on its A.md and B.md" % (out or "no outcome")
 
 
+RE_RUN_TIME = re.compile(r"(\d{8})-(\d{6})")
+
+
+def run_time(rec):
+    """``YYYYMMDDHHMMSS`` of a run record's ``run_id`` (``rv-20261119-173107-...``), or ''."""
+    m = RE_RUN_TIME.search(str((rec or {}).get("run_id") or ""))
+    return m.group(1) + m.group(2) if m else ""
+
+
+def pass_order(d):
+    """The sort key of a pass folder: its name's date, then the latest ``run_id`` time of
+    its runs (two passes of one day are ordered by when they ran: ``2026-11-19-T-1690``
+    ran before ``2026-11-19-T-1488``), a pass with no timed run last in its day, then
+    its name."""
+    d = Path(d)
+    t = ""
+    if d.is_dir() and decision_table() is not None:
+        t = max((run_time(r) for _p, r in latest_records(d).values()), default="")
+    return (d.name[:10], t or "~", d.name)
+
+
 def passes(root, qid):
-    """``read_pass`` of every pass of ``qid``, oldest first (pass names start with their
-    date), the open ones noted only in ``.open/`` included."""
+    """``read_pass`` of every pass of ``qid``, oldest first (:func:`pass_order`: by date,
+    then by run time within a day), the open ones noted only in ``.open/`` included."""
     d = subject_dir(root, qid)
     if not d.is_dir():
         return []
     names = {n for n in os.listdir(d) if n[:1] not in ("_", ".") and (d / n).is_dir()}
     if (d / OPEN_DIR).is_dir():
         names.update(os.listdir(d / OPEN_DIR))
-    return [d / n for n in sorted(names)]
+    days = {}
+    for n in names:
+        days.setdefault(n[:10], []).append(n)
+    # the runs are read only to order the passes of one day
+    return sorted((d / n for n in names),
+                  key=lambda p: pass_order(p) if len(days[p.name[:10]]) > 1
+                  else (p.name[:10], "", p.name))
+
+
+#: ``file:<instance>/<path>`` (docs/protocol.md, ref forms)
+RE_INSTANCE_FILE = re.compile(r"^file:([a-z]+@[a-z0-9][a-z0-9-]*)/(.+)$")
+
+
+def _ref_path(ref, home):
+    m = RE_INSTANCE_FILE.match(str(ref or "").strip())
+    if m:
+        h = workspace.instance_home(m.group(1), home)
+        return None if h is None else Path(h) / m.group(2).split("#")[0]
+    ref = str(ref or "").strip()
+    if not ref or ref.startswith(("http://", "https://")) or home is None:
+        return None
+    p = Path(home) / ref.split("#")[0]
+    return p
+
+
+def _front(path):
+    """The top-level ``key: value`` scalars of a file's frontmatter ({} when none)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out = {}
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*$", ln)
+        if m:
+            out[m.group(1)] = m.group(2).strip("\"'")
+    return out
+
+
+def first_run(d):
+    """The earliest ``run_id`` time of a pass's runs (``YYYYMMDDHHMMSS``), or '': when the
+    statement was first presented to it."""
+    d = Path(d)
+    if not d.is_dir() or decision_table() is None:
+        return ""
+    times = [t for t in (run_time(r) for _p, r in latest_records(d).values()) if t]
+    return min(times) if times else ""
+
+
+def _when(key):
+    """A :func:`pass_order` key as one sortable string: the run time, else the date."""
+    return key[1] if key[1] != "~" else key[0].replace("-", "")
+
+
+def evidence_verified(rec, home, own=None):
+    """The verified versions a record's evidence cites (2026-12-02): each row whose
+    reference is a run record (``A.md``, ``B.md``, ``R.md``, a relaunch) of a pass the
+    decision table gives positive (:func:`positive`; a renamed record's pass under its
+    old id included), or a human attestation (``kind: attestation``) carrying a
+    ``statement_hash``. ``[{"hash", "pass", "subject", "time", "source"}]``. ``own``: the
+    record's own pass folder, whose runs are its passes' (skipped here)."""
+    dt = decision_table()
+    fields = rec.fields if isinstance(rec.fields, dict) else {}
+    rows = fields.get("evidence")
+    if dt is None or not isinstance(rows, list):
+        return []
+    out, seen = [], set()
+    for row in rows:
+        cells = [c.strip() for c in str(row).split("|")]
+        if len(cells) < 2:
+            continue
+        p = _ref_path(cells[1], home)
+        if p is None or p in seen or not p.is_file():
+            continue
+        seen.add(p)
+        if own is not None and RE_RUN_FILE.match(p.name) and \
+                os.path.normcase(str(p.parent.parent)) == os.path.normcase(str(own)):
+            continue
+        head = _front(p)
+        if head.get("kind", "").lower() == "attestation":
+            h = head.get("statement_hash", "")
+            if h:
+                date = (head.get("date") or p.stem)[:10]
+                out.append({"hash": h, "pass": p.stem, "subject": head.get("subject", ""),
+                            "time": (date, date.replace("-", "") + "235959", p.stem),
+                            "source": "attestation", "first_run": ""})
+            continue
+        try:
+            r = dt.read_record(str(p))
+        except (OSError, ValueError):
+            continue
+        h = str((r or {}).get("statement_hash") or "").strip()
+        if not h:
+            continue
+        if not RE_RUN_FILE.match(p.name) or positive(p.parent) is None:
+            continue
+        out.append({"hash": h, "pass": p.parent.name, "subject": str(r.get("subject") or ""),
+                    "time": pass_order(p.parent), "source": "evidence",
+                    "first_run": first_run(p.parent)})
+    return out
 
 
 def label(status):
@@ -361,52 +516,93 @@ def find(store, root, only=None):
     """The stale claims of ``store`` (a ``model.Store``) against the reviews under
     ``root`` (None: none), sorted by section then id. ``only``: record ids to look at.
     Each is ``{"kind", "qid", "id", "status", "title", "file", "section", "hash", "pass",
-    "pass_hash", "mode", "base_pass", "base_subject", "hold"}``, ``kind`` ``stale`` or
-    ``unreviewed`` (passes on record, none positive); ``hold`` says why no
+    "pass_hash", "mode", "base_pass", "base_subject", "hold", "verified"}``, ``kind``
+    ``stale`` or ``unreviewed`` (passes on record, none positive); ``hold`` says why no
     reword ticket may be filed for it ('' when one may). Nothing for a store whose home
-    is not the namespace's registered home (``is_registered_home``)."""
+    is not the namespace's registered home (``is_registered_home``).
+
+    A claim is not stale when its statement is **any verified version** on record (the
+    human's ruling of 2026-12-02): its current hash, in any of its forms
+    (``model.statement_hash_forms``: a hash stored before notes, comments, labels and the
+    environment's name stopped counting), is the hash of any positive pass of its own,
+    of a positive pass its evidence cites or of an attestation with a hash
+    (:func:`evidence_verified`); or, for a paper statement, the text a verified hash was
+    taken of (read from git, ``Store.verified_texts``) hashes as the statement now.
+    ``verified``: those versions, newest first (``{"hash", "pass", "subject", "time",
+    "source", "first_run"}``; ``first_run`` the pass's earliest run time); ``pass`` is the newest positive pass of its own (:func:`pass_order`),
+    the reword base."""
     if root is None or decision_table() is None or \
             not is_registered_home(store.ns, store.home):
         return []
-    out = []
+    global _MEMO
+    outer, _MEMO = _MEMO, (_MEMO if _MEMO is not None else {})
+    try:
+        return _find(store, root, only)
+    finally:
+        _MEMO = outer
+
+
+def _find(store, root, only):
+    out, todo = [], []
     for rid in sorted(store.records):
         if only is not None and rid not in only:
             continue
         rec = store.records[rid]
         if rec.status not in POSITIVE_STATUSES:
             continue
+        forms = store.statement_hash_forms(rid)
+        if not forms:
+            continue
         ps = passes(root, rec.qid)
-        last, k = None, len(ps)
-        while last is None and k > 0:            # newest first: stop at the first positive
-            k -= 1
-            last = positive(ps[k])
+        # newest first: a positive pass on the statement as it stands ends the look
+        if any(v is not None and set(forms) & v["hashes"]
+               for v in map(positive, reversed(ps))):
+            continue
+        pos = [(k, v) for k, v in ((k, positive(p)) for k, p in enumerate(ps))
+               if v is not None]
+        verified = [{"hash": h, "pass": ps[k].name, "subject": "", "time": pass_order(ps[k]),
+                     "source": "pass", "first_run": first_run(ps[k])}
+                    for k, v in pos for h in sorted(v["hashes"])]
+        verified += evidence_verified(rec, store.home, subject_dir(root, rec.qid))
+        verified.sort(key=lambda v: v["time"], reverse=True)
         fields = rec.fields if isinstance(rec.fields, dict) else {}
         where = fields.get("where") if isinstance(fields.get("where"), str) else ""
         base_item = {"qid": rec.qid, "id": rid, "status": rec.status, "title": rec.title,
                      "file": rec.file, "section": where or "(no section)"}
-        if last is None:
+        if set(forms) & {v["hash"] for v in verified}:
+            continue
+        if not pos:
             if ps:
                 out.append(dict(base_item, **{
                     "kind": "unreviewed", "hash": "", "pass": "", "pass_hash": "",
-                    "mode": "", "base_pass": "", "base_subject": "",
+                    "mode": "", "base_pass": "", "base_subject": "", "verified": [],
                     "hold": "%s without a positive review pass on record (%d pass(es), "
                             "the last %s): the status rests on no confirmed pass; the "
                             "human decides (a blind verify)"
                             % (rec.status, len(ps), ps[-1].name)}))
             continue
-        h = store.statement_hash(rid)
-        if not h or h in last["hashes"]:
+        todo.append((rid, rec, ps, pos, verified, forms, base_item))
+    # a hash stored on the text before the rule changed: the texts, read once for all
+    texts = store.verified_texts({rid: {v["hash"] for v in verified}
+                                  for rid, _r, _p, _o, verified, _f, _b in todo}) \
+        if todo else {}
+    for rid, rec, ps, pos, verified, forms, base_item in todo:
+        got = texts.get(rid) or {}
+        if any(statement_hash_of(t["text"]) == forms[0] for t in got.values()):
             continue
-        last["pass"] = ps[k].name
+        h = forms[0]
+        k, last = pos[-1]
+        last = dict(last, **{"pass": ps[k].name})
         hold = []
         # #127: the next reword stands on the last positive pass itself, blind or reword
         base = last["pass"]
         for p in map(read_pass, ps[k + 1:]):
             if p["abandoned"]:
                 continue
+            on_now = bool(set(forms) & p["hashes"])
             if not p["decided"]:
                 hold.append("the pass %s is still open" % p["pass"])
-            elif h in p["hashes"] and p["outcome"] == "reword-gap":
+            elif on_now and p["outcome"] == "reword-gap":
                 # #147 (the human's ruling, 2026-11-28): a gap in a reword review is
                 # repaired, then reworded on the last confirmed pass, even if the proof was
                 # rewritten
@@ -414,7 +610,7 @@ def find(store, root, only=None):
                             "(reword-gap): its repair goes to the producer first; once the "
                             "repair lands (the statement or the proof changed), the next pass "
                             "is a reword against %s (#147)" % (p["pass"], base))
-            elif h in p["hashes"]:
+            elif on_now:
                 hold.append("the later pass %s reviewed the current statement and is not "
                             "positive: the human decides (a repair or a blind pass), not "
                             "a reword" % p["pass"])
@@ -429,7 +625,8 @@ def find(store, root, only=None):
         out.append(dict(base_item, **{
             "kind": "stale", "hash": h, "pass": last["pass"], "pass_hash": last["hash"],
             "mode": last["mode"], "base_pass": base, "base_subject": "",
-            "hold": "; ".join(hold)}))
+            "hold": "; ".join(hold),
+            "verified": [dict(v, time=_when(v["time"])) for v in verified]}))
     out.sort(key=lambda i: (i["section"], i["qid"]))
     return out
 

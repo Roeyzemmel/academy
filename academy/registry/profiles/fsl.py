@@ -989,6 +989,16 @@ class FslStore(Store):
                 links=c.links())
         self.claim_by_name = {c.fields.get("id", "").split(":", 1)[-1]: c for c in self.claims}
 
+    def verified_texts(self, wanted):
+        """paper: the versions of the statements in the paper's git history whose forms
+        hold the stored hashes (``core.history.recover``; ``wanted``: label -> hashes);
+        lab: none."""
+        if not self.paper_items or not wanted:
+            return {}
+        from ..core import history
+        return history.recover(Path(self.home), wanted,
+                               lambda label, text: _paper_statement(None, label, [text]))
+
     def statement_text(self, rid):
         """paper: the LaTeX environment carrying the label (the statement as the draft
         states it); lab, or a label not found: the title and the body."""
@@ -1092,6 +1102,14 @@ def statement_hash(repo, cid):
     return st.statement_hash(name)
 
 
+def statement_hash_forms(repo, cid):
+    """The forms a stored hash of ``cid``'s statement may have, the current one first
+    (``model.statement_hash_forms``)."""
+    ns, name = cid.split(":", 1)
+    st = federation.store(ns, Path(repo))
+    return st.statement_hash_forms(name)
+
+
 def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=False,
                date=None, item=None):
     """Set ``cid``'s status: the one mutation path for lab/paper records.
@@ -1137,7 +1155,8 @@ def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=Fa
         ok, why = bool(str(grounds.get("note") or note or "").strip()), \
             ["superseded/dropped needs a note"]
     else:
-        ok, why = _grounds.check_grounds(status, grounds, statement_hash(repo, cid), human=human)
+        ok, why = _grounds.check_grounds(status, grounds, statement_hash_forms(repo, cid),
+                                         human=human)
     if ok and not lifecycle:
         # a reword pass on a renamed record may stand on a base pass filed under an id
         # this record supersedes (T-0476): the record's own `supersedes` decides

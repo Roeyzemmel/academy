@@ -105,8 +105,38 @@ class Units(unittest.TestCase):
                     "% another comment", "\\end{prop}"):
             self.assertIn(tok, marked)
             self.assertNotIn("\\Reworded{" + tok, marked)
-        self.assertTrue(any("\\label{l2}" in u for u in rep["unmarked"]), rep)
+        # 2026-12-02: a label and the environment's name are no wording: never reported
+        self.assertFalse(any("\\label" in u or "{prop}" in u or "{lem}" in u
+                             for u in rep["unmarked"]), rep)
         self.assertEqual(rm.hash_of(marked), rm.hash_of(new))
+
+    def test_notes_comments_labels_and_the_environment_name_are_no_change(self):
+        # the human's ruling of 2026-12-02: "comments do not count"
+        old = "\\begin{lem}[Lift]\\label{l}\nA compact surface lifts.\n\\end{lem}"
+        new = ("\\begin{cor}[Lift]\\label{c} \\label{l} \\Ada{why?}\\Claude{T-1: x}\n"
+               "A closed surface \\cl[check]{see} lifts. % a comment\n\\end{cor}")
+        macros = ["\\Ada", "\\Claude", "\\cl"]           # a home's author.noteMacros
+        marked, rep = rm.mark(old, new, macros)
+        self.assertEqual((rep["reworded"], rep["struck"], rep["unmarked"]), (1, 1, []), rep)
+        self.assertIn("A \\Struck{compact} \\Reworded{closed} surface", marked)
+        for tok in ("\\Ada{why?}", "\\Claude{T-1: x}", "\\cl[check]{see}", "% a comment"):
+            self.assertIn(tok, marked)
+            self.assertNotIn("\\Reworded{" + tok, marked)
+        self.assertEqual(rm.strip_in_place(marked), new)
+        self.assertEqual(rm.hash_of(marked), rm.hash_of(new))
+        same, rep = rm.mark(old, new.replace("closed", "compact"), macros)
+        self.assertEqual((rep["reworded"], rep["struck"], rep["unmarked"]), (0, 0, []))
+        self.assertEqual(same, new.replace("closed", "compact"))
+
+    def test_moved_item_labels_are_a_change(self):
+        # review F1: item labels bind item verdicts (#127); swapping them is reported
+        old = ("\\begin{prop}\\label{p}\nThen\n\\begin{enumerate}\n\\item\\label{it:a} One.\n"
+               "\\item\\label{it:b} Two.\n\\end{enumerate}\n\\end{prop}")
+        new = old.replace("it:a", "it:T").replace("it:b", "it:a").replace("it:T", "it:b")
+        _marked, rep = rm.mark(old, new, [])
+        self.assertTrue(any("it:a" in u for u in rep["unmarked"]), rep)
+        _marked, rep = rm.mark(old, old.replace("\\label{p}", "\\label{q}"), [])
+        self.assertEqual(rep["unmarked"], [])
 
     def test_display_math_is_coloured_but_never_struck(self):
         old = "\\begin{lem}\\label{l}\nThen\n\\[ a = \\left( b \\right) \\]\nholds.\n\\end{lem}"
@@ -267,17 +297,21 @@ class RewordMarks(unittest.TestCase):
         self.assertIn("cannot be recovered", out)
         self.assertEqual(self.sb.read(self.tex), TEX_NEW)
 
-    def test_the_reviewed_text_is_found_on_any_ref(self):
-        # the reviewed wording is reachable only from a side branch
+    def test_the_reviewed_text_is_found_on_origin_main_not_on_a_side_branch(self):
+        # review F7 (2026-12-02): HEAD and origin/main are searched, not every ref; the
+        # reviewed wording is reachable only from another branch
         self.git("branch", "side")
         self.git("checkout", "-q", "--orphan", "fresh")
         self.git("add", "-A")
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "fresh")
         self.git("branch", "-qD", "main")
         code, out, err = self.script()
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("cannot be recovered", out)
+        self.git("update-ref", "refs/remotes/origin/main", "side")
+        code, out, err = self.script()
         self.assertEqual(code, 0, out + err)
         self.assertIn("\\Struck{compact} \\Reworded{closed}", out)
-
 
     def test_an_environment_with_two_records_is_marked_once_and_kept(self):
         # prop:alias labels the same environment (an old label kept); it is not stale
@@ -351,6 +385,80 @@ class RewordMarks(unittest.TestCase):
         self.assertEqual(item["label"], "lem:bar")
         self.assertNotIn("ambiguous base", item["reason"])
         self.assertIsNotNone(item["recovered"])
+
+    def test_the_base_is_the_newest_verified_text_that_can_be_recovered(self):
+        # 2026-12-02: a later positive pass on a text no commit holds; the earlier one's
+        # text is recovered and is the base
+        self.blind_pass("2026-11-03-T-0002", "0123456789abcdef")
+        data = json.loads(self.script("--json")[1])
+        (item,) = data["items"]
+        self.assertEqual(item["pass"], "2026-11-03-T-0002")
+        self.assertEqual((item["base"]["pass"], item["base"]["hash"], item["base"]["kind"]),
+                         ("2026-11-01-T-0001", self.h_old, "exact"))
+        self.assertIn("\\Struck{compact} \\Reworded{closed}", item["marked"])
+        code, out, _err = self.script()
+        self.assertEqual(code, 0, out)
+        self.assertIn("base: verified text of pass 2026-11-01-T-0001", out)
+
+    def test_the_presented_text_is_the_base_when_no_version_hashes_exactly(self):
+        # trans-auth-effect: the pass's hash is of no committed text; the version
+        # committed by the pass's date is the text it was presented with
+        self.sb.write(self.tex, TEX_OLD.replace("compact surface", "compact flat surface"))
+        self.git("add", "-A")
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-04T23:00:00+0000",
+                   GIT_AUTHOR_DATE="2026-11-04T23:00:00+0000")
+        subprocess.run(["git", "-C", self.home, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-qm", "presented"], check=True, capture_output=True,
+                       env=env)
+        presented = subprocess.run(["git", "-C", self.home, "rev-parse", "HEAD"],
+                                   capture_output=True).stdout.decode().strip()
+        self.sb.write(self.tex, TEX_NEW)
+        for run in "AB":                         # the only pass: on no committed text
+            self.run_record("2026-11-01-T-0001", run, "0123456789abcdef")
+        self.blind_pass("2026-11-05-T-0003", "fedcba9876543210")
+        self.configure()
+        data = json.loads(self.script("--json")[1])
+        (item,) = data["items"]
+        self.assertEqual(item["base"]["kind"], "presented")
+        self.assertEqual(item["base"]["commit"], presented)
+        self.assertEqual(item["base"]["pass"], "2026-11-05-T-0003")
+        self.assertIn("\\Struck{compact flat} \\Reworded{closed}", item["marked"])
+        code, out, err = self.script("--apply")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("base: presented text at %s (no exact hash match)" % presented[:12], out)
+        self.assertNotIn("reviewed text:", out)          # it is not known to be the reviewed one
+        self.assertIn("\\Reworded{closed}", self.sb.read(self.tex))
+        self.assertEqual(self.hash_now(), self.h_new)
+
+    def test_the_presented_text_is_the_one_before_the_first_run(self):
+        # review F7: a run time agreeing with the pass's date bounds the presented text
+        env = dict(os.environ, GIT_COMMITTER_DATE="2026-11-04T23:00:00+0000",
+                   GIT_AUTHOR_DATE="2026-11-04T23:00:00+0000")
+        self.sb.write(self.tex, TEX_OLD.replace("compact surface", "compact flat surface"))
+        self.git("add", "-A")
+        subprocess.run(["git", "-C", self.home, "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-qm", "late"], check=True, capture_output=True, env=env)
+        v = {"hash": "fedcba9876543210", "pass": "2026-11-04-T-0003", "time": "",
+             "first_run": "20261104220000"}
+        self.assertIsNone(rm.base_text(self.home, "prop:foo", [v], {}))   # 23:00 is after
+        late = rm.base_text(self.home, "prop:foo", [dict(v, first_run="20261104233000")], {})
+        self.assertIn("compact flat surface", late["text"])
+        self.assertEqual(late["until"], "20261104233000")
+        # a run time of another day than the pass's is not trusted: the day's end
+        other = rm.base_text(self.home, "prop:foo", [dict(v, first_run="20261101000001")], {})
+        self.assertEqual(other["until"], "2026-11-04")
+
+    def test_a_type_change_with_notes_is_not_stale(self):
+        # lem:unfolding-blocking-lift and cor:finite-fibre-dim: the environment's name, a
+        # new label and margin notes are no rewording, so no W5 and nothing to mark
+        self.configure()
+        self.sb.write(self.tex, TEX_OLD.replace("{prop}", "{cor}").replace(
+            "\\label{prop:foo}", "\\label{cor:foo} \\label{prop:foo} \\Claude{moved}"))
+        code, out, err = self.script()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("0 stale settled statement(s)", out)
+        _code, cp_out = self.check_paper()
+        self.assertNotIn("[W5]", cp_out)
 
     def test_apply_refuses_a_write_that_would_move_a_hash(self):
         self.configure()
