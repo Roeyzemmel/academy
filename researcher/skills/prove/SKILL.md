@@ -105,27 +105,7 @@ The inbox runs the same script for a `prove` ticket. The script:
      **After a reword GAP** (#147; newest decided pass `reword-gap` in `reviews.py list`): a reword
      on the confirmed pass, `Verify <claim> (reword of <pass>)`, even for a rewritten proof.
      The result: `record_change`, `record_verify`, `record_verify_why`.
-
-   - **The step form** (#127 phase 3d; the human's decisions of 2026-12-02). When the
-     attempt declares `form: steps` or writes steps (or may owe the form, below), one clerk
-     stage runs `registry.py steps <claim> --attempt <path> --json --prove` and returns its
-     `prove` object and exit code, which the script checks against each other: the outcome
-     then comes from the parse. Each violation is a `fix-known` gap naming its step (the
-     attempt is incomplete: `complete` stands only on a clean parse); each `## Gaps` entry
-     naming a step replaces the clerk's reading of it, with its class and `step` (the gap
-     schema's new field). A `fix-unclear` / `needs-assumption` GAP step gets the falsifier,
-     whose ask states that step as the conjecture to attack (the statement's hypotheses, the
-     step's ASSUME, the assertions of the steps it cites, then what it proves) and names it;
-     several such steps go in **one** falsifier, each listed (`falsifier_steps`). A parse
-     that cannot be read leaves a stepped attempt incomplete. **D4 (b)**: a repair answering a
-     GAP verdict whose `blocking` names no step (the state stage reads `gap_verdict` and
-     `gap_blocking` from the ticket) tells the prover to write the step form, and a prose
-     attempt that comes back is incomplete with the `fix-known` gap "the step form is
-     required (D4)"; so is a prose composite proof kept together (run-in Step/Case labels,
-     `steps.composite_without_steps`). For a stepped attempt the inputs stage passes
-     `--attempt`, and each input's ticket names the steps using it and the items that stay
-     proved-modulo it. The result's `steps` says what was read. A reusable step is promoted
-     with `notebook.py promote-step` (`references/notebook-editing.md`, "Promoting a step").
+   - **Step form** (#127 3d): outcome, GAP-step falsifiers and D4 (b) from `registry.py steps --json --prove` (docs/workflows.md); `notebook.py promote-step`.
 
    On a ticket, the result line names the verify ticket and the dependencies, or the gaps
    and the falsifier ticket filed.
