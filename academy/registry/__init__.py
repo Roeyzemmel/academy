@@ -23,7 +23,7 @@ the first notebook's ``tools/kb.py`` shims were removed 2026-09-28). Standard li
 """
 from pathlib import Path
 
-from .core import federation, workspace
+from .core import federation, model, workspace
 
 
 def ns_of(repo):
@@ -44,6 +44,7 @@ def store(ns, repo):
 
 def clear_cache():
     federation.CACHE.clear()
+    model.clear_note_macros()
 
 
 def hook_policy(home, ns=None):

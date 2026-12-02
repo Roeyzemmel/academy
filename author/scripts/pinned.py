@@ -70,16 +70,61 @@ DEFAULT_STATEMENT_ENVS = ("thm", "prop", "lem", "fact", "cor", "conj", "defn", "
                           "exc", "exer", "quest", "claim", "claim*", "problem", "case")
 
 
+_MODEL = {}
+
+
+def _model():
+    """The registry engine's ``model`` module (the package beside this plugin, else its
+    ``model.py`` by path), or None when this machine has no engine."""
+    if "m" not in _MODEL:
+        mod = None
+        plugin = os.path.join(ac.repo_root(), "academy")
+        try:
+            if plugin not in sys.path:
+                sys.path.insert(0, plugin)
+            import importlib
+            mod = importlib.import_module("registry.core.model")
+        except ImportError:
+            try:
+                import importlib.util
+                spec = importlib.util.spec_from_file_location(
+                    "_author_registry_model",
+                    os.path.join(plugin, "registry", "core", "model.py"))
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules[spec.name] = mod    # its dataclasses look their module up
+                spec.loader.exec_module(mod)
+            except Exception:       # noqa: BLE001 -- no engine: the local form below
+                mod = None
+        _MODEL["m"] = mod
+    return _MODEL["m"]
+
+
 def statement_hash(text):
-    """sha256 of the whitespace-collapsed text, first 16 hex digits (the registry's
-    ``statement_hash_of``), the reword marks ignored (#137)."""
+    """The registry's ``statement_hash_of`` (the one definition of what a statement hash
+    covers: the reword marks, and in a LaTeX environment the notes, comments, labels and
+    the environment's name, ignored). Without an engine, sha256 of :func:`norm`."""
+    m = _model()
+    if m is not None:
+        return m.statement_hash_of(text)
     return hashlib.sha256(norm(text).encode("utf-8")).hexdigest()[:16]
 
 
+def statement_hash_forms(text):
+    """The forms a stored hash of ``text`` may have, the current one first (the engine's
+    ``statement_hash_forms``)."""
+    m = _model()
+    return m.statement_hash_forms(text) if m is not None else [statement_hash(text)]
+
+
 def norm(text):
-    """The text as a pin compares it: the reword marks dropped (``\\Reworded{x}`` as
-    ``x``, ``\\Struck{x}`` as nothing; #137), whitespace collapsed. Generating or
-    removing the marks therefore never counts as an edit of a pinned statement."""
+    """The text as a pin compares it: the engine's ``statement_norm`` (the reword marks
+    dropped, ``\\Reworded{x}`` as ``x`` and ``\\Struck{x}`` as nothing, #137; in a
+    LaTeX environment the notes, comments, labels and the environment's name too,
+    2026-12-02), whitespace collapsed. Generating or removing the marks, or a note,
+    therefore never counts as an edit of a pinned statement."""
+    m = _model()
+    if m is not None:
+        return m.statement_norm(text)
     return re.sub(r"\s+", " ", ac.strip_reword_marks(text or "")).strip()
 
 
@@ -369,7 +414,8 @@ def locate(home, cfg=None, labels=()):
             t = env_text(text, lab, envs)
             if t is not None:
                 out[lab] = {"file": os.path.relpath(path, home).replace("\\", "/"),
-                            "current_hash": statement_hash(t)}
+                            "current_hash": statement_hash(t),
+                            "current_hashes": statement_hash_forms(t)}
     return out
 
 
@@ -415,7 +461,8 @@ def main(argv=None):
         w = where.get(r["label"]) or {}
         r["file"] = w.get("file")
         r["current_hash"] = w.get("current_hash")
-        r["matches"] = bool(w) and w.get("current_hash") == r["hash"]
+        r["matches"] = bool(w) and r["hash"] in (w.get("current_hashes")
+                                                 or [w.get("current_hash")])
     if a.labels:
         for r in rows:
             if not r["released"]:

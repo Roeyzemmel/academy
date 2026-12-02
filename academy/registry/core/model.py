@@ -64,6 +64,18 @@ class Store:
         t = self.statement_text(rid)
         return statement_hash_of(t) if t is not None else None
 
+    def statement_hash_forms(self, rid):
+        """The forms a stored hash of the statement may have (:func:`statement_hash_forms`;
+        the current hash first), [] when there is no statement."""
+        t = self.statement_text(rid)
+        return statement_hash_forms(t) if t is not None else []
+
+    def verified_texts(self, wanted):
+        """``{rid: {stored hash: {"text", "commit", "file"}}}``: the earlier versions of
+        statements whose hash a review stored (``wanted``: rid -> set of hashes), from the
+        home's history. None here; the paper profile reads its git history."""
+        return {}
+
     # -- structured records (#127; core/structure.py) -------------------------
     paper_items = False     #: whether the items are a tex environment's \label{it:..}
 
@@ -150,8 +162,191 @@ def strip_marks(text):
         i = end + 1
 
 
-def statement_hash_of(text):
-    """sha256 of the whitespace-normalised text, 16 hex digits. The reword marks are not
-    part of the statement (#137: :func:`strip_marks`), so marking one never moves it."""
-    norm = re.sub(r"\s+", " ", strip_marks(text or "")).strip()
+# ------------------------------------------------------------------ the statement hash
+#
+# The one definition of what a statement's hash covers (the human's ruling of
+# 2026-12-02: "comments do not count"). Every hash of a statement -- the stores'
+# ``statement_hash``, the Expert's ``decision_table.statement_hash``, the Author's
+# ``pinned.py`` and ``reword_marks.py`` -- is :func:`statement_hash_of`.
+
+#: the machine-note macros every Author home has (``author.noteMacros.machine`` default)
+DEFAULT_NOTE_MACROS = ("\\Claude", "\\cl")
+#: a ``%`` comment to the end of its line (an escaped ``\%`` is a character)
+RE_TEX_COMMENT = re.compile(r"(?<!\\)%[^\n]*")
+RE_TEX_COMMENT_TYPED = re.compile(r"[ \t]*(?<!\\)%[^\n]*\n?")
+RE_TEX_LABEL = re.compile(r"\\label\s*\{[^{}]*\}")
+RE_TEX_OUTER_BEGIN = re.compile(r"^\s*\\begin\{([A-Za-z*]+)\}")
+RE_TEX_ENV_EDGE = re.compile(r"\s*(\\(?:begin|end)\{[^{}]*\})\s*")
+_MACROS = {}
+
+
+def note_macros_of(cfg):
+    """Every margin-note macro (with its backslash) of one home's ``author.noteMacros``
+    (all groups: human, coauthors, machine)."""
+    a = (cfg or {}).get("author") if isinstance(cfg, dict) else None
+    nm = a.get("noteMacros") if isinstance(a, dict) else None
+    vals = nm.values() if isinstance(nm, dict) else ([nm] if nm else [])
+    out = set()
+    for v in vals:
+        for m in ([v] if isinstance(v, str) else v or []):
+            if isinstance(m, str) and m.strip().startswith("\\") and len(m.strip()) > 1:
+                out.add(m.strip())
+    return out
+
+
+def note_macros():
+    """The note macros a statement hash ignores: :data:`DEFAULT_NOTE_MACROS` and every
+    Author home's ``author.noteMacros`` in the workspace (cached per workspace file;
+    ``registry.clear_cache`` clears it). Without a workspace, the defaults."""
+    try:
+        from . import workspace
+    except ImportError:                 # loaded by path, outside the package
+        return sorted(DEFAULT_NOTE_MACROS)
+    try:
+        key = str(workspace.workspace_path() or "")
+    except Exception:                   # noqa: BLE001 -- no workspace: the defaults
+        key = ""
+    if key not in _MACROS:
+        out = set(DEFAULT_NOTE_MACROS)
+        try:
+            for inst in workspace.instances_of_role("author"):
+                home = workspace.instance_home(inst)
+                if home is not None:
+                    out |= note_macros_of(workspace.read_config(home) or {})
+        except Exception:               # noqa: BLE001 -- an unreadable home adds nothing
+            pass
+        _MACROS[key] = sorted(out)
+    return _MACROS[key]
+
+
+def clear_note_macros():
+    _MACROS.clear()
+
+
+def _skip_group(text, i, open_, close):
+    """The index after the balanced group opening at ``text[i]`` (or len(text))."""
+    depth = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == open_:
+            depth += 1
+        elif c == close:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return i
+
+
+def strip_comments(text):
+    """``text`` without its ``%`` comments (the line ends kept)."""
+    return RE_TEX_COMMENT.sub("", text or "")
+
+
+def strip_notes(text, macros=None, typed=False):
+    """``text`` without its ``%`` comments and without each note macro's call
+    (``\\m[opt]{arg}``, the argument's braces balanced). A macro name only matches whole
+    (``\\cl`` is not ``\\claim``); a macro with no ``{`` after it is left alone.
+    ``macros``: the note macros (default :func:`note_macros`). ``typed``: each removed
+    as it was typed in, a note with the blanks before it and a comment with its line
+    end (what the text read before they were added)."""
+    text = RE_TEX_COMMENT_TYPED.sub("", text or "") if typed else strip_comments(text)
+    for m in sorted(note_macros() if macros is None else macros, key=len, reverse=True):
+        m = m if m.startswith("\\") else "\\" + m
+        pat = re.compile(re.escape(m) + r"(?![A-Za-z@])")
+        out, pos = [], 0
+        for hit in pat.finditer(text):
+            if hit.start() < pos:
+                continue
+            j = hit.end()
+            while j < len(text) and text[j] in " \t":
+                j += 1
+            if j < len(text) and text[j] == "[":
+                j = _skip_group(text, j, "[", "]")
+            if j < len(text) and text[j] == "{":
+                head = text[pos:hit.start()]
+                out.append(head.rstrip(" \t") if typed else head)
+                pos = _skip_group(text, j, "{", "}")
+        out.append(text[pos:])
+        text = "".join(out)
+    return text
+
+
+def is_tex_statement(text):
+    """Whether ``text`` is a LaTeX statement environment (a paper's statement: it opens
+    with ``\\begin{<env>}``), whose hash follows :func:`tex_statement_norm`."""
+    return RE_TEX_OUTER_BEGIN.match(text or "") is not None
+
+
+def _collapse(text):
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def tex_statement_norm(text, macros=None):
+    """What a LaTeX statement's hash covers: the text without the reword marks (#137), the
+    margin notes and ``%`` comments (:func:`strip_notes`), the ``\\label``s and the outer
+    environment's name (``\\begin{lem}`` and ``\\begin{cor}`` read alike, as do their
+    ``\\end``), whitespace collapsed. The optional title and every inner environment
+    count."""
+    t = strip_notes(strip_marks(text or ""), macros)
+    t = RE_TEX_LABEL.sub(" ", t)
+    m = RE_TEX_OUTER_BEGIN.match(t)
+    if m:
+        env = m.group(1)
+        t = t[:m.start(1)] + t[m.end(1):]
+        end = t.rfind("\\end{%s}" % env)
+        if end >= 0:
+            t = t[:end] + "\\end{}" + t[end + len(env) + 6:]
+    # the spacing at an environment's edge is no wording: a note or a comment removed
+    # just before ``\\end{..}`` leaves a space the text without it never had
+    return RE_TEX_ENV_EDGE.sub(r"\1", _collapse(t))
+
+
+def statement_norm(text, macros=None):
+    """The text a statement hash is taken of: :func:`tex_statement_norm` for a LaTeX
+    environment, else the text without the reword marks, whitespace collapsed."""
+    if is_tex_statement(text):
+        return tex_statement_norm(text, macros)
+    return _collapse(strip_marks(text or ""))
+
+
+def _sha(norm):
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:16]
+
+
+def statement_hash_of(text, macros=None):
+    """sha256 of :func:`statement_norm`, 16 hex digits. The reword marks are not part of
+    the statement (#137), nor, in a LaTeX environment, the notes, comments, labels and
+    the environment's name (2026-12-02), so none of them moves it."""
+    return _sha(statement_norm(text, macros))
+
+
+def legacy_statement_hash_of(text):
+    """The hash as it was taken before 2026-12-02 (the reword marks stripped, nothing
+    else): the hashes stored then on a LaTeX statement are of this form."""
+    return _sha(_collapse(strip_marks(text or "")))
+
+
+def statement_hash_forms(text, macros=None):
+    """The hashes a stored ``statement_hash`` of ``text`` may have, the current one
+    first: :func:`statement_hash_of`, then (a LaTeX environment) the legacy hash of the
+    text and the legacy hash of the text without its notes and comments, removed as they
+    stand and as they were typed in (:func:`strip_notes`; a hash stored before notes were
+    added). Distinct, in that order."""
+    out = [statement_hash_of(text, macros)]
+    if is_tex_statement(text):
+        bare = strip_marks(text or "")
+        for h in (legacy_statement_hash_of(text),
+                  _sha(_collapse(strip_notes(bare, macros))),
+                  _sha(_collapse(strip_notes(bare, macros, typed=True)))):
+            if h not in out:
+                out.append(h)
+    return out
+
+
+def hash_matches(text, stored, macros=None):
+    """Whether a stored ``statement_hash`` is one of ``text``'s forms."""
+    return bool(stored) and str(stored).strip() in statement_hash_forms(text, macros)

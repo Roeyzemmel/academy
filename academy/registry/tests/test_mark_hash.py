@@ -7,7 +7,9 @@ for the words changed since the reviewed text, ``\\Struck{x}`` for the words rem
 them changes no ``statement_hash``: the engine's ``statement_hash_of``, the paper store's
 statement text and item hashes, the Expert's ``decision_table.statement_hash`` (and its
 fallback) and the Author's ``pinned.statement_hash`` agree on a marked statement and its
-unmarked current text. Nothing else is ignored (#136 item 3 is the human's to decide).
+unmarked current text. What else a LaTeX statement's hash ignores (the notes, comments,
+labels and the environment's name; the human's ruling of 2026-12-02) is
+``test_statement_norm.py``.
 """
 import importlib.util
 import sys

@@ -94,7 +94,6 @@ RE_WORK_BRANCH = re.compile(r"^\d{4}-\d{2}-\d{2}/[^/]+/[a-z]+$")
 RE_ATTEMPT = re.compile(r"^proofs/(.+)/attempt-\d+\.md$")
 RE_QID = re.compile(r"^([a-z0-9]+):(\S+)$")
 RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
-RE_COMMENT = re.compile(r"(?<!\\)%.*$", re.M)
 RE_TICKET_ID = re.compile(r"^T-\d{4,}$")
 RE_REFUTES = re.compile(r"(?i)would refute|refut|falsif")
 #: what the page never gathers, said on it so it does not look complete
@@ -162,57 +161,16 @@ def diff_records(old, new):
 
 
 def note_macros(cfg):
-    """Every margin-note macro of a home's ``author.noteMacros`` (sorted, deduplicated)."""
-    nm = ((cfg or {}).get("author") or {}).get("noteMacros") or {}
-    vals = nm.values() if isinstance(nm, dict) else [nm]
-    out = set()
-    for v in vals:
-        for m in ([v] if isinstance(v, str) else v or []):
-            if isinstance(m, str) and m.startswith("\\") and len(m) > 1:
-                out.add(m)
-    return sorted(out)
-
-
-def _skip_group(text, i, open_, close):
-    """The index after the balanced group opening at ``text[i]`` (or len(text))."""
-    depth = 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == open_:
-            depth += 1
-        elif c == close:
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        i += 1
-    return i
+    """Every margin-note macro of a home's ``author.noteMacros`` (sorted, deduplicated):
+    the registry engine's ``model.note_macros_of``, the one reading of that key."""
+    return sorted(_reg("core.model").note_macros_of(cfg))
 
 
 def strip_notes(text, macros):
     """``text`` without ``%`` comments and without each note macro's call (``\\m[opt]{arg}``,
-    the argument's braces balanced). A macro name only matches whole (``\\cl`` is not
-    ``\\claim``); a macro with no ``{`` after it is left alone."""
-    text = RE_COMMENT.sub("", text or "")
-    for m in sorted(macros, key=len, reverse=True):
-        pat = re.compile(re.escape(m) + r"(?![A-Za-z@])")
-        out, pos = [], 0
-        for hit in pat.finditer(text):
-            if hit.start() < pos:
-                continue
-            j = hit.end()
-            while j < len(text) and text[j] in " \t":
-                j += 1
-            if j < len(text) and text[j] == "[":
-                j = _skip_group(text, j, "[", "]")
-            if j < len(text) and text[j] == "{":
-                out.append(text[pos:hit.start()])
-                pos = _skip_group(text, j, "{", "}")
-        out.append(text[pos:])
-        text = "".join(out)
-    return text
+    the argument's braces balanced): the registry engine's ``model.strip_notes``, the one
+    the statement hash uses (2026-12-02)."""
+    return _reg("core.model").strip_notes(text, list(macros or []))
 
 
 def refutation_line(text):
@@ -473,14 +431,18 @@ def _load_records(ns, snap, cfg, macros=None):
     the snapshot ``snap``, read through its profile. ``norm`` (only with ``macros``, an
     Author home's note macros): the statement hash once the notes and comments are gone."""
     store_for = _reg("profiles").store_for
-    hash_of = _reg("core.model").statement_hash_of
+    model = _reg("core.model")
+    # "hash": the text as written (any edit shows); "norm": the statement hash, which
+    # ignores the notes and comments (2026-12-02), once the home's notes are gone too
+    raw_hash, hash_of = model.legacy_statement_hash_of, model.statement_hash_of
     if not os.path.isfile(os.path.join(snap, ".claude", "academy.json")):
         return {}
     st = store_for(ns, snap)
     out = {}
     for rid, r in st.records.items():
         text = st.statement_text(rid)
-        out[rid] = {"status": r.status or "", "hash": hash_of(text) if text is not None else None,
+        out[rid] = {"status": r.status or "",
+                    "hash": raw_hash(text) if text is not None else None,
                     "norm": hash_of(strip_notes(text, macros))
                     if macros is not None and text is not None else None,
                     "title": r.title, "where_field": str(r.fields.get("where") or ""),
