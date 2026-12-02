@@ -412,6 +412,7 @@ class RewordMarks(unittest.TestCase):
         code, out, err = self.script("--apply")
         self.assertEqual(code, 0, out + err)
         self.assertIn("base: presented text at %s (no exact hash match)" % presented[:12], out)
+        self.assertNotIn("reviewed text:", out)          # it is not known to be the reviewed one
         self.assertIn("\\Reworded{closed}", self.sb.read(self.tex))
         self.assertEqual(self.hash_now(), self.h_new)
 

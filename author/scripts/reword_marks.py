@@ -836,9 +836,10 @@ def render(result, applied=False):
             "%d-%d" % tuple(r["lines"]) if r["lines"] else "?", r["pass"], r["pass_hash"])
         lines += ["", "## " + head]
         if r["recovered"]:
-            lines.append("reviewed text: %s at %s" % (r["recovered"]["file"],
-                                                     r["recovered"]["commit"][:12]))
             base = r.get("base") or {}
+            lines.append("%s text: %s at %s" % (
+                "presented" if base.get("kind") == "presented" else "reviewed",
+                r["recovered"]["file"], r["recovered"]["commit"][:12]))
             if base.get("kind") == "presented":
                 lines.append("base: presented text at %s (no exact hash match): the last "
                              "commit by %s, the date of the verified pass %s (hash %s)"
