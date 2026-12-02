@@ -523,8 +523,15 @@ def reword_brief(home, subject, pass_name, old_text, new_text, findings=(), tick
                       "give the statement exactly as the base pass reviewed it"
                       % (old_h, base_hash))
     if new_h == old_h or base_hash in statement_hash_forms(new_text):
-        raise Refused("the statement did not change (its hash is base_hash %s): the base "
-                      "pass's decision applies; no reword pass is needed" % base_hash)
+        if new_h == base_hash:
+            raise Refused("the statement did not change (its hash is base_hash %s): the "
+                          "base pass's decision applies; no reword pass is needed"
+                          % base_hash)
+        raise Refused("the statement did not change: it matches the base pass (legacy hash "
+                      "form): base_hash %s was taken before 2026-12-02 with the notes, "
+                      "comments, own labels and environment name, which no longer count "
+                      "(its hash now %s); the base pass's decision applies; no reword pass "
+                      "is needed" % (base_hash, new_h))
     if ticket is None:
         t = note.get("ticket")
         ticket = t if t and t != "none" else None

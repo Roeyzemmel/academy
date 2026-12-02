@@ -1098,3 +1098,22 @@ the session's first line say when a routine job or the running code has fallen b
 The chain of pull requests, in merge order, and what is left for the human:
 `docs/error-ledger-review-2026-11-13.md`, "The whole round".
 
+
+## 2026-12-02: what a statement hash covers; any verified version is a reword base
+
+The human's ruling of 2026-12-02 ("comments do not count"; "it might be a diff from any
+verified version"). `registry.core.model.statement_hash_of` is the one definition: a
+LaTeX statement hashes without its reword marks, margin notes (every Author home's
+`author.noteMacros`), `%` comments, its own `\label`s (item labels and nested ones still
+count) and its environment's name. Hashes stored before keep matching
+(`statement_hash_forms`; for a paper, the text a stored hash was taken of, read from git
+by `registry.core.history`, on `HEAD` and `origin/main`). `stale.find` takes any verified
+version (any positive pass, a positive pass or an attestation the evidence cites) and
+orders same-day passes by run time; `reword_marks.py` diffs against the newest verified
+version it can recover, else the text presented to the newest verified pass.
+
+**Before the merge:** finish or abandon every open review pass. A pass whose run A
+landed before the merge and run B after it records two different hashes for the same
+text (the old form and the new), and the decision table reads that as two statements.
+None was open on 2026-12-02. After the merge, `reword_marks.py --apply` recolours the
+paper's reworded statements (notes come out of the marks).

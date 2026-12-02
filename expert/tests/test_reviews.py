@@ -282,6 +282,8 @@ class RewordPassTests(unittest.TestCase):
                                       "--new-text", old.replace(" \\Claude{a note}", ""))
         self.assertEqual(code, 1)
         self.assertIn("did not change", err)
+        # review F9: the base matched in a legacy form is said so
+        self.assertIn("matches the base pass (legacy hash form)", err)
 
     def land_reword(self, pass_, base, base_hash, new_hash, run_id, verdict="CONFIRMED"):
         d = os.path.join(self.sb.lib, "reviews", "paper", "lem-strip-bound", pass_)

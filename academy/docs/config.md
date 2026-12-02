@@ -331,7 +331,7 @@ workspace.json (`registry/core/workspace.instance_home`, a worktree sibling firs
 | `figures` | `{dir, include}` | Standalone figure directory (default `tikz`) and include command (default `\includestandalone`) |
 | `bib` | `{acceptedWarnings}` | Bib keys whose BibTeX `Warning--` lines are accepted (default none); the checker's BUILD line counts them apart |
 | `mainResults` | `{file, labels}` | The registry's "blocking" section: the `thm:` statements of `file` (default `sections/introduction.tex`) and the `labels` listed (default none) |
-| `noteMacros` | `{human: [..], coauthors: [..], machine: [..]}` | Margin-note macros; machine notes are the `\Claude` family |
+| `noteMacros` | `{human: [..], coauthors: [..], machine: [..]}` | Margin-note macros; machine notes are the `\Claude` family. The statement hash ignores every group's calls (2026-12-02; `registry.core.model.note_macros`: the union over the workspace's Author homes, plus `\Claude` and `\cl`): it assumes the workspace is found (`$ACADEMY_WORKSPACE`); without it only `\Claude` and `\cl` are stripped |
 | `crlf` | list of patterns | Files written with `newline="\r\n"`; everything else is LF |
 | `writers` | list of bare agents | Agents whose SubagentStop triggers `build_gate` |
 | `bibWriters` | list of bare agents | Agents allowed to edit `paths.bib` (`bib_gate`) |

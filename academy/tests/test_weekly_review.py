@@ -372,6 +372,17 @@ class TestNotes(unittest.TestCase):
                               {"a": {"status": "s", "hash": "2", "norm": "n"}})
         self.assertEqual(out[0]["changes"], ["note-only"])
 
+    def test_diff_label_or_environment_only(self):
+        # review F9: the statement hash ignores the environment's name and its own labels
+        # too; such a change is said as what it is, not as note-only
+        base = {"status": "s", "hash": "1", "norm": "n", "env": "lem", "labels": ["lem:a"]}
+        for new, want in (({"env": "cor"}, "environment-only"),
+                          ({"labels": ["cor:a", "lem:a"]}, "label-only"),
+                          ({"env": "cor", "labels": ["cor:a"]}, "environment-and-label-only"),
+                          ({}, "note-only")):
+            out = wr.diff_records({"a": base}, {"a": dict(base, hash="2", **new)})
+            self.assertEqual(out[0]["changes"], [want], new)
+
 
 # ---------------------------------------------------------------------- sections, on git
 
