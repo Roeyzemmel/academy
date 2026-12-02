@@ -224,6 +224,73 @@ class GateTests(unittest.TestCase):
 
 
 @unittest.skipUnless(NODE, "node is not installed")
+class StepsJsonTests(unittest.TestCase):
+    """#127 phase 3c: at the pass's start the prepare stage writes the attempt's steps.json
+    into the pass folder (``reviews.py steps-json``), and a stepped proof's blind briefs
+    carry its step skeleton and ask for the steps: line; A's and B's stay identical."""
+
+    STEPPED = json.dumps({
+        "written": "/lib/reviews/nb/LEM-20/2026-10-31-T-0001/steps.json", "kept": False,
+        "attempt": "proofs/LEM-20/attempt-2.md", "form": "steps", "level1": ["<1>1", "<1>2"],
+        "violations": 0, "reason": "",
+        "skeleton": "<1>1 PROVE C1.  BY H1, nb:LEM-7\n<1>2 PROVE C2.  BY C1, nb:LEM-8\n"
+                    "items: C1 <- <1>1; C2 <- <1>2"})
+
+    run_wf = GateTests.run_wf
+
+    def test_the_prepare_stage_writes_steps_json(self):
+        for mode in ({}, {"mode": "reword", "base_pass": "2026-10-01"}):
+            _o, _l, calls = self.run_wf({"prepare": dict(PREP, ok=False, stop_reason="x")},
+                                        **mode)
+            p = calls[0]["prompt"]
+            self.assertIn("reviews.py steps-json paper:lem:x <pass>", p, mode)
+            self.assertIn("return its whole output verbatim as steps", p)
+
+    def test_a_stepped_proof_gives_the_skeleton_to_a_and_b(self):
+        prep = dict(PREP, steps=self.STEPPED)
+        out, labels, calls = self.run_wf({
+            "prepare": prep, "run A": "report", "table A": tab("CONFIRMED", "awaiting-b", True),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"),
+            "conclude": DONE})
+        a = next(c for c in calls if c["label"] == "run A")["prompt"]
+        b = next(c for c in calls if c["label"] == "run B")["prompt"]
+        self.assertIn("The proof is in the step form", a)
+        self.assertIn("one word per level-1 step (<1>1, <1>2)", a)
+        self.assertIn("Step skeleton (proofs/LEM-20/attempt-2.md):\n<1>1 PROVE C1.  BY H1, "
+                      "nb:LEM-7\n<1>2 PROVE C2", a)
+        self.assertTrue(a.rstrip().endswith("ticket: T-0001"))      # the ids line stays last
+        self.assertEqual(a.replace("run: A", "run: B"), b)
+        self.assertEqual(out["result"]["steps"], {
+            "file": "/lib/reviews/nb/LEM-20/2026-10-31-T-0001/steps.json", "kept": False,
+            "level1": ["<1>1", "<1>2"]})
+        self.assertIn("steps.json written in the pass folder: 2 level-1 steps",
+                      " ".join(out["result"]["notes"]))
+
+    def test_a_proof_without_steps_keeps_todays_brief(self):
+        prose = json.dumps({"written": "", "kept": False, "level1": [], "skeleton": "",
+                            "reason": "the attempt a.md is not in the step form: no steps.json"})
+        for st in (prose, None, "not json"):
+            prep = dict(PREP, steps=st) if st is not None else PREP
+            out, _l, calls = self.run_wf({"prepare": prep, "run A": "report",
+                                          "table A": tab("GAP", "single-negative"),
+                                          "conclude": DONE})
+            a = next(c for c in calls if c["label"] == "run A")["prompt"]
+            self.assertNotIn("step form", a)
+            self.assertNotIn("Step skeleton", a)
+            self.assertIsNone(out["result"]["steps"])
+        self.assertIn("no JSON object", " ".join(out["result"]["notes"]))
+
+    def test_a_reword_brief_is_unchanged(self):
+        prep = dict(PREP, bundle="/s/bundle.md", steps=self.STEPPED)
+        prep["pass"] = "2026-10-31-reword"
+        _o, _l, calls = self.run_wf({
+            "prepare": prep, "run R": "r", "table R": tab("CONFIRMED", "confirmed", run="R"),
+            "conclude": dict(DONE, run_files=["R.md"])}, mode="reword", base_pass="2026-10-01")
+        r = next(c for c in calls if c["label"] == "run R")["prompt"]
+        self.assertNotIn("Step skeleton", r)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
 class FalsifierOnGapTests(unittest.TestCase):
     """The human's design (2026-11-20, revised the same day): a falsifier is triggered by a
     GAP verdict, never a gate between A and B. A GAP of run A (or of B after a CONFIRMED A)

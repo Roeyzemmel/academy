@@ -82,6 +82,24 @@ grounds carry ``item`` and ``item_hash``. A run without ``items:`` on a structur
 record falls back to the whole-statement decision, with ``items_note``. A run A that is
 CONFIRMED on at least one item launches B (``should_launch_b``).
 
+A **stepped proof** (#127, phase 3c; the human's decisions D5 (B) and D8 (b) of 2026-12-02)
+has a ``steps.json`` in its pass folder, written by the verify workflow at the pass's
+start (``reviews.py steps-json``); the CLI reads the one beside run A (``--steps`` names
+another, ``-`` none). Its runs give ``steps:``, one word per level-1 step (``<1>1
+CONFIRMED; <1>4 GAP; <1>6 CONFIRMED modulo nb:DEF-3``; a sub-step only with a finding).
+Decisions stay per item (or on the whole statement); :func:`check_steps` adds the
+consistency checks first: a level-1 step without a word is the anomaly
+``steps-incomplete``; an item (or the statement) a run calls CONFIRMED while a step of its
+closure is weaker is an anomaly, and the item is read at the weaker word (a GAP item then
+routes as any GAP); a CONFIRMED item lacking a modulo its closure's steps carry is read
+modulo it too; a ``blocking`` must name a step the run calls GAP; and (D8 (b)) the
+closure's proposed modulo and hypotheses against the run's item modulo and
+``hypotheses_used`` are anomalies only, the run's word deciding. When A and B disagree,
+the steps where their words differ are named in the summary and on every item to file
+(``steps.differ``). A run without ``steps:`` on a stepped proof is read as today, with
+``steps_note``; a proof without ``steps.json`` is decided exactly as before; a reword or
+amend pass is not checked.
+
 Mechanical rules applied before the table:
 
 * The primaries are workspace.json's ``grading.primaryModels``, equal in authority
@@ -178,9 +196,12 @@ AMEND_FIELDS = ("add_dependency", "amended_with")
 #: a structured record's per-item reading (#127): ``items`` (``C1 CONFIRMED; C2 CONFIRMED
 #: modulo paper:lem:x; C3 GAP``) and ``hypotheses_used`` (the H's the proof used)
 ITEM_FIELDS = ("items", "hypotheses_used")
+#: a stepped proof's per-step reading (#127, phase 3c; the human's decision D5 (B)): one
+#: word per level-1 step, ``<1>0 CONFIRMED; <1>4 GAP; <1>6 CONFIRMED modulo nb:DEF-3``
+STEP_FIELDS = ("steps",)
 FIELDS = ("subject", "pass", "run", "run_id", "verdict", "modulo", "model",
           "statement_hash", "blocking", "ticket", "gap_class") + REWORD_FIELDS + AMEND_FIELDS \
-    + ITEM_FIELDS
+    + ITEM_FIELDS + STEP_FIELDS
 LIST_FIELDS = ("modulo",) + AMEND_FIELDS
 #: a reword run's reading of the new wording against the proof as reviewed: ``equivalent``
 #: (the same content), ``weaker`` (implied by the old statement), ``covered`` (claims more
@@ -241,6 +262,8 @@ def statement_hash(text):
 # ----------------------------------------------------------------------------
 
 RE_FIELD = re.compile(r"^\s*([A-Za-z_]+)\s*:\s*(.*?)\s*$")
+#: the VERDICT fields whose value may wrap onto indented lines (#127)
+CONTINUED = ("steps", "items")
 
 
 def _split_list(v):
@@ -327,15 +350,22 @@ def parse_verdict_block(text):
     if start is None:
         return None
     out = {}
+    last = None
     for ln in lines[start + 1:]:
         if not ln.strip() or ln.strip().startswith("```"):
             if out:
                 break
             continue
         m = RE_FIELD.match(ln)
+        if last in CONTINUED and ln[:1].isspace() and not (
+                m and m.group(1).lower() in FIELDS + ("verdict",)):
+            # a wrapped ``steps:`` / ``items:`` line (#127): an indented continuation
+            out[last] = (out[last] + " " + ln.strip()).strip()
+            continue
         if not m:
             break
-        out[m.group(1).lower()] = m.group(2)
+        last = m.group(1).lower()
+        out[last] = m.group(2)
     return out or None
 
 
@@ -357,10 +387,11 @@ def parse_record(text):
         if block is not None:
             fields = dict(fields or {})
             fields.update(block)
-    elif any(not fields.get(k) for k in ("gap_class",) + AMEND_FIELDS + ITEM_FIELDS):
+    elif any(not fields.get(k) for k in ("gap_class",) + AMEND_FIELDS + ITEM_FIELDS
+             + STEP_FIELDS):
         # a landed record keeps the report (and its VERDICT block) as its body
         block = parse_verdict_block(text) or {}
-        for k in ("gap_class",) + AMEND_FIELDS + ITEM_FIELDS:
+        for k in ("gap_class",) + AMEND_FIELDS + ITEM_FIELDS + STEP_FIELDS:
             if not fields.get(k) and block.get(k):
                 fields[k] = block[k]
     rec = {k: "" for k in FIELDS}
@@ -390,6 +421,7 @@ def parse_record(text):
     sc = rec["reword_scope"].strip().lower()
     rec["reword_scope"] = sc if sc in REWORD_SCOPES else ""
     rec["items"], rec["item_problems"] = parse_items(rec["items"])
+    rec["steps"], rec["step_problems"] = parse_steps(rec["steps"])
     hu = rec["hypotheses_used"]
     rec["hypotheses_used"] = [] if str(hu).strip().lower() in NONE_WORDS \
         else [h.strip() for h in re.split(r"[,;\s]+", str(hu)) if h.strip()]
@@ -403,6 +435,25 @@ def parse_items(v):
     """``({key: {"verdict": W, "modulo": [...]}}, problems)`` of a VERDICT block's
     ``items:`` line (#127): entries separated by ``;``, each ``KEY VERDICT [modulo a, b]``
     (``KEY:`` and an ``it:`` prefix on a paper label are read past). Empty for none."""
+    return _entries(v, "items")
+
+
+#: a step's full name in a ``steps:`` entry or a ``blocking`` line (#127, phase 3c)
+RE_STEP_NAME = re.compile(r"^<[0-9]+>[0-9]+(?:\.<[0-9]+>[0-9]+)*$")
+RE_STEP_REF = re.compile(r"<[0-9]+>[0-9]+(?:\.<[0-9]+>[0-9]+)*")
+
+
+def parse_steps(v):
+    """``({step: {"verdict": W, "modulo": [...]}}, problems)`` of a VERDICT block's
+    ``steps:`` line (#127, phase 3c; the human's decision D5 (B)): entries separated by
+    ``;``, each ``<1>4 VERDICT [modulo a, b]`` (a level-2 step by its full name,
+    ``<1>4.<2>2``, only when it carries a finding). Empty for none."""
+    return _entries(v, "steps", key_ok=RE_STEP_NAME.match,
+                    key_hint="a step name (<1>4, or <1>4.<2>2 for a sub-step)")
+
+
+def _entries(v, what, key_ok=None, key_hint=""):
+    """The ``KEY VERDICT [modulo ids]`` entries of an ``items:`` or ``steps:`` line."""
     if isinstance(v, dict):
         return v, []
     s = str(v or "").strip()
@@ -426,22 +477,25 @@ def parse_items(v):
         if not toks:
             continue
         key = toks[0].rstrip(":")
-        if key.startswith("it:"):
+        if what == "items" and key.startswith("it:"):
             key = key[3:]
         word = norm_verdict(toks[1]) if len(toks) > 1 else ""
         if not key or not word:
-            probs.append("items entry %r is not `KEY VERDICT [modulo ids]`" % part.strip())
+            probs.append("%s entry %r is not `KEY VERDICT [modulo ids]`" % (what, part.strip()))
+            continue
+        if key_ok is not None and not key_ok(key):
+            probs.append("%s entry %r: %s is not %s" % (what, part.strip(), key, key_hint))
             continue
         rest = toks[2] if len(toks) > 2 else ""
         mod = []
         if rest.strip():
             if not RE_ITEM_MODULO.match(rest.strip()):
-                probs.append("items entry %r: after the verdict only `modulo ids`"
-                             % part.strip())
+                probs.append("%s entry %r: after the verdict only `modulo ids`"
+                             % (what, part.strip()))
             else:
                 mod = _split_list(RE_ITEM_MODULO.sub("", rest.strip(), count=1))
         if key in out:
-            probs.append("items entry %s is given twice" % key)
+            probs.append("%s entry %s is given twice" % (what, key))
         out[key] = {"verdict": word, "modulo": mod}
     return out, probs
 
@@ -1367,7 +1421,7 @@ def _all_inputs(recs, depth=0):
 
 def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
            kind_of=None, base=None, base_notes=(), canon=None, exists=None, links_of=None,
-           tags_of=None, items_of=None, established_of=None):
+           tags_of=None, items_of=None, established_of=None, steps=None, steps_file=""):
     """Apply the table (``_decide``) and give every item to file its ``route``
     (``follow_up``). ``kind_of`` (qid -> registry kind or None) replaces the registry
     lookup that decides which inputs are definitions, ``tags_of`` (qid -> the record's
@@ -1402,7 +1456,13 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     every modulo input of the runs, of a reword run's base chain and of an amend
     suggestion that the registry shows established at conclude time (#133), so a carried
     or listed input that is already proved never yields ``proved-modulo`` by itself; the
-    assessments are in ``established_inputs``."""
+    assessments are in ``established_inputs``.
+
+    ``steps`` (the pass's ``steps.json``, a dict; the CLI reads the one beside run A, or
+    ``--steps``) makes a blind pass on a stepped proof check its runs' ``steps:`` words
+    against the items (#127, phase 3c: :func:`check_steps`); ``steps_file`` is its path,
+    for the result. Without it (a proof without steps, a pass opened before 3c) nothing
+    changes. A reword or amend pass is not checked."""
     rec_a = _canon_rec(rec_a, canon)
     rec_b = _canon_rec(rec_b, canon)
     dep_notes = []
@@ -1418,6 +1478,12 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
         except Exception:        # noqa: BLE001 -- the registry read is best effort
             est_info = {}
         established = list(normalise_modulo(established, subj, canon)) + sorted(est_info)
+    step_info = None
+    if steps and (steps.get("steps") or steps.get("_error")) and not is_reword(rec_a) \
+            and not (is_amend(rec_a) or is_amend(rec_b)):
+        subj = (rec_a or {}).get("subject") or ""
+        rec_a, rec_b, step_info = check_steps(
+            rec_a, rec_b, steps, normalise_modulo(established, subj, canon))
     res = _decide_canon(rec_a, rec_b, established, primary, producer_role, kind_of, base,
                         base_notes, canon, links_of, exists, tags_of)
     if est_info:
@@ -1426,6 +1492,8 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     if not is_reword(rec_a) and not (is_amend(rec_a) or is_amend(rec_b)):
         res = decide_items(res, rec_a, rec_b, established, primary, producer_role,
                            kind_of, links_of, exists, canon, tags_of, items_of)
+    if step_info is not None:
+        res = attach_steps(res, step_info, steps_file)
     return res
 
 
@@ -1604,6 +1672,308 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     for k, r in per.items():
         res["anomalies"].extend("item %s: %s" % (k, a) for a in r.get("anomalies") or ()
                                 if "was launched after a non-positive run A" not in a)
+    return res
+
+
+# ----------------------------------------------------------------------------
+# Stepped proofs (#127, phase 3c): the per-step words checked against the items
+# ----------------------------------------------------------------------------
+
+#: the file the verify workflow writes into a pass folder at the pass's start: the
+#: attempt's step tree, hashes and item closures (``registry.py steps --json``)
+STEPS_FILE = "steps.json"
+#: the verdict words, weakest first: a parent step's or an item's word is never stronger
+#: than the words under it
+WORD_RANK = {"DISPROVED": 0, "GAP": 1, "PLAUSIBLE": 2, "CONFIRMED": 3}
+
+
+def read_steps(path):
+    """The ``steps.json`` at ``path`` (a dict), or None when there is none. A file that
+    is not JSON gives ``{"_error": why}``: the table then names it, and decides as for a
+    proof without steps."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        return {"_error": "%s is not readable JSON (%s)" % (path, exc)}
+    return data if isinstance(data, dict) else {"_error": "%s holds no object" % path}
+
+
+def steps_beside(path):
+    """The ``steps.json`` of the pass folder holding the run file ``path``, or None."""
+    if not path or path == "-":
+        return None
+    return read_steps(os.path.join(os.path.dirname(os.path.abspath(path)), STEPS_FILE))
+
+
+def _level1(name):
+    return str(name).split(".", 1)[0]
+
+
+def _weakest(pairs):
+    """``(step, word)`` with the weakest word of ``pairs`` (first in order on a tie)."""
+    best = None
+    for name, w in pairs:
+        if best is None or WORD_RANK.get(w, 3) < WORD_RANK.get(best[1], 3):
+            best = (name, w)
+    return best
+
+
+def _word(entry):
+    if not entry:
+        return "none"
+    m = entry.get("modulo") or []
+    return entry["verdict"] + (" modulo " + ", ".join(m) if m else "")
+
+
+def _input_key(x):
+    """An input compared by what it names: a registry id without its item fragment, a
+    card by its key (``bib:KEY``), whitespace and quotes dropped."""
+    s = " ".join(str(x or "").split()).strip("`'\"")
+    head = s.split("#", 1)[0]
+    return head.split(" ", 1)[0] if head.startswith("bib:") else head
+
+
+def _run_words(r, level1, names, run):
+    """Run ``r``'s step words resolved on the tree: ``({full name: entry}, anomalies)``,
+    each level-1 step's entry made no stronger than a sub-step entry under it."""
+    words, an = {}, []
+    for n, e in (r.get("steps") or {}).items():
+        if n not in names:
+            an.append("run %s steps: %s is not a step of the attempt (steps.json): ignored"
+                      % (run, n))
+            continue
+        words[n] = dict(e)
+    for n, e in list(words.items()):
+        p = _level1(n)
+        if p == n or p not in words:
+            continue
+        if WORD_RANK[words[p]["verdict"]] > WORD_RANK[e["verdict"]]:
+            an.append("run %s steps: %s is %s but its sub-step %s is %s: %s read at %s "
+                      "(a parent's word is the weaker of the two)"
+                      % (run, p, words[p]["verdict"], n, e["verdict"], p, e["verdict"]))
+            words[p] = dict(words[p], verdict=e["verdict"])
+    missing = [n for n in level1 if n not in words]
+    if missing:
+        an.append("steps-incomplete: run %s gave no word for %s (one word per level-1 step): "
+                  "it is read by its %s as today" % (run, ", ".join(missing),
+                                                      "items" if r.get("items") else "verdict"))
+    return words, an
+
+
+def _closure_words(words, names):
+    """``(step, entry)`` of every step of ``names`` that has a word: its own, else its
+    level-1 step's."""
+    out, seen = [], set()
+    for n in names:
+        key = n if n in words else _level1(n)
+        if key in words and key not in seen:
+            seen.add(key)
+            out.append((key, words[key]))
+    return out
+
+
+def _read_weaker(run, what, word, closure, modulo, anomalies, prove_step=None):
+    """The consistency of ``what`` (an item, or the statement) at ``word`` against the
+    words of its ``closure`` (``(step, entry)`` pairs); returns ``(word, extra modulo)``
+    to read it at: the weaker word, and the modulo of its CONFIRMED steps it lacks."""
+    have = {_input_key(x) for x in modulo}
+    low = _weakest((n, e["verdict"]) for n, e in closure)
+    if word == "CONFIRMED" and low and WORD_RANK[low[1]] < WORD_RANK["CONFIRMED"]:
+        n, w = low
+        if prove_step and _level1(prove_step) == n:
+            anomalies.append("run %s: step %s (PROVE %s) is %s but %s is CONFIRMED: %s read "
+                             "at %s (the weaker word, D5 (B))" % (
+                                 run, n, what.replace("item ", ""), w, what, what, w))
+        else:
+            anomalies.append("run %s: %s is CONFIRMED but %s in its closure is %s: %s read "
+                             "at %s (the weaker word, D5 (B))" % (run, what, n, w, what, w))
+        return w, []
+    extra = []
+    if word == "CONFIRMED":
+        for n, e in closure:
+            for m in e.get("modulo") or ():
+                if _input_key(m) not in have and m not in extra:
+                    extra.append(m)
+        if extra:
+            anomalies.append("run %s: %s is CONFIRMED without the modulo of steps in its "
+                             "closure (%s): read modulo them too" % (run, what,
+                                                                     ", ".join(extra)))
+    return word, extra
+
+
+def _d8(run, k, c, item, established, anomalies):
+    """D8 (b): item ``k``'s closure proposes its modulo (the closure's inputs not
+    established at the pass's start) and its inputs; the run's word decides, a mismatch
+    is an anomaly."""
+    if item["verdict"] != "CONFIRMED":
+        return
+    est = {_input_key(x) for x in established or ()}
+    inputs = {_input_key(x) for x in c.get("inputs") or ()}
+    proposed = c.get("modulo")
+    proposed = list(c.get("inputs") or []) if proposed is None else list(proposed)
+    run_mod = {_input_key(x) for x in item.get("modulo") or ()}
+    lacks = []
+    for x in proposed:
+        kx = _input_key(x)
+        if kx not in run_mod and kx not in est and kx not in lacks:
+            lacks.append(kx)
+    if lacks:
+        anomalies.append("closure (D8): item %s: its closure (%s) cites %s, not established "
+                         "at the pass's start, which run %s's modulo does not list: the run's "
+                         "word decides" % (k, ", ".join(c.get("closure") or []) or "-",
+                                           ", ".join(lacks), run))
+    extra = sorted(x for x in run_mod if x not in inputs)
+    if extra:
+        anomalies.append("closure (D8): item %s: run %s lists modulo %s, which no step of its "
+                         "closure cites: the run's word decides" % (k, run, ", ".join(extra)))
+
+
+def check_steps(rec_a, rec_b, data, established=()):
+    """The per-step words of a stepped proof against its items (#127, phase 3c; the human's
+    decisions D5 (B) and D8 (b), design section 4). ``data`` is the pass's ``steps.json``.
+
+    Returns ``(rec_a, rec_b, info)``: copies of the runs, each item (and the whole verdict)
+    read at the weaker word when a step of its closure is weaker (D5 (B): an item
+    CONFIRMED by a run must have every step of its closure CONFIRMED, and its modulo must
+    contain those steps' modulo), and ``info`` = ``{"anomalies", "notes", "words",
+    "differ", "level1"}``. Decisions stay per item; nothing else changes. A run without a
+    ``steps:`` line is read as today, with a note; one missing a level-1 step's word gives
+    the anomaly ``steps-incomplete``; a ``blocking`` that names no step, or a step the run
+    does not call GAP, is an anomaly; the item closure's proposed modulo and hypotheses
+    against the run's (D8 (b)) are anomalies only, the run's word deciding."""
+    info = {"anomalies": [], "notes": [], "words": {}, "differ": [], "level1": []}
+    if data.get("_error"):
+        info["anomalies"].append("steps.json: %s: decided as a proof without steps"
+                                 % data["_error"])
+        return rec_a, rec_b, info
+    tree = [s for s in data.get("steps") or () if isinstance(s, dict) and s.get("name")]
+    names = [s["name"] for s in tree]
+    level1 = [s["name"] for s in tree if int(s.get("level") or 1) == 1]
+    info["level1"] = level1
+    items = {k: v for k, v in (data.get("items") or {}).items() if isinstance(v, dict)}
+    all_hyps = []
+    for s in tree:
+        for b in s.get("by") or ():
+            if re.match(r"^H[1-9][0-9]*$", str(b).strip()) and b.strip() not in all_hyps:
+                all_hyps.append(b.strip())
+    hyps_items = []
+    for c in items.values():
+        for h in c.get("hypotheses") or ():
+            if h not in hyps_items:
+                hyps_items.append(h)
+    out = []
+    for r in (rec_a, rec_b):
+        if r is None or r.get("problems") or is_reword(r) or is_amend(r):
+            out.append(r)
+            continue
+        run = r.get("run") or "?"
+        r = dict(r)
+        r["items"] = {k: dict(v) for k, v in (r.get("items") or {}).items()}
+        for p in r.get("step_problems") or ():
+            info["anomalies"].append("run %s steps: %s" % (run, p))
+        if not r.get("steps"):
+            info["notes"].append("run %s gave no `steps:` line on a stepped proof (%d level-1 "
+                                 "steps): read by its %s as today"
+                                 % (run, len(level1), "items" if r["items"] else "verdict"))
+            out.append(r)
+            continue
+        words, an = _run_words(r, level1, set(names), run)
+        info["anomalies"].extend(an)
+        info["words"][run] = {n: _word(e) for n, e in words.items()}
+        # blocking names a step, one the run calls GAP (design 4)
+        if r.get("blocking"):
+            refs = RE_STEP_REF.findall(r["blocking"])
+            if not refs:
+                info["anomalies"].append("run %s: its blocking names no step (the proof is "
+                                         "in the step form)" % run)
+            else:
+                n = refs[0]
+                e = words.get(n) or words.get(_level1(n))
+                if n not in names:
+                    info["anomalies"].append("run %s: its blocking step %s is not a step of "
+                                             "the attempt" % (run, n))
+                elif not e or e["verdict"] not in ("GAP", "DISPROVED"):
+                    info["anomalies"].append("run %s: its blocking step %s is not one it "
+                                             "calls GAP (it says %s)" % (run, n, _word(e)))
+        # the whole verdict against every step (named only when no item carries it: on a
+        # structured record the items' own anomalies say it, and decide them)
+        whole = norm_verdict(r.get("verdict"))
+        w, extra = _read_weaker(run, "the statement", whole,
+                                _closure_words(words, names), r.get("modulo") or [],
+                                [] if (items and r["items"]) else info["anomalies"])
+        if w != whole:
+            r["verdict"] = r["raw_verdict"] = w
+            low = _weakest((n, e["verdict"]) for n, e in _closure_words(words, names))
+            if w in ("GAP", "DISPROVED") and not r.get("blocking"):
+                r["blocking"] = "%s: %s in run %s's own steps: line" % (low[0], w, run)
+        elif extra:
+            r["modulo"] = list(r.get("modulo") or []) + extra
+        # each item against its closure (D5 (B)), then the closure's proposal (D8 (b))
+        for k, c in items.items():
+            it = r["items"].get(k)
+            if not it:
+                continue
+            _d8(run, k, c, it, established, info["anomalies"])
+            cl = _closure_words(words, c.get("closure") or [])
+            w, extra = _read_weaker(run, "item " + k, it["verdict"], cl,
+                                    it.get("modulo") or [], info["anomalies"],
+                                    prove_step=c.get("step"))
+            if w != it["verdict"]:
+                r["items"][k] = dict(it, verdict=w)
+            elif extra:
+                r["items"][k] = dict(it, modulo=list(it.get("modulo") or []) + extra)
+        used = r.get("hypotheses_used") or []
+        if used:
+            proposed = hyps_items if items else all_hyps
+            lack = [h for h in proposed if h not in used]
+            more = [h for h in used if h not in proposed]
+            if lack or more:
+                info["anomalies"].append(
+                    "closure (D8): run %s's hypotheses_used (%s) %s the closure's (%s)%s%s: "
+                    "the run's word decides" % (
+                        run, ", ".join(used), "differs from", ", ".join(proposed) or "none",
+                        "; not used by the run: %s" % ", ".join(lack) if lack else "",
+                        "; cited by no step: %s" % ", ".join(more) if more else ""))
+        out.append(r)
+    wa, wb = info["words"].get("A"), info["words"].get("B")
+    if wa is not None and wb is not None:
+        order = [n for n in names if n in wa or n in wb]
+        info["differ"] = [{"step": n, "A": wa.get(n, "none"), "B": wb.get(n, "none")}
+                          for n in order if wa.get(n, "none") != wb.get(n, "none")]
+    return out[0], out[1], info
+
+
+def differ_text(differ):
+    return "; ".join("%s (A %s, B %s)" % (d["step"], d["A"], d["B"]) for d in differ)
+
+
+#: the outcomes after which the runs' step differences are named for the follow-up
+_STEP_DIFFER_OUTCOMES = ("disagreement", "per-item", "settle-dependencies", "no-change",
+                         "degraded")
+
+
+def attach_steps(res, info, path=""):
+    """Put ``check_steps``'s ``info`` into the result: ``steps`` (the level-1 steps, each
+    run's words, where A and B differ), its anomalies and note; when the outcome is not
+    an agreement, the steps where the runs differ are named in the summary and on every
+    item to file, so the follow-up targets a step instead of "the proof"."""
+    res["steps"] = {"file": path, "level1": info["level1"], "words": info["words"],
+                    "differ": info["differ"]}
+    res["anomalies"] = list(res.get("anomalies") or []) + info["anomalies"]
+    if info["notes"]:
+        res["steps_note"] = "; ".join(info["notes"])
+    disagree = res.get("outcome") in _STEP_DIFFER_OUTCOMES or any(
+        (r or {}).get("outcome") in _STEP_DIFFER_OUTCOMES
+        for r in (res.get("items") or {}).values())
+    if info["differ"] and disagree:
+        t = differ_text(info["differ"])
+        res["summary"] = (res.get("summary") or "") + "; the runs differ on steps " + t
+        for it in res.get("file_items") or ():
+            it["steps"] = [d["step"] for d in info["differ"]]
+            it["text"] = (it.get("text") or "") + " (steps where A and B differ: %s)" % t
     return res
 
 
@@ -2654,6 +3024,14 @@ def _text(res):
                                          if r.get("modulo") else ""))
     if res.get("items_note"):
         out.append("items: %s" % res["items_note"])
+    st = res.get("steps") or {}
+    for run, words in sorted((st.get("words") or {}).items()):
+        out.append("steps (run %s): %s" % (run, "; ".join(
+            "%s %s" % (n, w) for n, w in words.items())))
+    if st.get("differ"):
+        out.append("steps where A and B differ: %s" % differ_text(st["differ"]))
+    if res.get("steps_note"):
+        out.append("steps: %s" % res["steps_note"])
     for it in res["file_items"]:
         r = it.get("route") or {}
         out.append("file (%s, run %s%s): %s%s" % (
@@ -2701,6 +3079,9 @@ def main(argv=None):
     ap.add_argument("--no-registry", action="store_true",
                     help="do not read the registry for inputs established now (#133): go "
                          "by --established alone")
+    ap.add_argument("--steps", default=None,
+                    help="the pass's steps.json (#127; default: the one beside run A's "
+                         "file, when there is one); - for none")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     try:
@@ -2717,10 +3098,22 @@ def main(argv=None):
     except OSError as exc:
         sys.stderr.write("decision_table: %s\n" % exc)
         return 2
+    if args.steps == "-":
+        steps, steps_file = None, ""
+    elif args.steps:
+        steps, steps_file = read_steps(args.steps), args.steps
+        if steps is None:
+            sys.stderr.write("decision_table: --steps %s: no such file\n" % args.steps)
+            return 2
+    else:
+        steps = steps_beside(args.a)
+        steps_file = os.path.join(os.path.dirname(os.path.abspath(args.a)), STEPS_FILE) \
+            if steps is not None else ""
     res = decide(ra, rb, _split_list(args.established), args.primary, args.producer_role,
                  base=base, base_notes=notes, exists=registry_exists,
                  links_of=registry_links, items_of=registry_items,
-                 established_of=None if args.no_registry else registry_established)
+                 established_of=None if args.no_registry else registry_established,
+                 steps=steps, steps_file=steps_file.replace("\\", "/"))
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):

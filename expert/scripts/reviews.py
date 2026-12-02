@@ -25,6 +25,11 @@
     py reviews.py reword-brief SUBJECT PASS (--old-file F | --old-text T)
                   [--new-file F | --new-text T] [--findings F_OR_TEXT ...]
                   [--ticket T] [--out FILE]           the reword run's brief bundle
+    py reviews.py steps-json SUBJECT PASS [--attempt F]
+                                                      write the attempt's step tree into the
+                                                      pass folder (steps.json, #127) when the
+                                                      proof is in the step form; prints JSON
+                                                      (written, level1, skeleton, reason)
     py reviews.py abandon SUBJECT PASS --reason R     close an open pass with no decision
     py reviews.py list SUBJECT [--home H] [--json]    passes and their records
 
@@ -32,8 +37,8 @@ Layout (plan section 3.4): ``<expert home>/reviews/<ns>/<id-slug>/<pass>/`` hold
 ``A.md`` and ``B.md`` (verdicts landed by ``land_verdict.py``) and ``decision.md``
 (the review-chair's record of the decision table's outcome), or ``abandoned.md`` for
 a pass closed without one. ``new-pass`` notes the pass it opens as
-``<subject dir>/.open/<pass>`` (outside the pass folder, which stays empty while a run
-is in flight), and refuses a second pass on the same statement while one is open -- a
+``<subject dir>/.open/<pass>`` (outside the pass folder, which holds nothing but a
+stepped proof's ``steps.json`` while a run is in flight), and refuses a second pass on the same statement while one is open -- a
 pass folder or note with neither ``decision.md`` nor ``abandoned.md`` -- since two
 concurrent passes on one statement are forbidden (verify/references/conclude.md).
 ``<id-slug>`` is the id with every character outside ``[A-Za-z0-9._-]`` turned into ``-``
@@ -59,6 +64,16 @@ brief's fields (``run: R``, ``mode: reword``, ``base_pass``, ``base_hash``, the 
 its two run records inlined (the run cannot read ``reviews/``: the blind guard still
 closes it), and the findings that prompted the rewording. Write it outside
 ``reviews/`` (the session scratchpad).
+
+**A stepped proof** (#127, phase 3c). At a pass's start the verify workflow runs
+``steps-json``: the attempt's ``registry.py steps --json`` (its steps, hashes, item
+closures and findings) is written to ``<pass>/steps.json`` when the proof is in the step
+form, and kept when the pass already has one (a resumed pass: it records what run A
+reviewed). The decision table reads it beside the runs (the per-step words against the
+items) and a later repair diffs its step hashes against it. The command prints the
+level-1 steps and the step skeleton (each step's assertion with its ``BY`` / ``DEF``)
+that the workflow puts in the reviewers' brief; a proof without steps, or a statement
+with no attempt file (a tex proof), writes nothing and says why.
 
 **A renamed record** (T-0476, the human's decision of 2026-10-17: a label rename is a
 rewording, given one reword run). The record's id is its label, so a rename makes a new
@@ -640,6 +655,112 @@ def recorded_outcome(d):
         return ""
 
 
+STEPS_FILE = dt.STEPS_FILE
+
+
+def _registry_cli():
+    return os.path.join(ex.ac.repo_root(), "academy", "scripts", "registry.py")
+
+
+def registry_steps(subject, attempt=None):
+    """``(code, stdout, stderr)`` of ``registry.py --repo <the namespace's home> steps
+    SUBJECT --json [--attempt F]``: the step tree as the registry engine reads it (exit 1
+    with JSON on a violation, 2 when no record or attempt is found)."""
+    import subprocess
+    ns, _name = split_subject(subject)
+    repo = None
+    try:
+        plugin = os.path.join(ex.ac.repo_root(), "academy")
+        if plugin not in sys.path:
+            sys.path.insert(0, plugin)
+        from registry.core import workspace as rws
+        info = rws.namespaces().get(ns) if ns else None
+        repo = info and info.get("home")
+    except Exception:        # no workspace: the attempt alone, from the cwd
+        repo = None
+    cmd = [sys.executable, _registry_cli(), "--repo", str(repo or os.getcwd()), "steps",
+           subject, "--json"] + (["--attempt", os.path.abspath(attempt)] if attempt else [])
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 2, "", str(exc)
+    return p.returncode, p.stdout, p.stderr
+
+
+def step_skeleton(data):
+    """The step skeleton of a ``steps.json`` (design section 4: the reviewer's starting
+    ledger): one line per step, indented by level, its assertion with its ``BY`` and
+    ``DEF``, a ``[GAP]`` the prover wrote; then each item's proving step."""
+    out = []
+    for s in data.get("steps") or ():
+        what = "QED" if s.get("kind") == "qed" else " ".join(str(s.get("assertion") or "")
+                                                              .split())
+        line = "  " * (int(s.get("level") or 1) - 1) + "%s %s" % (s.get("name"), what)
+        if s.get("by"):
+            line += "  BY " + ", ".join(s["by"])
+        if s.get("def"):
+            line += "  DEF " + ", ".join(s["def"])
+        if s.get("gap"):
+            line += "  [GAP]"
+        out.append(line)
+    items = {k: v.get("step") for k, v in (data.get("items") or {}).items()
+             if isinstance(v, dict)}
+    if items:
+        out.append("items: " + "; ".join("%s <- %s" % (k, v or "the top-level QED")
+                                         for k, v in items.items()))
+    return "\n".join(out)
+
+
+def pass_steps(home, subject, pass_name, attempt=None, runner=None):
+    """Write the attempt's ``steps.json`` into the pass folder (#127, phase 3c) and return
+    ``{"written", "kept", "attempt", "form", "level1", "violations", "skeleton",
+    "reason"}``: ``written`` the file's path ('' when nothing was written: a proof without
+    steps, no attempt file, an unreadable tree; ``reason`` says which), ``kept`` when the
+    pass already had one (it is never rewritten: it records what run A reviewed).
+    ``runner(subject, attempt)`` replaces :func:`registry_steps`."""
+    path = os.path.join(pass_dir(home, subject, pass_name), STEPS_FILE)
+    out = {"written": "", "kept": False, "attempt": "", "form": "", "level1": [],
+           "violations": 0, "skeleton": "", "reason": ""}
+    if os.path.isfile(path):
+        data = dt.read_steps(path)
+        if not data or data.get("_error"):
+            out["reason"] = "the pass's %s cannot be read (%s): not rewritten" % (
+                STEPS_FILE, (data or {}).get("_error") or "empty")
+            return out
+        out["kept"] = True
+    else:
+        code, stdout, stderr = (runner or registry_steps)(subject, attempt)
+        try:
+            data = json.loads(stdout) if stdout.strip() else None
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            out["reason"] = ("no step tree for %s (%s): no %s" % (
+                subject, " ".join(str(stderr or "").split())[:300] or "exit %s" % code,
+                STEPS_FILE))
+            return out
+        if not data.get("steps"):
+            out["reason"] = ("the attempt %s is not in the step form: no %s"
+                             % (data.get("attempt") or "?", STEPS_FILE))
+            out["attempt"] = data.get("attempt") or ""
+            return out
+        plugin = os.path.join(ex.ac.repo_root(), "academy")
+        if plugin not in sys.path:
+            sys.path.insert(0, plugin)
+        from registry.core import steps as rsteps
+        rsteps.write_steps_json(path, data)
+    out["written"] = path.replace("\\", "/")
+    out["attempt"] = data.get("attempt") or ""
+    out["form"] = data.get("form") or ""
+    out["level1"] = [s["name"] for s in data.get("steps") or ()
+                     if int(s.get("level") or 1) == 1]
+    out["violations"] = sum(1 for f in data.get("findings") or ()
+                            if (f or {}).get("level") == "V")
+    out["skeleton"] = step_skeleton(data)
+    return out
+
+
 def list_passes(home, subject):
     """Every pass folder of ``subject``, oldest first: ``{"pass", "dir", "files",
     "outcome", "abandoned"}`` (``outcome``: what its decision.md records, #147)."""
@@ -733,6 +854,13 @@ def main(argv=None):
     am.add_argument("--out", help="write the bundle here (outside reviews/) instead of "
                                   "printing it")
     am.add_argument("--home")
+    sj = sub.add_parser("steps-json", help="write the attempt's steps.json into the pass "
+                        "folder (#127; a stepped proof only)")
+    sj.add_argument("subject")
+    sj.add_argument("pass_name")
+    sj.add_argument("--attempt", help="the attempt file (default: the record's proof:, else "
+                                      "its newest attempt, as registry.py steps finds it)")
+    sj.add_argument("--home")
     ab = sub.add_parser("abandon")
     ab.add_argument("subject")
     ab.add_argument("pass_name")
@@ -838,6 +966,14 @@ def main(argv=None):
             print(args.out.replace("\\", "/"))
         else:
             print(text, end="")
+        return 0
+    if args.cmd == "steps-json":
+        if not split_subject(args.subject)[0]:
+            sys.stderr.write("reviews: refused: %r is not a namespaced id (ns:id)\n"
+                             % args.subject)
+            return 1
+        print(json.dumps(pass_steps(home, args.subject, args.pass_name, args.attempt),
+                         indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "abandon":
         try:

@@ -49,7 +49,9 @@ structured result the stage asks for.
   evidence, what it found, any falsifier request on the claim filed and not back), its declared
   inputs (depends_on and cites, as the registry reads them now) and any dependency repair
   the ticket already filed, with its status and the current proof attempt. `ok: false` with the reason when the pass must not start (an
-  open pass on the statement, a refused reword base). Write nothing in the pass folder.
+  open pass on the statement, a refused reword base). Run `reviews.py steps-json <id> <pass>`
+  once and return its output verbatim (#127: it writes the attempt's `steps.json` for a
+  stepped proof); write nothing else in the pass folder.
 - **table**: after one run returned. Report whether `<run>.md` landed, the verdict, and
   `decision_table.py <pass_dir>/<run>.md --json`'s `outcome`, `launch_b` and `add_dependency` (an amend run B: `decision_table.py A.md B.md`); re-hash the
   statement exactly as at prepare (`reviews.py hash --claim <id>`, the registry
