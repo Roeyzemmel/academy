@@ -99,7 +99,8 @@ An attempt's `## Proof` may be a tree of numbered steps (Lamport's structured pr
 of prose; every other section of the attempt stays. The attempt's frontmatter then says
 `form: steps`, and nothing about the steps goes into the claim record. The grammar
 (`academy/registry/core/steps.py` is the parser; `registry.py steps ID` prints the tree, its
-findings, the item closures and the step hashes):
+findings, the item closures and the step hashes, and exits non-zero on a violation;
+`registry.py check` reports the same findings as warnings):
 
 ```
 **<1>3.** ASSUME $x$ a marked point. PROVE $u(x) \in F$.

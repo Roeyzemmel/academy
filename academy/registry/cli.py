@@ -28,6 +28,17 @@ Commands of the engine itself, for every repo:
                                           paper's `\\label{it:..}` items), each item at the
                                           record's status; --write adds it to the record
                                           (one record, never in bulk: lazy migration, #127)
+    py -m registry steps <ns:id> [--attempt PATH] [--json] [--closure] [--hashes]
+                                          the step tree of a proof attempt written in the
+                                          step form (#127; core/steps.py): each step with
+                                          its BY / DEF, the findings (V violations, W
+                                          warnings), --closure each item's closure (its
+                                          steps, inputs, hypotheses, modulo candidates),
+                                          --hashes each step's hash; --json all of it as
+                                          the per-pass steps.json. The attempt is --attempt,
+                                          else the record's `proof:`, else the newest
+                                          proofs/<id>/attempt-<n>.md. Exit 1 on a violation,
+                                          2 when the record or attempt is not found
     py -m registry requote [--write] [--report FILE]   the R2 requote (fsl-claims only)
     py -m registry stale [--ns NS] [--section S] [--json]
                                           the proved / proved-modulo claims whose statement
@@ -54,14 +65,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
-from .core import discharge, federation, graph, stale, structure, workspace
+from .core import discharge, federation, graph, stale, steps, structure, workspace
 from .profiles import module
 
 ENGINE_COMMANDS = ("graph", "classes", "federation", "requote", "statement", "stale",
-                   "discharge", "structure")
+                   "discharge", "structure", "steps")
 
 
 def _pop_repo(argv):
@@ -100,6 +112,13 @@ def _engine(repo, argv):
     su.add_argument("id")
     su.add_argument("--write", action="store_true",
                     help="write the proposal into the record (default: print it)")
+    sp = sub.add_parser("steps")
+    sp.add_argument("id")
+    sp.add_argument("--attempt", help="the attempt file (default: the record's proof:, "
+                                      "else its newest proofs/<id>/attempt-<n>.md)")
+    sp.add_argument("--json", action="store_true", help="the steps.json data")
+    sp.add_argument("--closure", action="store_true", help="each item's closure")
+    sp.add_argument("--hashes", action="store_true", help="each step's hash and edges")
     sl = sub.add_parser("stale")
     sl.add_argument("--ns", help="one namespace (default: this repo's own, else every "
                                  "namespace reachable from it)")
@@ -175,6 +194,8 @@ def _engine(repo, argv):
         return 0
     if a.cmd == "structure":
         return _structure_cmd(repo, a)
+    if a.cmd == "steps":
+        return _steps_cmd(repo, a)
     if a.cmd == "stale":
         return _stale_cmd(repo, a)
     if a.cmd == "discharge":
@@ -258,6 +279,112 @@ def _structure_cmd(repo, a):
         return 1
     print("written")
     return 0
+
+
+def _attempt_of(rec, repo, given=None):
+    """The attempt file of record ``rec`` (None when none is found): ``given`` (relative
+    to the cwd, then ``repo``), else the record's ``proof:`` (relative to its home, then
+    ``repo``), else the newest ``proofs/<folder>/attempt-<n>.md`` in ``repo`` or the
+    record's home (the folder: the bare id in its own home, the qualified id with ``:``
+    written ``-`` elsewhere, #94)."""
+    if given:
+        for p in (Path(given), Path(repo) / given):
+            if p.is_file():
+                return p.resolve()
+        return None
+    if rec is None:
+        return None
+    home = Path(rec.file).resolve().parent
+    st = federation.store_from(rec.ns, repo)
+    if st is not None:
+        home = Path(st.home)
+    proof = rec.fields.get("proof") if isinstance(rec.fields.get("proof"), str) else ""
+    for base in (home, Path(repo)):
+        if proof and (base / proof).is_file():
+            return (base / proof).resolve()
+    best = (0, None)
+    for base in dict.fromkeys((Path(repo), home)):
+        for folder in (rec.id, re.sub(r'[<>:"/\\|?*]', "-", rec.qid)):
+            d = base / "proofs" / folder
+            if not d.is_dir():
+                continue
+            for f in d.iterdir():
+                m = re.match(r"^attempt-(\d+)\.md$", f.name)
+                if m and int(m.group(1)) > best[0]:
+                    best = (int(m.group(1)), f.resolve())
+    return best[1]
+
+
+def assessor(own_ns, repo):
+    """``assess(input) -> {"established", "status", "why"}`` for the step module: the
+    discharge rule (a proved record, a matching card, a notation-only definition)."""
+    cache = {}
+
+    def assess(x):
+        if x not in cache:
+            try:
+                r = discharge.resolve_input(x, own_ns, repo)
+            except Exception as exc:     # noqa: BLE001 -- an unreadable home: not established
+                r = {"established": False, "status": None, "why": str(exc)}
+            cache[x] = {"established": bool(r.get("established")),
+                        "status": r.get("status"), "why": r.get("why") or ""}
+        return cache[x]
+    return assess
+
+
+def _steps_cmd(repo, a):
+    """``steps ID [--attempt PATH] [--json] [--closure] [--hashes]`` (#127, phase 3b)."""
+    state, rec, detail = federation.resolve(a.id, repo)
+    if rec is None and not a.attempt:
+        print(f"steps: `{a.id}` does not resolve ({state}{': ' + detail if detail else ''});"
+              " give --attempt PATH", file=sys.stderr)
+        return 2
+    path = _attempt_of(rec, repo, a.attempt)
+    if path is None:
+        print(f"steps: no attempt file for `{a.id}` (give --attempt PATH)", file=sys.stderr)
+        return 2
+    hyps = items = None
+    if rec is not None:
+        s = federation.store_from(rec.ns, repo).structure(rec.id)
+        if s is not None:
+            hyps, items = list(s["hypotheses"]), list(s["items"])
+    own = rec.ns if rec is not None else (workspace.repo_ns(repo) or "")
+    assess = assessor(own, repo)
+    try:
+        rel = path.relative_to(Path(repo).resolve()).as_posix()
+    except ValueError:
+        rel = str(path)
+    an = steps.analyse(path.read_text(encoding="utf-8"), rel, hyps, items, assess)
+    subject = rec.qid if rec is not None else a.id
+    if a.json:
+        print(json.dumps(steps.steps_json(an, subject, rel, assess), indent=2,
+                         ensure_ascii=False))
+        return 1 if an.violations else 0
+    print(f"steps: {subject} ({rel}), form: {an.form or '(none)'}, {len(an.steps)} steps")
+    hs = steps.hashes(an) if a.hashes else {}
+    for s in an.steps:
+        what = "QED" if s.kind == "qed" else " ".join(s.assertion.split())
+        line = "  " * s.level + f"{s.name} {what[:90]}{'...' if len(what) > 90 else ''}"
+        if s.by:
+            line += "  BY " + ", ".join(r.raw for r in s.by)
+        if s.defs:
+            line += "  DEF " + ", ".join(s.defs)
+        if s.gap:
+            line += "  [GAP]"
+        if hs:
+            line += f"  #{hs[s.name]['hash']}"
+        print(line)
+    if a.closure:
+        for k, c in steps.closures(an, assess).items():
+            print(f"item {k} <- {c['step'] or '(no step)'}: closure {', '.join(c['closure']) or '-'}")
+            print(f"  inputs: {', '.join(c['inputs']) or 'none'}")
+            print(f"  hypotheses: {', '.join(c['hypotheses']) or 'none'}"
+                  + (f"; items: {', '.join(c['items'])}" if c["items"] else ""))
+            print(f"  modulo (proposed): {', '.join(c['modulo'] or []) or 'none'}")
+    for f in an.findings:
+        print(f.text(rel))
+    print(f"steps: {len(an.violations)} violations, {len(an.warnings)} warnings")
+    return 1 if an.violations else 0
 
 
 def _record_errors(st, rec, repo):
