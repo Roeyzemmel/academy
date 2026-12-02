@@ -72,7 +72,10 @@ branches to merge after each night. Now:
   remote, so a WIP and then the finish are `/1` and `/2`. The tag is annotated (it carries
   the ticket's subject, run and branch, its maker and its date, and a remote keeps it as
   pushed) and goes with the branch in one `--atomic` push; one whose push failed goes with
-  the branch's next push. The tag stays on the ticket's commit when a later merge (forks,
+  the branch's next push. When that atomic push fails, the branch is pushed alone and the
+  checkpoint reports `tags not pushed (<reason>)`, not a failed push (#148: a proxy that
+  refuses tag refs); `"shipPushTags": false` in workspace.json keeps the tags local, where
+  `tickets` reads them. The tag stays on the ticket's commit when a later merge (forks,
   below) moves the branch on. A ticket tag is made only by `ship.py`: the shell guard denies
   a raw `git tag` that makes, moves or deletes one.
 - **Review per issue.** `py scripts/ship.py tickets <sub> [<branch>]` lists a branch's

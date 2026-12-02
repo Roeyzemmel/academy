@@ -117,7 +117,9 @@ checkpoint by hand, an older caller) the branch is the ticket's own
 board ticket (``T-NNNN``; a standalone skill's ``--ticket <topic>`` gets none) gets the
 annotated tag ``ticket/<TICKET>/<n>`` (n = 1, 2, ... over that ticket's tags here and on the
 remote: a WIP and then the finish are /1 and /2), pushed with the branch in one ``--atomic``
-push; a tag whose push failed goes with the branch's next push. ``tickets <sub> [<branch>]``
+push; a tag whose push failed goes with the branch's next push. When that push fails the
+branch is pushed alone and the tags are reported as not pushed (#148);
+``"shipPushTags": false`` in workspace.json keeps them local. ``tickets <sub> [<branch>]``
 lists a branch's ticket commits, oldest first, to review a run branch per issue. A ticket
 tag is made only here: the shell guard (``ship_guard``) denies a raw ``git tag`` of one.
 
@@ -1906,10 +1908,17 @@ def push_tip(repo, name, tip, remote, res):
     remote has it already (with no new commit: ``res["files"]`` 0); ``res`` updated. The
     ticket tags on the branch's own commits (``tip``'s, not main's) that the remote lacks
     go in the same push (``--atomic``: the branch and its tags land together or not at
-    all), so a tag whose push failed goes with the next checkpoint of the branch."""
+    all), so a tag whose push failed goes with the next checkpoint of the branch.
+
+    When that atomic push fails, the branch is pushed alone (#148: a remote or proxy that
+    refuses tag refs must not fail every later checkpoint of a branch carrying an unpushed
+    tag); the push then counts as done and ``res["tags_not_pushed"]`` lists the tags, with
+    the first push's error in ``res["tags_detail"]``. ``"shipPushTags": false`` in
+    workspace.json keeps ticket tags local (``tickets`` reads them there)."""
     main = _main_ref(repo)
     on_main = {t for t, _ in ticket_tags(repo, merged=main)} if main else set()
-    mine = [t for t, _ in ticket_tags(repo, merged=tip) if t not in on_main]
+    mine = [] if workspace_json().get("shipPushTags") is False else \
+        [t for t, _ in ticket_tags(repo, merged=tip) if t not in on_main]
     missing = []
     if mine or not res["files"]:
         out = git(repo, "ls-remote", remote, "refs/heads/" + name,
@@ -1926,14 +1935,29 @@ def push_tip(repo, name, tip, remote, res):
         res.update(status="push-failed", detail="not pushed, the commit is kept: "
                    + " / ".join(l.strip() for l in gate_lines[-6:]))
         return res
-    refs = ["refs/heads/%s:refs/heads/%s" % (name, name)] + \
-        ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing]
-    p = subprocess.run(["git", "-C", repo, "push", "-q", "--no-follow-tags", "--recurse-submodules=no"]
-                       + (["--atomic"] if missing else []) + [remote] + refs,
-                       capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
-    if p.returncode:
+    branch = ["refs/heads/%s:refs/heads/%s" % (name, name)]
+
+    def push(refs, atomic):
+        p = subprocess.run(["git", "-C", repo, "push", "-q", "--no-follow-tags",
+                            "--recurse-submodules=no"] + (["--atomic"] if atomic else [])
+                           + [remote] + refs,
+                           capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
         lines = (p.stderr or p.stdout or "exit %d" % p.returncode).strip().splitlines()
-        res.update(status="push-failed", detail=" / ".join(l.strip() for l in lines[-2:]))
+        return p.returncode, " / ".join(l.strip() for l in lines[-2:])
+
+    code, detail = push(branch + ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing],
+                        bool(missing))
+    if code and missing:
+        # #148: the tags may be what the remote refuses; the branch alone, the tags kept
+        # for the next push
+        code2, detail2 = push(branch, False)
+        if not code2:
+            res["tags_not_pushed"], res["tags_detail"] = missing, detail
+            code = 0
+        else:
+            detail = detail2
+    if code:
+        res.update(status="push-failed", detail=detail)
     else:
         res["status"] = "pushed"
     return res
@@ -2490,6 +2514,10 @@ def cmd_checkpoint(a):
             print("    skipped nested repo: %s (not committed)" % p)
         for tag in r.get("tags") or []:
             print("    tag %s (this ticket's commit; 'tickets %s' lists a branch's)" % (tag, r["sub"]))
+        if r.get("tags_not_pushed"):
+            print("    tags not pushed (%s): %s; the branch is pushed, the tags stay local and "
+                  "go with the branch's next push" % (r.get("tags_detail") or "refused",
+                                                      ", ".join(r["tags_not_pushed"])))
         for b in r.get("merged") or []:
             print("    merged %s (stacked, not forked; #130)" % b)
         for f in r.get("forks") or []:
