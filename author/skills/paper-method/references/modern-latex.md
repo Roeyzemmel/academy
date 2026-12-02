@@ -1,7 +1,7 @@
 # Modern LaTeX practice for a math paper
 
 **Not a style source.** This is a catalogue of proposals for the preamble and the build,
-tex-engineer's to raise. The habits it implies for the text itself are rule 14 of the
+tex-engineer's to raise. The habits it implies for the text itself are rule 18 of the
 academy's `academy/references/writing-style.md`; what a paper adopted is its
 `.claude/rules/style.md`.
 

@@ -17,7 +17,7 @@ than a schematic, the launching session runs you on `opus` (the model override t
 roster rules allow for this agent); say in your report which you were.
 
 1. Read the request and the surrounding text, the two style sources (the academy's
-   `${CLAUDE_PLUGIN_ROOT}/../academy/references/writing-style.md`, rules 5, 12 and 15 for
+   `${CLAUDE_PLUGIN_ROOT}/../academy/references/writing-style.md`, rule 15 for
    figures and captions, and the home's `.claude/rules/style.md`, which wins), and
    `Drafts/vision.md` (the paper's arc: which examples recur). Read the domain pack's figure
    conventions for what the paper file does not settle: `domain_get <domain> figures.md`

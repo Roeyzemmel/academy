@@ -17,8 +17,8 @@ notation.
 **How the paper is written: exactly two style sources.** The academy's general guide
 `${CLAUDE_PLUGIN_ROOT}/../academy/references/writing-style.md` (statements, proofs,
 prose, remarks, examples, figures and captions, proof level and length, section size,
-notation and LaTeX habits; the structure of a paper, rule 12; turning notes into a paper,
-rule 16), and the paper's own `.claude/rules/style.md` (its notation, the domain
+notation and LaTeX habits; the structure of a paper and the order of a section, rules 3
+and 4; turning notes into a paper, rule 19), and the paper's own `.claude/rules/style.md` (its notation, the domain
 conventions it prefers, its decisions, macros and margin-note rules), which refines the
 guide and wins over it. The domain pack (`domain_get <domain> notation.md`,
 `figures.md`) is read only for what the paper file does not settle. `Drafts/vision.md`
@@ -72,4 +72,4 @@ colours (environment or command) and the provenance marker (`author.provenance`)
 `references/modern-latex.md`: a catalogue of modern LaTeX practice for the preamble and
 the build (argument specs, paired delimiters, biblatex vs BibTeX, microtype, engines and
 fonts, build and lint), each item to be proposed, not imposed; not a style source (its
-habits for the text are `writing-style.md`, rule 14).
+habits for the text are `writing-style.md`, rule 18).

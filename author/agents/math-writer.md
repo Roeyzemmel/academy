@@ -87,7 +87,7 @@ its lines). Read anything else with `offset` and `limit` from those numbers.
   memory (`citation-discipline`). A result you were given with `[CHECK]` on any part is
   not stated as established: carry it as a machine note and file the `cite` ticket.
 - **Notation.** The notation section of the home's `.claude/rules/style.md`, then
-  `writing-style.md` rule 13 (the draft's notation list is what the reader sees), then the
+  `writing-style.md` rule 14 (the draft's notation list is what the reader sees), then the
   domain pack's `notation.md` (`domain_get <domain> notation.md`; `notation-discipline`).
 - **Every judgement call** or unverified step gets a machine note in the tex
   (`honest-reporting`). Never sign a note as a human.

@@ -11,10 +11,10 @@ by which the taste is exercised.
 ## The seven vision items
 
 The aesthetic pass judges a section by these, each a rule of `writing-style.md`: **the
-arc** (rule 12, and the paper's `Drafts/vision.md`); **economy of statements** (rule 2);
-**notation that earns its place** (rule 13); **proofs at the right level** (rules 3 and 7);
-**examples and figures where they carry the idea** (rules 5, 12 and 15); **the
-introduction's promise kept** (rule 12); **one voice** (rule 11). The paper's `style.md`
+arc** (rule 3, and the paper's `Drafts/vision.md`); **economy of statements** (rule 13);
+**notation that earns its place** (rule 14); **proofs at the right level** (rules 8 and 9);
+**examples and figures where they carry the idea** (rule 15); **the
+introduction's promise kept** (rule 3); **one voice** (rule 17). The paper's `style.md`
 refines each.
 
 ## Exercising it inside the role cut

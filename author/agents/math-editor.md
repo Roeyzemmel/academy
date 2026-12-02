@@ -82,9 +82,9 @@ statement, proof step, colour or margin note changes. You do:
 
 - **prose**: one idea per paragraph, signpost before acting, no "clearly", first
   person plural, every display punctuated as part of its sentence (`writing-style.md`,
-  rules 6, 7, 8 and 11);
+  rules 9, 11, 12 and 17);
 - **cross-references**: every reference through `\cref`/`\Cref`, typed label prefixes,
-  items by `\cref` (rule 14);
+  items by `\cref` (rule 18);
 - **colour audit**: every theorem-like environment carries exactly one status colour
   consistent with its registry status (`claims_show`) and the machine notes around it.
   List mismatches; **never recolour** in this mode;
