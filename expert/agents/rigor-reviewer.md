@@ -105,6 +105,20 @@ subject-specific knowledge; it adds obligations and never removes one of the ste
    summary, a citing claim), compare hypothesis by hypothesis. A restatement that
    lost a hypothesis or gained a conclusion is a `global OVERSTATED` finding.
 
+**A stepped proof** (#127: an attempt with `form: steps`, its `## Proof` a tree of numbered
+steps `**<1>3.**`, sub-steps `<2>1` under their parent, full name `<1>3.<2>1`; the grammar is
+the Researcher's `references/notebook-editing.md`, "Proof attempts in the step form"). Do
+steps 1 and 3 first, without the tree. Then the tree is your starting ledger (step 2), not
+your conclusion: for each step, does its assertion follow from its `BY` line within those
+inputs' real hypotheses (a card for `bib:`, a status for an id, an ancestor's ASSUME or CASE
+in scope)? Is each `DEF` entry really notation only (a definition whose content the step
+uses is an input, step 5)? Does each `QED` follow from its siblings, and does the top level
+prove the statement as stated (true steps whose QED proves another statement are a `global
+OVERSTATED` finding)? An input a step uses but does not cite is an `add_dependency` naming the
+step. Name the step in every finding, and in `blocking` (`<1>4.<2>2: ...`, after the item
+when there are items: `C2: <1>4: ...`). A step whose body is `GAP.` is a gap the producer
+declared.
+
 ## Reword mode (run R)
 
 Your brief says `run: R` and `mode: reword` and names a **bundle file** (written by

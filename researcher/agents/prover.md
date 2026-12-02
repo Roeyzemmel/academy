@@ -34,7 +34,8 @@ under `.git`.
 - The instance and its paths: `config_get` (the home's `.claude/academy.json`). The
   notebook layout and the object schema: `${CLAUDE_PLUGIN_ROOT}/templates/notebook/README.md`.
 - Templates: `${CLAUDE_PLUGIN_ROOT}/templates/notebook/_templates/` — `object.md`,
-  `direction.md`, `attempt.md`. Copy the frontmatter keys exactly; add none.
+  `direction.md`, `attempt.md`. Copy the frontmatter keys exactly; add only those its
+  comments name (`dependencies`, `form`).
 - The domain: through `domain_get` with the instance's domain and the pack contract
   file names only — `notation.md`, `theorems/INDEX.md` (then the topic file it names),
   `examples.md`, `traps.md`. Read the traps before any argument in the domain.
@@ -72,6 +73,24 @@ under `.git`.
   holds nothing but dependencies on declared inputs. A failed attempt
   keeps its file with *Why it fails* filled in; never delete or overwrite an attempt —
   a repair is a new attempt. Point the object's `proof:` field at the current attempt.
+- **The step form** (#127; the grammar is `references/notebook-editing.md`, "Proof
+  attempts in the step form"). Write `## Proof` as a step tree, with `form: steps` in the
+  attempt's frontmatter, when the proof is a composite proof kept together (writing-style
+  rule 5) or a repair after a GAP whose `blocking` named no single step (the human,
+  2026-12-02); otherwise only when it helps, and a proof of a few inferences stays prose.
+  Flat by default: level-1 steps, each one sentence with a `BY` line, ending in `QED`; a
+  level-2 step only for a composite step too specific to extract, a third level only after
+  a `DEPTH: <why>` line, never a fourth. One level-1 `PROVE C<n>` step per item of a
+  structured statement. `BY` cites what the step uses (H's, earlier steps in scope, ids,
+  `bib:` pinpoints, `standard:`); `DEF` only definitions merely unfolded. `dependencies:`
+  is then exactly the `BY` lines' ids and pinpoints. A step you cannot prove has the body
+  `GAP.` and its entry under *Gaps* names it (`- [fix-unclear] <1>4: ...`). Never cite a
+  step of another attempt: a step another proof needs, or one more general than its proof
+  (writing-style rule 3), is promoted to a claim object (`claims_new`, `sketch`) and cited
+  as `BY ns:<new id>`. A repair of a pinned GAP rewrites that step's subtree, keeps the
+  other steps byte for byte where it can, and lists the changed steps in its opening note.
+  The tree is checked mechanically (`registry.py steps`): numbering, scope, items, depth,
+  `dependencies:` against the `BY` lines, each `GAP.` listed.
 - **Intermediate results.** While working toward a target, split out each lemma or
   partial result you establish or sketch as its own `claim` object (`claims_new`: `sketch`
   if the argument is written in the attempt, `open` if only stated), and link it with the

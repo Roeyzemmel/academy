@@ -76,7 +76,7 @@ C1, C2, ... in order (the proposal prints the original numbering to check); the 
 texts, and so their hashes, are the lines as written. A mix of forms, a hypothesis
 labelled like `(H3')`, a list out of order, or an equivalence ("the following are
 equivalent") is refused: restructure such a statement by hand. Never bulk-migrate.
-`steps:` (a Lamport-style proof outline) is not part of the form.
+The record carries no `steps:`: a step tree lives in a proof attempt (below).
 
 **Verbatim bodies.** Text migrated from an older source keeps its old labels, its old
 status words, its old paths and its original numbering; inside such a block a bare
@@ -92,6 +92,52 @@ renamed. A direction comes from `notebook.py new direction DIR-<n>`.
 
 **Superseding.** Never delete an object. Set `supersedes: [OLD]` on the new one; the old
 one's `lifecycle` becomes `superseded` through claim-keeper, and each gets a history row.
+
+## Proof attempts in the step form (#127)
+
+An attempt's `## Proof` may be a tree of numbered steps (Lamport's structured proof) instead
+of prose; every other section of the attempt stays. The attempt's frontmatter then says
+`form: steps`, and nothing about the steps goes into the claim record. The grammar
+(`academy/registry/core/steps.py` is the parser; `registry.py steps ID` prints the tree, its
+findings, the item closures and the step hashes):
+
+```
+**<1>3.** ASSUME $x$ a marked point. PROVE $u(x) \in F$.
+BY H2, <1>1, <1>2, nb:LEM-7#C4. DEF nb:DEF-2.
+<the step's argument: a few lines, or its sub-steps **<2>1.**, **<2>2.**, ...>
+```
+
+- **A step** opens a line with `**<level>index.**`: `<1>1, <1>2, ...` at the top (`<1>0` for
+  a setting step), `<2>1, ...` under a level-1 step, the index restarting under each parent.
+  Its assertion is one sentence: bare (PROVE it), `ASSUME A. PROVE P.`, `CASE A.` (the
+  parent's goal under A), `PROVE C2` (the step proving item C2; in the paper's registry the
+  item key, `PROVE compact`), or `QED.` (the parent's goal from its siblings).
+- **Each level ends in a QED step.** The top level may end without one when every item of
+  the statement has its own level-1 `PROVE` step; otherwise either every item has exactly one
+  such step or none has, and the top-level QED proves them all.
+- **`BY`** (on the assertion's line or the next) lists, comma-separated: hypotheses `H2`;
+  items `C1` (only once a step proving C1 came earlier); earlier steps in scope (an earlier
+  sibling, or an earlier sibling of an ancestor; an ancestor's own number cites its ASSUME
+  or CASE); registry statements `ns:id` or one item `ns:id#C3`; published results
+  `bib:key#pinpoint` (a pinpoint without commas); folklore by the human's word
+  `standard: <name>`. **`DEF`** lists definitions only unfolded (notation): never an input,
+  never a modulo, never in `dependencies:` (#103). A definition whose content a step uses
+  goes in `BY`.
+- **`dependencies:`** equals the union of the `BY` lines' registry ids (an item `ns:id#C3`
+  counts as its record `ns:id`) and bib pinpoints; a hypothesis no step cites is a warning.
+- **A missing argument** is the body `GAP.`, listed under `## Gaps` with its step and class:
+  `- [fix-unclear] <1>4: no bound on ...`.
+- **Depth.** Flat (level 1) by default; level 2 for a composite step too specific to
+  extract; a level-2 step with level-3 sub-steps writes its reason on a line
+  `DEPTH: <why>` before them; never level 4. A body past about five lines is split or
+  extracted.
+- **Never cite a step from outside its attempt**: what another proof needs is a claim
+  object first (a promoted step: `claims_new`, its body as `attempt-1.md`, and the step
+  becomes `BY ns:NEW-1`). Asides "not used in the proof" go under the attempt's notes.
+
+**When the form is required** (the human, 2026-12-02, D4 (b)): a composite proof kept
+together (writing-style rule 5), and a repair after a GAP whose `blocking` named no single
+step. Otherwise it is optional, and a proof of a few inferences stays prose.
 
 ## Statuses
 
