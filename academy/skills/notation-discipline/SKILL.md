@@ -9,7 +9,7 @@ description: 'Which notation wins (paper style.md > writing-style.md > domain pa
 
 The habits of notation (one object, one symbol; introduce before use; the letter by the
 kind of object; notation that earns its place; quoted statements keep the source's
-notation; named terms are notation too) are rules 10 and 13 of the academy's writing
+notation; named terms are notation too) are rule 14 of the academy's writing
 guide, `${CLAUDE_PLUGIN_ROOT}/references/writing-style.md`. A paper's own choices (its
 symbols, letter families, reserved words, standard examples) are the notation section of
 its `.claude/rules/style.md`.
@@ -19,7 +19,7 @@ its `.claude/rules/style.md`.
 <domain> notation.md`) is read only for the symbols the paper file does not settle; where
 the pack differs, the paper wins in that home and the pack stays as it is. A home with no
 paper file (a Researcher's notebook) follows the guide, then the pack. How the draft's
-notation list and the paper file relate: `writing-style.md`, rule 13.
+notation list and the paper file relate: `writing-style.md`, rule 14.
 
 ## Changing notation
 
