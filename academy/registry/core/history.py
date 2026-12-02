@@ -58,7 +58,10 @@ class GitTexts(object):
 
     def commits(self):
         if self._commits is None:
-            out = self._git("log", "--format=%H %ct", *self.revs(), "--", self.subdir) or ""
+            # --full-history: without it, git drops the commits of a merged branch whose
+            # merge left the folder as it was (the paper: 63 of 508 commits listed)
+            out = self._git("log", "--full-history", "--format=%H %ct", *self.revs(), "--",
+                            self.subdir) or ""
             rows = []
             for ln in out.splitlines():
                 parts = ln.split()

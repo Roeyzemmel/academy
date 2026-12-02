@@ -210,6 +210,28 @@ class TestHistory(StaleHomes):
         got = history.recover(self.bi, {"lem:bar": {h}}, self.ex)
         self.assertEqual(got["lem:bar"][h]["commit"], side)
 
+    def test_merged_branches_are_searched_in_full(self):
+        # a text reviewed on a branch merged into HEAD, the merge leaving the folder as it
+        # was: git's history simplification hides that branch's commits (63 of 508 in
+        # the paper); the search reads the full history
+        self.claim("lem:bar")
+        self.git("init", "-q", "-b", "work")
+        self.commit("base")
+        self.git("checkout", "-qb", "side")
+        self.tex["a.tex"] = self.tex["a.tex"].replace("Bar holds.", "Bar holds twice.")
+        self._write_tex()
+        self.commit("reviewed")
+        h = old_hash(env_of(self.tex["a.tex"], "lem:bar"))
+        self.tex["a.tex"] = self.tex["a.tex"].replace("Bar holds twice.", "Bar holds.")
+        self._write_tex()
+        self.commit("back")
+        self.git("checkout", "-q", "work")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff",
+                 "-m", "merge", "side")
+        self.git("branch", "-qD", "side")
+        got = history.recover(self.bi, {"lem:bar": {h}}, self.ex)
+        self.assertIn(h, got.get("lem:bar", {}))
+
     def test_presented_uses_the_run_time_when_known(self):
         self.claim("lem:bar")
         self.git("init", "-q")
