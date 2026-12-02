@@ -105,6 +105,24 @@ class PinsFromReviews(PinnedBase):
         self.assertEqual("sections/flat.tex", rows[0]["file"])
 
 
+class WhatAPinProtects(unittest.TestCase):
+    """2026-12-02 ("comments do not count"): a pin protects the statement's hash, which
+    ignores the margin notes, comments, labels and the environment's name."""
+
+    TEX = "\\begin{lem}\\label{lem:a}\nEvery $x$ lifts.\n\\end{lem}\n"
+
+    def test_a_note_comment_label_or_type_edit_is_no_change(self):
+        for after in (self.TEX.replace("lifts.", "lifts. \\Claude{why?} % c"),
+                      self.TEX.replace("{lem}", "{cor}").replace(
+                          "\\label{lem:a}", "\\label{cor:a} \\label{lem:a}")):
+            self.assertEqual(pn.changed(self.TEX, after, ["lem:a"]), [], after)
+            self.assertEqual(pn.statement_hash(after), pn.statement_hash(self.TEX))
+
+    def test_a_word_is_a_change(self):
+        self.assertEqual(pn.changed(self.TEX, self.TEX.replace("Every", "Some"), ["lem:a"]),
+                         ["lem:a"])
+
+
 class PinnedGuard(PinnedBase):
     def edit(self, old, new, agent="author:math-editor", path=None):
         ev = {"tool_name": "Edit", "agent_type": agent, "cwd": self.sb.home,
