@@ -170,15 +170,31 @@ class GateTests(unittest.TestCase):
         self.assertIn("did not land", " ".join(out["result"]["notes"]))
 
     def test_a_reword_pass_runs_r_alone(self):
-        prep = dict(PREP, pass_="", bundle="/s/bundle.md")
+        prep = dict(PREP, pass_="", bundle="/s/paper-lem-x-2026-10-31-reword/reword-bundle.md")
         prep["pass"] = "2026-10-31-reword"
         out, labels, calls = self.run_wf({
             "prepare": prep, "run R": "r", "table R": tab("CONFIRMED", "confirmed", True, run="R"),
             "conclude": dict(DONE, run_files=["R.md"])}, mode="reword", base_pass="2026-10-01")
         self.assertEqual(labels, ["prepare", "run R", "table R", "conclude"])
         r = next(c for c in calls if c["label"] == "run R")
-        self.assertIn("read the bundle /s/bundle.md first", r["prompt"])
+        self.assertIn("read the bundle /s/paper-lem-x-2026-10-31-reword/reword-bundle.md first", r["prompt"])
         self.assertIn("run: R", r["prompt"])
+
+    def test_a_reword_bundle_that_is_not_the_passs_own_is_refused(self):
+        # #146: two reword passes side by side shared <scratch>/bundle.md, and R read the
+        # other statement's; the bundle must be at this claim's and pass's own path
+        for bundle in ("/s/bundle.md", "/s/paper-lem-y-2026-10-31-reword/reword-bundle.md",
+                       "/s/paper-lem-x-2026-10-30-reword/reword-bundle.md", ""):
+            prep = dict(PREP, bundle=bundle)
+            prep["pass"] = "2026-10-31-reword"
+            out, labels, calls = self.run_wf({"prepare": prep}, mode="reword",
+                                             base_pass="2026-10-01")
+            self.assertEqual(labels, ["prepare"], bundle)
+            self.assertEqual(out["result"]["outcome"], "not-started", bundle)
+            self.assertIn("#146", out["result"]["reason"])
+        p = calls[0]["prompt"]
+        self.assertIn("--out-dir", p)
+        self.assertNotIn("<scratch>/bundle.md`", p)
 
     def test_an_unknown_run_file_is_an_anomaly(self):
         out, _l, _c = self.run_wf({"prepare": PREP, "run A": "r",
@@ -200,7 +216,7 @@ class GateTests(unittest.TestCase):
             self.assertNotIn("hash --file", p, label)
 
     def test_a_reword_pass_hashes_the_new_statement_through_the_engine(self):
-        prep = dict(PREP, bundle="/s/bundle.md")
+        prep = dict(PREP, bundle="/s/paper-lem-x-2026-10-31-reword/reword-bundle.md")
         prep["pass"] = "2026-10-31-reword"
         _o, _l, calls = self.run_wf({
             "prepare": prep, "run R": "r", "table R": tab("CONFIRMED", "confirmed", True, run="R"),
@@ -368,7 +384,7 @@ class FalsifierOnGapTests(unittest.TestCase):
         self.assertIn("ANOMALY", " ".join(out["result"]["notes"]))
 
     def test_a_reword_pass_spends_no_falsifier(self):
-        prep = dict(PREP, falsifier=NO_FALS, bundle="/s/bundle.md")
+        prep = dict(PREP, falsifier=NO_FALS, bundle="/s/paper-lem-x-2026-10-31-reword/reword-bundle.md")
         prep["pass"] = "2026-10-31-reword"
         _o, labels, _ = self.run_wf({"prepare": prep, "run R": "r", "table R": tab("GAP", "gap", run="R"),
                                      "conclude": dict(DONE, run_files=["R.md"])}, mode="reword", base_pass="2026-10-01")
@@ -397,7 +413,7 @@ class AmendAfterATests(unittest.TestCase):
                "attempt": "proofs/lem-x/attempt-3.md",
                "reviewed_attempt": "proofs/lem-x/attempt-2.md"}
     LANDED_A = [{"run": "A", "statement_hash": "abcdef12"}]
-    BUNDLE = {"bundle": "/lib/scratch/amend-T-0001.md", "refusal": ""}
+    BUNDLE = {"bundle": "/lib/scratch/paper-lem-x-2026-10-31-T-0001/amend-bundle.md", "refusal": ""}
 
     def test_a_suggestion_files_the_repair_and_blocks_the_ticket_instead_of_b(self):
         am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")     # the attempt A reviews
@@ -461,6 +477,17 @@ class AmendAfterATests(unittest.TestCase):
         self.assertIn("A.md", tb)                        # the amend B is tabled against A
         self.assertIn("mode amend", calls[-1]["prompt"])
         self.assertEqual(out["result"]["anomalies"], [])
+
+    def test_an_amend_bundle_off_its_per_pass_path_launches_no_b(self):
+        # #146: the amend bundle too is the pass's own file (amend-brief --out-dir)
+        prep = dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=["paper:lem:lift"])
+        out, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                          "amend-brief": {"bundle": "/lib/scratch/bundle.md",
+                                                          "refusal": ""}})
+        self.assertEqual(labels, ["prepare", "table A", "amend-brief"])
+        self.assertEqual(out["result"]["outcome"], "awaiting-amendment")
+        self.assertIn("#146", out["result"]["reason"])
+        self.assertIn("--out-dir", calls[-1]["prompt"])
 
     def test_an_amendment_that_does_not_list_the_dependency_is_not_taken(self):
         prep = dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=["paper:lem:other"])
