@@ -17,7 +17,7 @@ import unittest
 from _util import write
 from test_stale import StaleHomes
 
-from registry.core import model, stale
+from registry.core import model
 
 
 def old_hash(text):
