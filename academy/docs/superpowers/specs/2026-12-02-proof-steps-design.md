@@ -1,11 +1,32 @@
 # Structured proofs: the optional step tree (#127, phase 3)
 
-Status: **design for the human to decide on**, 2026-12-02. No code. #127's phases 0-2
+Status: **decided by the human, 2026-12-02** (section "Decisions" below). No code yet. #127's phases 0-2
 (reword chains, mechanical modulo discharge, structured claim records with `hypotheses:`
 and per-item `items:`) are merged; phase 2 left `steps:` out of scope. This file proposes
 the proof format that completes the issue's third bullet ("`steps:` (optional) a
 sub-claim tree for long proofs, Lamport style"), states its costs, and ends with the
 decisions it needs (section 8).
+
+## Decisions (the human, 2026-12-02)
+
+The human ruled on the eight decisions of section 8. All follow the recommendation except
+D6.
+
+- **D1 (a).** The steps live in the attempt's `## Proof` only, with an optional
+  `form: steps` frontmatter flag; nothing in the claim record.
+- **D2 (a).** Lamport's `<1>2` numbers with ASSUME/PROVE/CASE/QED and `BY … DEF …`.
+- **D3 (a).** Two levels, a third only with a stated reason; the flat form is the default.
+- **D4 (b).** The form is required for a composite proof kept together and for a repair
+  after an unpinned GAP; optional otherwise.
+- **D5 (B).** The VERDICT gives one word per level-1 step, checked for consistency against
+  the items; decisions stay per item.
+- **D6 (b), not the recommendation.** The review after a step repair is an informed run
+  now, like a reword (#147): changed steps reviewed in full, unchanged steps read against
+  the base pass's reports, the QED chain always re-checked. Phase 3e carries it (section 9).
+- **D7 (P2).** A `% step <1>2` comment per paragraph in the tex; the step skeleton as a map
+  in the paper's verify brief.
+- **D8 (b).** The item closure proposes inputs, modulo and `hypotheses_used`; the run's word
+  decides; a mismatch is an anomaly.
 
 Models: L. Lamport, *How to Write a 21st Century Proof* (2012): numbered hierarchical
 steps `<1>1`, `<2>3`, each an ASSUME/PROVE assertion with a `BY` line of the facts it
@@ -241,10 +262,16 @@ resolved (decision D8).
   whether to do it.
 - **A repair after a GAP pinned to a step** is a new attempt that rewrites that step's
   subtree and keeps the rest byte for byte where it can; the attempt's opening note lists
-  the changed steps, and the step-hash diff checks the list. Its review is a fresh blind
-  pass (today's rule). Whether a later phase may instead give it an informed run, as a
-  reword is given (#147: changed steps reviewed in full, unchanged ones read against the
-  base pass's reports, the QED chain always re-checked), is decision D6.
+  the changed steps, and the step-hash diff checks the list. Its review is an informed run,
+  as a reword is given (#147), decided as D6 (b): the brief lists the changed, added and
+  removed steps from the diff of the repair's step hashes against the base pass's
+  `steps.json`; the changed and added steps are reviewed in full, the unchanged ones are
+  read against the base pass's reports (their words and findings), and the QED chain (every
+  QED, and the top level against the statement as stated) is always re-checked, changed or
+  not. A run that finds a changed step reaching into an unchanged one (a changed assertion
+  that a cited step relied on in a different shade) reviews that step in full too and says
+  so. A repair of a proof without steps, or one whose diff cannot be computed (no
+  `steps.json` on the base pass), gets a fresh blind pass, as today.
 
 ## 6. Paper landing
 
@@ -294,6 +321,10 @@ over the length limit acceptable.
 
 ## 8. Decisions for the human
 
+**Decided 2026-12-02** (section "Decisions" at the top): D1 (a), D2 (a), D3 (a), D4 (b),
+D5 (B), D6 (b), D7 (P2), D8 (b). Each follows the recommendation below except D6, where the
+human chose (b) over the recommended (a). The options are kept for the record.
+
 1. **D1. Where the steps live.** (a) In the attempt's `## Proof` only, parsed on demand,
    with an optional `form: steps` frontmatter flag; (b) also a `steps:` map in the
    attempt's frontmatter; (c) a `steps:` field in the claim record. *Recommendation: (a).*
@@ -314,6 +345,7 @@ over the length limit acceptable.
    informed run like a reword (#147): changed steps in full, unchanged steps against the
    base reports, the QED chain always. *Recommendation: (a) now; revisit (b) after a few
    stepped repairs have been reviewed blind and the step-hash diff has been seen to work.*
+   **Decided: (b)**, now, against the recommendation; section 9 sizes it in phase 3e.
 7. **D7. The paper's trace of the steps.** (P1) none; (P2) a `% step <1>2` comment per
    paragraph and the skeleton as a map in the paper's verify brief; (P3) an invisible
    `\step{}` macro (a preamble change). *Recommendation: (P2).*
@@ -329,11 +361,21 @@ over the length limit acceptable.
 | 3b | `registry/core/steps.py` (parser, scope and dependency checks, step hashes, item closures), `registry.py steps`, `check` warnings for `form: steps` attempts; tests on fixtures | ~350 lines + ~300 of tests |
 | 3c | Reviews: the rigor-reviewer brief (the tree as the starting ledger, the `steps:` line), `land_verdict.py` (the line), `decision_table.py` (option B checks, step-named disagreement), `steps.json` written per pass by `verify.js` | ~250 lines + ~250 of tests |
 | 3d | Prove: `prove.js` outcome from the parser, gap `step`, the falsifier ask per step, `prove_inputs.py` rows with steps and items, the promotion operation | ~200 lines + tests |
-| 3e | Paper: math-writer landing rules, (P2) comment convention, the skeleton in the paper's verify brief; `reword-brief` listing changed steps by hash | ~120 lines + tests |
+| 3e | Paper: math-writer landing rules, (P2) comment convention, the skeleton in the paper's verify brief. The informed repair review (D6 (b)): `reviews.py new-pass --repair-of <base pass>` and `reword-brief` in a step-repair mode (the statement unchanged, the changed/added/removed steps from the hash diff of the two `steps.json`, both proofs inlined as `--proof-file` / `--base-proof-file` already do), the rigor-reviewer's informed procedure for steps, `decide_reword` with a step-repair scope (R's `steps:` line must word every changed step and every QED, else the anomaly `steps-incomplete`), a `base_steps` link in the grounds so that `reword_chain` can chain a pass on an unchanged statement hash, and `prove.js` filing the informed review after a stepped repair | ~120 lines (paper) + ~250 (repair review) + ~300 of tests |
 
 3a alone is usable (a prover can write the form and a reviewer can read it); 3b is the
 first code and the prerequisite of the rest; 3c and 3d are independent of each other; 3e
-last. D6 (b), if chosen later, is a further phase of the size of #147.
+last. With D6 (b) decided, 3e depends on the per-step hash diff being in place from 3b
+(the step hashes) and 3c (`steps.json` written per pass), since the repair review's brief
+is that diff; a base pass reviewed before 3c has no `steps.json`, so its repairs still get
+a blind pass. The repair review roughly triples 3e (from ~120 lines to ~370, tests from a
+few to ~300): it is about half the size of #147 (~730 lines changed with tests), because
+it reuses that machinery rather than building it: `reviews.py reword-brief` (the bundle,
+already carrying both proofs since #147), `decision_table.decide_reword` (the table, with
+its reword-gap route back to the producer and the recursive base check) and
+`grounds.reword_chain` (the chain of informed passes back to the blind root), each
+extended for a pass whose statement did not change. The whole of phase 3 grows from about
+1000 lines of code to about 1250, plus tests.
 
 ## 10. Worked examples on real proofs
 
