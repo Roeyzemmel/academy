@@ -947,6 +947,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("not on record", out["reason"])
         self.assertIn("--attest", out["reason"])
         self.assertTrue(out["current_hash"])
+        self.assertTrue(out["has_proof"])        # one follows the statement now
         self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
         code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest",
                                       "Roey, 2026-12-24: the proof is unchanged since run A")

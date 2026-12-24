@@ -894,7 +894,8 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
     a paper label, whose proof is the tex), as ``<pass>/attempt.json``, and say whether
     the proof changed since. Returns ``{"tex", "written", "kept", "attested",
     "has_proof", "reviewed", "reviewed_hash", "current", "current_hash", "changed",
-    "reason"}`` (no texts: they stay in the file). ``reviewed`` is the snapshot's pointer
+    "reason"}`` (no texts: they stay in the file; ``has_proof``: the snapshot holds a
+    proof, or with none on record, one follows the statement now). ``reviewed`` is the snapshot's pointer
     (``_snapshot_id``), ``current`` the same read now; ``changed`` is true when both
     proof hashes are known and differ. Written only at the pass's start: once a run has
     landed in the pass with no snapshot (a pass opened before #176) the proof it reviewed
@@ -915,6 +916,7 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
     if rec is not None:
         out["current_hash"] = statement_hash(rec["proof"])
         out["current"] = _snapshot_id(rec, out["current_hash"])
+        out["has_proof"] = bool(rec["proof_lines"])     # the snapshot's, once there is one
     d = pass_dir(home, subject, pass_name)
     path = os.path.join(d, SNAPSHOT_FILE)
     reasons = []
