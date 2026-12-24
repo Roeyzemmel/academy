@@ -156,20 +156,37 @@ class PluginTests(unittest.TestCase):
     SKIP_FILES = {"migration-log.md"}                    # history
     STALE = re.compile(r"next\.py|/author:next|roadmap\.md|roadmap item|\bR-\d{4}\b|R-NNNN")
 
+    @staticmethod
+    def _repo_files():
+        """The repo's own files, relative: tracked or untracked but not git-ignored, so the
+        pinned code worktrees of workflow runs (``.worktrees/``, ignored) and other
+        ignored output are not this checkout's; None when git cannot list them."""
+        import subprocess
+        try:
+            p = subprocess.run(["git", "-C", REPO, "ls-files", "-z", "--cached", "--others",
+                                "--exclude-standard"], capture_output=True, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if p.returncode != 0:
+            return None
+        return {x for x in p.stdout.decode("utf-8", "replace").split("\0") if x}
+
     def test_no_stale_next_or_roadmap_references_anywhere_in_the_repo(self):
         stale = []
+        own = self._repo_files()
         for dirpath, dirs, files in os.walk(REPO):
             dirs[:] = [d for d in dirs if d not in self.SKIP_DIRS
                        and not (d == "superpowers" and os.path.basename(dirpath) == "docs")
                        # other checkouts of this repo (git worktrees), not this one
-                       and not (d == "worktrees" and os.path.basename(dirpath) == ".claude")]
+                       and not (d == "worktrees" and os.path.basename(dirpath) == ".claude")
+                       and not (d == ".worktrees" and dirpath == REPO)]
             for f in files:
                 if f in self.SKIP_FILES or not f.endswith((".md", ".py", ".json", ".sh",
                                                            ".yml", ".yaml", ".toml")):
                     continue
                 path = os.path.join(dirpath, f)
                 rel = os.path.relpath(path, REPO).replace(os.sep, "/")
-                if rel in self.RETIREMENT_NOTES:
+                if rel in self.RETIREMENT_NOTES or (own is not None and rel not in own):
                     continue
                 with open(path, encoding="utf-8", errors="replace") as fh:
                     if self.STALE.search(fh.read()):
