@@ -853,9 +853,10 @@ def statement_cli(label, home):
 def tex_statement(subject, runner=None):
     """``(is_tex, rec, why)`` for ``subject`` (#176). ``is_tex``: its namespace's rule set
     is ``paper``, so its proof lives in the tex and no proof attempt file records it.
-    ``rec``: ``{file, lines, proof_lines, statement, proof}`` as the Author plugin's
-    ``statement.py`` reads them now (``proof_lines`` None and ``proof`` '' when no proof
-    environment follows the statement), or None with ``why``.
+    ``rec``: ``{file, lines, proof_file, proof_lines, statement, proof}`` as the Author
+    plugin's ``statement.py`` reads them now (the proof that follows the statement, or one
+    elsewhere that names it; ``proof_lines`` None and ``proof`` '' when there is none), or
+    None with ``why``.
     ``runner(label, home)`` replaces :func:`statement_cli`."""
     ns, name = split_subject(subject)
     home, rules = _namespace_home(ns)
@@ -875,6 +876,7 @@ def tex_statement(subject, runner=None):
     r = found[0]
     proof = r.get("proof") or {}
     return True, {"file": r.get("file") or "", "lines": r.get("lines") or [],
+                  "proof_file": proof.get("file") or r.get("file") or "",
                   "proof_lines": proof.get("lines") or None,
                   "statement": r.get("text") or "", "proof": proof.get("text") or ""}, ""
 
@@ -884,9 +886,11 @@ def _snapshot_id(rec, h):
     H)``, the pointer a brief and a repair ask can give."""
     lines = rec.get("lines") or ["?", "?"]
     pl = rec.get("proof_lines")
+    pf = rec.get("proof_file") or ""
+    where = "proof %s lines" % pf if pf and pf != rec.get("file") else "proof lines"
     return "%s lines %s-%s, %s (proof hash %s)" % (
         rec.get("file") or "?", lines[0], lines[-1],
-        "proof lines %s-%s" % (pl[0], pl[-1]) if pl else "no proof environment follows", h)
+        "%s %s-%s" % (where, pl[0], pl[-1]) if pl else "no proof environment follows", h)
 
 
 def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
@@ -950,7 +954,8 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
                 "taken": (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M"),
                 "attested": str(attest or "").strip() if landed else "",
                 "statement_hash": registry_statement(subject)[1] or "",
-                "file": rec["file"], "lines": rec["lines"], "proof_lines": rec["proof_lines"],
+                "file": rec["file"], "lines": rec["lines"], "proof_file": rec["proof_file"],
+                "proof_lines": rec["proof_lines"],
                 "proof_hash": h, "attempt": out["current"],
                 "statement": rec["statement"], "proof": rec["proof"]}
         os.makedirs(d, exist_ok=True)

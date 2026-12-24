@@ -969,6 +969,16 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(out["has_proof"])
         self.assertIn("no proof environment", out["reason"])
 
+    def test_a_proof_given_elsewhere_is_the_one_recorded(self):
+        self.sb.write("paperhome/sections/b.tex",
+                      "\\begin{proof}[Proof of \\cref{lem:bare}]\nIt is lit.\n\\end{proof}\n")
+        code, out, err = self.run_cli("snapshot", "paper:lem:bare", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["has_proof"], out)
+        self.assertIn("proof sections/b.tex lines 1-3", out["reviewed"])
+        with open(out["written"], encoding="utf-8") as fh:
+            self.assertIn("It is lit.", json.load(fh)["proof"])
+
     def test_a_missing_label_writes_nothing(self):
         code, out, err = self.run_cli("snapshot", "paper:lem:nowhere", self.PASS)
         self.assertEqual(code, 0, err)

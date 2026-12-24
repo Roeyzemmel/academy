@@ -8,7 +8,8 @@ ledger of 2026-10-31..11-08 has nine whole-file reads of a 1,000-line section re
 An agent that works on one statement does not need the file: this prints the statement's
 environment (from ``\\begin{<env>}`` to ``\\end{<env>}`` around ``\\label{<label>}``,
 found as ``pinned.py`` finds it) with its file and line range, with ``--proof`` the
-``proof`` (or ``sketch``) environment that follows it, and with ``--context N`` the N
+``proof`` (or ``sketch``) environment that follows it (when none does, a
+``\\begin{proof}[Proof of \\cref{<label>}]`` elsewhere, with its own file, #176), and with ``--context N`` the N
 lines before and after. Edit with the Edit tool on that text; to read more of the file,
 Read it with ``offset`` and ``limit`` from the line numbers given here.
 
@@ -137,6 +138,55 @@ def included_files(home, cfg):
     return seen
 
 
+RE_PROOF_OPT = re.compile(r"\\begin\{proof\}\s*\[")
+RE_REF = re.compile(r"\\(?:[cC]ref|ref|autoref)\*?\{([^}]*)\}")
+
+
+def _env_end(text, start, env):
+    """The end of the ``env`` environment that begins at ``start`` (nesting counted), or
+    None."""
+    depth = 0
+    for b in pinned.RE_BEGIN_END.finditer(text, start):
+        if b.group(2) != env:
+            continue
+        depth += 1 if b.group(1) == "begin" else -1
+        if depth == 0:
+            return b.end()
+    return None
+
+
+def remote_proof(home, cfg, label):
+    """The proof given elsewhere for ``label`` (#176: a theorem stated in the introduction
+    and proved later): the first ``\\begin{proof}[...]`` of the paper's tex, in file order,
+    whose optional argument references ``label`` (``[Proof of \\cref{label}]``), outside
+    comments and in a file the paper inputs; ``{file, lines, text}`` or None."""
+    inc = included_files(home, cfg)
+    for path in pinned.tex_files(home, cfg):
+        rel = os.path.relpath(path, home).replace("\\", "/")
+        if inc is not None and rel not in inc:
+            continue
+        try:
+            text = _read(path)
+        except OSError:
+            continue
+        live = pinned.live_text(text)
+        for m in RE_PROOF_OPT.finditer(live):
+            depth, i = 0, m.end()
+            while i < len(live) and not (live[i] == "]" and depth == 0):
+                depth += {"{": 1, "}": -1}.get(live[i], 0)
+                i += 1
+            refs = [x.strip() for r in RE_REF.finditer(live, m.end(), i)
+                    for x in r.group(1).split(",")]
+            if label not in refs:
+                continue
+            end = _env_end(text, m.start(), "proof")
+            if end is None:
+                continue
+            return {"file": rel, "lines": [_line(text, m.start()), _line(text, end - 1)],
+                    "text": text[m.start():end]}
+    return None
+
+
 NOT_INPUT = "this file is not \\input by the paper's main file: not part of the paper as built"
 
 
@@ -167,6 +217,10 @@ def find(home, cfg, label, proof=False, context=0):
                 out["proof"] = {"lines": [_line(text, ps[0]), _line(text, ps[1] - 1)],
                                 "text": text[ps[0]:ps[1]]}
                 last = out["proof"]["lines"][1]
+            else:
+                rp = remote_proof(home, cfg, label)     # its own file: not the context's
+                if rp:
+                    out["proof"] = rp
         if context > 0:
             rows = text.split("\n")
             a = out["lines"][0]
@@ -227,7 +281,9 @@ def render(rec):
         parts += ["--- %d line(s) before" % (rec["before"].count("\n") + 1), rec["before"]]
     parts += ["--- statement", rec["text"]]
     if rec.get("proof"):
-        parts += ["--- proof  lines %d-%d" % tuple(rec["proof"]["lines"]), rec["proof"]["text"]]
+        where = ("%s " % rec["proof"]["file"]) if rec["proof"].get("file") else ""
+        parts += ["--- proof  %slines %d-%d" % ((where,) + tuple(rec["proof"]["lines"])),
+                  rec["proof"]["text"]]
     if rec.get("after"):
         parts += ["--- %d line(s) after" % (rec["after"].count("\n") + 1), rec["after"]]
     return "\n".join(parts)
@@ -248,12 +304,13 @@ def render_outline(o):
 
 
 def where_line(rec):
-    """``<label>: <file> lines A-B, proof lines C-D`` (``no proof environment follows``
-    when there is none)."""
+    """``<label>: <file> lines A-B, proof lines C-D`` (``proof <file> lines C-D`` for a
+    proof given elsewhere, ``no proof environment follows`` when there is none)."""
     proof = rec.get("proof")
     return "%s: %s lines %d-%d, %s" % (
         rec["label"], rec["file"], rec["lines"][0], rec["lines"][1],
-        "proof lines %d-%d" % tuple(proof["lines"]) if proof
+        ("proof %s lines %d-%d" % ((proof["file"],) + tuple(proof["lines"]))
+         if proof.get("file") else "proof lines %d-%d" % tuple(proof["lines"])) if proof
         else "no proof environment follows")
 
 

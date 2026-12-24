@@ -83,6 +83,26 @@ class Statement(unittest.TestCase):
         rec = st.find(self.home, {}, "prop:free", proof=True)
         self.assertNotIn("proof", rec)
 
+    def test_a_proof_elsewhere_that_names_the_statement_is_its_proof(self):
+        """#176: a theorem stated in the introduction and proved in a later section
+        (\\begin{proof}[Proof of \\cref{thm:x}]): that proof, with its own file."""
+        with open(os.path.join(self.home, "sections", "a-unread.tex"), "w", newline="") as fh:
+            fh.write("\\begin{proof}[Proof of \\cref{prop:free}] not in the paper \\end{proof}\n")
+        with open(os.path.join(self.home, "main.tex"), "w") as fh:
+            fh.write("\\input{sections/flat}\n\\input{sections/later}\n")
+        with open(os.path.join(self.home, "sections", "later.tex"), "w", newline="") as fh:
+            fh.write("\\section{Later}\n% \\begin{proof}[Proof of \\cref{prop:free}] old \\end{proof}\n"
+                     "\\begin{proof}[Proof of \\cref{lem:other,prop:free}]\nIt is free.\n"
+                     "\\begin{proof} inner \\end{proof}\n\\end{proof}\n")
+        rec = st.find(self.home, {}, "prop:free", proof=True)
+        self.assertEqual(("sections/later.tex", [3, 6]), (rec["proof"]["file"], rec["proof"]["lines"]))
+        self.assertTrue(rec["proof"]["text"].startswith("\\begin{proof}[Proof of"))
+        self.assertTrue(rec["proof"]["text"].endswith("inner \\end{proof}\n\\end{proof}"))
+        self.assertEqual("prop:free: sections/flat.tex lines 17-19, proof sections/later.tex lines 3-6",
+                         st.where_line(rec))
+        # an adjacent proof is still the statement's own, with no file of its own
+        self.assertNotIn("file", st.find(self.home, {}, "lem:lift", proof=True)["proof"])
+
     def test_a_proof_in_its_own_wrapper_is_found(self):
         """#113: the statement and its proof each wrapped (\\end{lem} \\end{sketch}
         \\end{added} | \\begin{added} \\begin{sketch} \\begin{proof}); a sketch with no
