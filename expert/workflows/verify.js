@@ -427,6 +427,15 @@ const SNAP = (() => {
   notes.push(`the snapshot output is no JSON object (${JSON.stringify(t.slice(0, 160))}): the tex proof run A reviews is not on record`)
   return null
 })()
+// a paper statement's pass with no snapshot cannot check a dependency amendment later: stop
+// before run A (review of 5c3007a), rather than spend a review that may end parked
+if (MODE === 'blind' && !SNAP && /^paper:/.test(A.claim)) {
+  const why = `the prepare stage returned no snapshot of ${A.claim} (the output of \`reviews.py snapshot ${A.claim} ${prep.pass}\`, a JSON object, #176): without it the proof run A reviews is not on record`
+  notes.push('ANOMALY: ' + why)
+  log('pass not started: ' + why)
+  return { claim: A.claim, outcome: 'not-started', pass: prep.pass, notes,
+    reason: why + '; rerun the ticket (the open pass is resumed, nothing landed in it)' }
+}
 const TEX = !!(SNAP && SNAP.tex)
 // the record: a snapshot with a proof in it (one without cannot show an amended proof)
 const TEX_REC = TEX && SNAP.has_proof && String(SNAP.reviewed_hash || '').trim() ? String(SNAP.reviewed || '').trim() : ''
@@ -637,7 +646,8 @@ function amendmentIn(deps) {
   }
   if (am.request && !open && missing.length) why.push(`the declared inputs of ${A.claim} lack ${missing.join(', ')} (namespace and pinpoint as suggested)`)
   const done = !!am.request && !open && !why.length
-  return { done, missing, open, why, request: am.request || '', status, attempt, unrecorded: !rec || NO_ATTEMPT.test(rec) }
+  const texUnchanged = !!am.request && !open && TEX && !!rec && !SNAP.changed && SNAP.current_hash === SNAP.reviewed_hash
+  return { done, missing, open, why, request: am.request || '', status, attempt, unrecorded: !rec || NO_ATTEMPT.test(rec), texUnchanged }
 }
 async function requestAmendment(deps, st) {
   const T = ticket === 'none' ? '' : ticket
@@ -647,7 +657,7 @@ async function requestAmendment(deps, st) {
   // be recognised as the amendment: a fresh pass after the dependencies are added (its run A
   // reviews the amended proof); for a tex proof not yet repaired, also the human's word that
   // it is unchanged since run A, which records it
-  const attest = `reviews.py snapshot ${A.claim} ${prep.pass} --attest "<the human's words>"`
+  const attest = `reviews.py snapshot ${A.claim} ${prep.pass} --attest <the human's words>`
   const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies added to the proof, then a new verify ticket)`
   const canAttest = TEX && !!String(SNAP.current_hash || '').trim() && !!SNAP.has_proof   // the proof reads now
   const how = !st.open && !st.request && !reviewed
@@ -663,7 +673,9 @@ async function requestAmendment(deps, st) {
     : st.request
       ? [`The repair ${st.request} ended (${st.status}) without the amendment: ${st.why.join('; ')}. File nothing. ` +
          (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "the repair ${st.request} ended (${st.status}) without the amendment of ${A.claim} (${st.why.join('; ')}): the human decides (` +
-              (st.unrecorded ? fresh : `another repair${TEX ? ' (the amendment counts once the tex proof cites them)' : ''}, or a fresh pass`) + ')".'
+              (st.unrecorded ? fresh
+                : (st.texUnchanged ? `wait for the Author to land the amended proof, then rerun ${T} (the pass resumes); ` : '') +
+                  `another repair${TEX ? ' (the amendment counts once the tex proof cites them)' : ''}, or a fresh pass`) + ')".'
             : 'There is no verify ticket to block.')]
       : [`File one repair with tickets_create: kind prove, to the Researcher instance that owns the namespace of ${A.claim} ` +
          `(for a claim of another namespace, paper: or lab:, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist), ` +
@@ -864,13 +876,14 @@ async function fileSettled(st) {
   if (decl.length || repairNotes.length) {
     if (!to.instance) notes.push(`no declaration repair filed${decl.length ? ' for ' + decl.join(', ') : ''}: no Researcher to ask (${to.why}); the record and the packet name it as an open item`)
     else {
-      const reviewed = String((prep.amendment || {}).attempt || '').trim()
+      const reviewed = TEX ? TEX_REC : String((prep.amendment || {}).attempt || '').trim()
       asks.push(`One declaration repair with tickets_create: kind prove, to ${to.instance} (${to.why}; reviews.py researcher-for), refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
         `title "Repair: declare dependencies of ${A.claim}"; ask (mode repair, researcher prove.js): ` +
         (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
         (repairNotes.length ? `and in the proof: ${repairNotes.map(noteText).join('; ')}; ` : '') +
-        'change nothing else, not the statement; write the amended proof as a new attempt. ' +
-        (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with the new attempt's path. ` : '') +
+        'change nothing else, not the statement; ' +
+        (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+        (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
         'deliverable: the amended proof attempt and the record\'s depends_on. The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
     }
   }

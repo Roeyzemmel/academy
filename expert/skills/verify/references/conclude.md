@@ -262,11 +262,15 @@ amendment is asked for.
   statement and the proof that follows it, with the proof's hash, as `<pass>/attempt.json`
   (kept on a resumed pass); its `reviewed` pointer is the attempt the repair ask and the
   block note name, and on the rerun its `changed` says whether the tex proof was amended.
-  The repair asks for the tex proof amended (the Author lands it), not a new attempt file.
+  The snapshot is rewritten on a rerun until a run lands, then kept; only an open pass
+  takes one. A `paper:` claim whose prepare stage returns no snapshot stops before run A
+  (an anomaly). The repair asks for the tex proof amended (the Author lands it), not a new
+  attempt file; a repair delivered before the tex proof is amended leaves the human to wait
+  for the Author to land it and rerun (the pass resumes), or another repair, or a fresh pass.
   A pass where a run landed before any snapshot (opened before #176) has nothing on
   record: the human is offered only what can succeed, never a repair that no rerun could
   recognise: if the proof is unchanged since run A, the human's word recorded with
-  `reviews.py snapshot <id> <pass> --attest "<their words>"` and a rerun; else (and once a
+  `reviews.py snapshot <id> <pass> --attest <their words>` and a rerun; else (and once a
   repair has touched the proof) a fresh pass, after `reviews.py abandon`, on the proof with
   the dependencies added.
 - **The rerun.** The pass resumes (A tabled, not relaunched). The amendment counts only
