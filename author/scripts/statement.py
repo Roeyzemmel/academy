@@ -168,7 +168,6 @@ def included_files(home, cfg):
 
 
 RE_PROOF_OPT = re.compile(r"\\begin\{proof\}\s*\[")
-RE_REF = re.compile(r"\\(?:[cC]ref|ref|autoref)\*?\{([^}]*)\}")
 
 
 def _env_end(text, start, env):
@@ -184,12 +183,19 @@ def _env_end(text, start, env):
     return None
 
 
+#: a proof title that names what it proves: "Proof of \\cref{<labels>}" at its start
+RE_PROOF_OF = re.compile(r"\s*Proof[\s~]+of[\s~]+\\(?:[cC]ref|ref|autoref)\*?\{([^}]*)\}")
+
+
 def remote_proof(home, cfg, label):
     """The proof given elsewhere for ``label`` (#176: a theorem stated in the introduction
-    and proved later): the first ``\\begin{proof}[...]`` of the paper's tex, in file order,
-    whose optional argument references ``label`` (``[Proof of \\cref{label}]``), outside
-    comments and in a file the paper inputs; ``{file, lines, text}`` or None."""
+    and proved later): a ``\\begin{proof}[Proof of \\cref{label}]`` of the paper's tex,
+    outside comments and in a file the paper inputs, whose title begins "Proof of" with a
+    reference naming ``label``. A title that only cites it later, a sketch or a second
+    proof is not its proof. The first whose reference is ``label`` alone wins, else the
+    first naming it among others; ``{file, lines, text}`` or None."""
     inc = included_files(home, cfg)
+    shared = None
     for path in pinned.tex_files(home, cfg):
         rel = os.path.relpath(path, home).replace("\\", "/")
         if inc is not None and rel not in inc:
@@ -200,20 +206,19 @@ def remote_proof(home, cfg, label):
             continue
         live = pinned.live_text(text)
         for m in RE_PROOF_OPT.finditer(live):
-            depth, i = 0, m.end()
-            while i < len(live) and not (live[i] == "]" and depth == 0):
-                depth += {"{": 1, "}": -1}.get(live[i], 0)
-                i += 1
-            refs = [x.strip() for r in RE_REF.finditer(live, m.end(), i)
-                    for x in r.group(1).split(",")]
-            if label not in refs:
+            t = RE_PROOF_OF.match(live, m.end())
+            labels = [x.strip() for x in t.group(1).split(",")] if t else []
+            if label not in labels:
                 continue
             end = _env_end(text, m.start(), "proof")
             if end is None:
                 continue
-            return {"file": rel, "lines": [_line(text, m.start()), _line(text, end - 1)],
-                    "text": text[m.start():end]}
-    return None
+            rec = {"file": rel, "lines": [_line(text, m.start()), _line(text, end - 1)],
+                   "text": text[m.start():end]}
+            if labels == [label]:
+                return rec
+            shared = shared or rec
+    return shared
 
 
 NOT_INPUT = "this file is not \\input by the paper's main file: not part of the paper as built"
