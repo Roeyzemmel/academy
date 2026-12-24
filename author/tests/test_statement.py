@@ -103,6 +103,24 @@ class Statement(unittest.TestCase):
         # an adjacent proof is still the statement's own, with no file of its own
         self.assertNotIn("file", st.find(self.home, {}, "lem:lift", proof=True)["proof"])
 
+    def test_a_margin_note_between_statement_and_proof_is_skipped(self):
+        """#176 (T-2593, lem:marked-point-chart): a note macro after \\end{lem} hid the proof."""
+        text = ("\\begin{lem}\\label{lem:n} N.\\end{lem}\n\\Claude[check]{T-1 (b2): a {nested} note}\n"
+                "\\Ada{why?}\n\\begin{proof} P. \\end{proof}\n")
+        end = text.index("\\end{lem}") + len("\\end{lem}")
+        start, stop = st.proof_span(text, end, notes=("Claude", "Ada"))
+        self.assertEqual(text[start:stop], "\\begin{proof} P. \\end{proof}")
+        self.assertIsNone(st.proof_span(text, end))                  # no note macros named
+        prose = text.replace("\\Ada{why?}", "Then a sentence.")
+        self.assertIsNone(st.proof_span(prose, end, notes=("Claude", "Ada")))
+        self.assertEqual(("Claude", "cl", "Ada"),
+                         st.note_macros({"author": {"noteMacros": {"machine": ["\\Claude", "\\cl"],
+                                                                   "human": ["\\Ada"]}}}))
+        self.assertEqual(("Claude", "cl"), st.note_macros({}))
+        with open(os.path.join(self.home, "sections", "flat.tex"), "w", newline="") as fh:
+            fh.write(text.replace("\\Ada{why?}\n", ""))
+        self.assertIn("proof", st.find(self.home, {}, "lem:n", proof=True))   # the default \Claude
+
     def test_a_proof_in_its_own_wrapper_is_found(self):
         """#113: the statement and its proof each wrapped (\\end{lem} \\end{sketch}
         \\end{added} | \\begin{added} \\begin{sketch} \\begin{proof}); a sketch with no

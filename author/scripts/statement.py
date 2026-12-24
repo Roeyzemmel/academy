@@ -33,6 +33,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import _author as au  # noqa: E402
+import machine_notes  # noqa: E402
 import pinned  # noqa: E402
 
 RE_LABEL = re.compile(r"\\label\{([^}]+)\}")
@@ -68,15 +69,43 @@ def wrappers(cfg):
     return tuple(sorted(envs | set(DEFAULT_WRAPPERS)))
 
 
-def proof_span(text, end, wrap=DEFAULT_WRAPPERS):
+def note_macros(cfg):
+    """The bare names of the home's margin-note macros (``author.noteMacros``: machine,
+    human and coauthors; the machine defaults when none is named)."""
+    nm = ((cfg or {}).get("author") or {}).get("noteMacros")
+    names = list(machine_notes.machine_macros(cfg))
+    for v in (nm.values() if isinstance(nm, dict) else ()):
+        names += [str(m).strip().lstrip("\\") for m in (v if isinstance(v, list) else ())]
+    return tuple(dict.fromkeys(n for n in names if n))
+
+
+def _note_end(text, pos, notes):
+    """The end of the margin note (``\\<macro>[kind]{...}``, one of ``notes``) that begins
+    at ``pos``, or None."""
+    for name in sorted(notes, key=len, reverse=True):
+        m = re.compile(r"\\%s(?![A-Za-z@])[ \t]*(?:\[[^\]\n]*\][ \t]*)?(?=\{)"
+                       % re.escape(name)).match(text, pos)
+        if m:
+            e = machine_notes._match_braces(text, m.end())
+            return e if e > 0 else None
+    return None
+
+
+def proof_span(text, end, wrap=DEFAULT_WRAPPERS, notes=()):
     """``(start, end)`` of the proof or sketch environment that follows position ``end``,
     or None. Between them only blank lines, comments and the colour or provenance wrappers'
     own ``\\end{...}`` / ``\\begin{...}`` lines (#113: ``\\end{lem} \\end{sketch}
-    \\begin{sketch} \\begin{proof}``, each wrapped on its own). A ``sketch`` wrapper
-    followed by a ``proof`` wraps it; one followed by anything else is the proof itself."""
+    \\begin{sketch} \\begin{proof}``, each wrapped on its own), and margin notes, the
+    macros ``notes`` names (#176: ``\\end{lem} \\Claude[check]{...} \\begin{proof}``). A
+    ``sketch`` wrapper followed by a ``proof`` wraps it; one followed by anything else is the
+    proof itself."""
     pos, sketch_at, closed = end, None, False
     while True:
         pos = RE_GAP.match(text, pos).end()
+        ne = _note_end(text, pos, notes) if notes else None
+        if ne:
+            pos = ne
+            continue
         m = RE_ENV_AT.match(text, pos)
         if not m:
             break
@@ -212,7 +241,7 @@ def find(home, cfg, label, proof=False, context=0):
             out["note"] = NOT_INPUT
         last = out["lines"][1]
         if proof:
-            ps = proof_span(text, span[1], wrappers(cfg))
+            ps = proof_span(text, span[1], wrappers(cfg), note_macros(cfg))
             if ps:
                 out["proof"] = {"lines": [_line(text, ps[0]), _line(text, ps[1] - 1)],
                                 "text": text[ps[0]:ps[1]]}
@@ -258,7 +287,7 @@ def outline(home, cfg, path):
         seen.add(span[0])
         b = pinned.RE_BEGIN_END.match(text, span[0])
         first = RE_LABEL.search(live, span[0], span[1])
-        ps = proof_span(text, span[1], wrappers(cfg))
+        ps = proof_span(text, span[1], wrappers(cfg), note_macros(cfg))
         rows.append({"lines": [_line(text, span[0]), _line(text, span[1] - 1)],
                      "kind": b.group(2) if b else "", "label": first.group(1),
                      "proof": [_line(text, ps[0]), _line(text, ps[1] - 1)] if ps else None})
