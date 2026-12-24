@@ -950,7 +950,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue(out["has_proof"])        # one follows the statement now
         self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
         code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest",
-                                      "Roey, 2026-12-24: the proof is unchanged since run A")
+                                      "Ada, 2026-12-24: the proof is unchanged since run A")
         self.assertEqual(code, 0, err)
         self.assertTrue(out["written"], out)
         self.assertIn("unchanged since run A", out["attested"])
