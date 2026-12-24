@@ -898,9 +898,17 @@ class SnapshotTests(unittest.TestCase):
         self.addCleanup(self.sb.close)
         self.tex = self.sb.write("paperhome/sections/a.tex", TEX)
         self.pdir = os.path.join(self.sb.lib, "reviews", "paper", "lem-x", self.PASS)
+        for slug in ("paper/lem-x", "paper/lem-bare", "paper/lem-nowhere", "nb/LEM-20"):
+            self.sb.write("papers/reviews/%s/.open/%s" % (slug, self.PASS),
+                          "ticket: T-0900\nopened: 2026-12-24 10:00\n")     # as new-pass notes it
 
     def run_cli(self, *args):
         return fixtures.run_script("reviews.py", args=list(args) + ["--home", self.sb.lib])
+
+    def land_a(self):
+        os.makedirs(self.pdir, exist_ok=True)
+        with open(os.path.join(self.pdir, "A.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nrun: A\nverdict: CONFIRMED\n---\n")
 
     def test_a_tex_statement_is_snapshot_once_and_a_changed_proof_is_seen(self):
         import decision_table as dt
@@ -924,7 +932,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("Every point is illuminated.", snap["statement"])
         self.assertIn("By compactness.", snap["proof"])
         self.assertEqual(snap["proof_hash"], out["reviewed_hash"])
-        # the repair amends the proof: a rerun keeps the snapshot and says it changed
+        # run A lands; the repair amends the proof: a rerun keeps the snapshot, says it changed
+        self.land_a()
         with open(self.tex, "w", encoding="utf-8") as fh:
             fh.write(TEX.replace("By compactness.", "By compactness and \\cref{lem:lift}."))
         code, again, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
@@ -936,16 +945,65 @@ class SnapshotTests(unittest.TestCase):
         with open(out["written"], encoding="utf-8") as fh:
             self.assertIn("By compactness.", json.load(fh)["proof"])    # never rewritten
 
+    def test_before_any_run_lands_a_rerun_refreshes_the_snapshot(self):
+        """Review 4: run A lost, the tex edited, the pass rerun: A will review the new text."""
+        _c, out, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        with open(self.tex, "w", encoding="utf-8") as fh:
+            fh.write(TEX.replace("By compactness.", "By compactness and more."))
+        code, again, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(again["kept"])
+        self.assertEqual(again["written"], out["written"])
+        self.assertNotEqual(again["reviewed_hash"], out["reviewed_hash"])
+        self.assertEqual(again["reviewed_hash"], again["current_hash"])
+        self.assertFalse(again["changed"])
+        with open(again["written"], encoding="utf-8") as fh:
+            self.assertIn("and more.", json.load(fh)["proof"])
+
+    def test_changed_is_read_from_the_stored_proof_text(self):
+        """Review 7: the stored text is re-hashed, not its stored hash trusted."""
+        _c, out, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.land_a()
+        with open(out["written"], encoding="utf-8") as fh:
+            snap = json.load(fh)
+        snap["proof"] = snap["proof"].replace("compactness", "something else")
+        with open(out["written"], "w", encoding="utf-8") as fh:
+            json.dump(snap, fh)
+        _c, again, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertTrue(again["kept"])
+        self.assertTrue(again["changed"])
+        self.assertNotEqual(again["reviewed_hash"], again["current_hash"])
+
+    def test_only_an_open_pass_takes_a_snapshot(self):
+        """Review 5: a mistyped pass, or a concluded one, is refused (no phantom pass)."""
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", "2026-12-24-T-0901")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no open pass", err)
+        self.assertFalse(os.path.exists(os.path.join(self.sb.lib, "reviews", "paper", "lem-x",
+                                                     "2026-12-24-T-0901")))
+        self.land_a()
+        with open(os.path.join(self.pdir, "decision.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\n---\n")
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest", "Ada: yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no open pass", err)
+        self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
+
+    def test_a_blank_attestation_is_none(self):
+        self.land_a()
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest", "  ")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out["written"], out["attested"]), ("", ""))
+
     def test_a_pass_where_a_run_landed_first_records_nothing_unless_attested(self):
-        os.makedirs(self.pdir)
-        with open(os.path.join(self.pdir, "A.md"), "w", encoding="utf-8") as fh:
-            fh.write("---\nrun: A\nverdict: CONFIRMED\n---\n")
+        self.land_a()
         code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
         self.assertEqual(code, 0, err)
         self.assertTrue(out["tex"])
         self.assertEqual((out["written"], out["reviewed"]), ("", ""))
         self.assertIn("not on record", out["reason"])
         self.assertIn("--attest", out["reason"])
+        self.assertNotIn('"', out["reason"])           # the nit: no quotes to nest in a reason
         self.assertTrue(out["current_hash"])
         self.assertTrue(out["has_proof"])        # one follows the statement now
         self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
@@ -992,7 +1050,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertFalse(out["tex"])
         self.assertEqual(out["written"], "")
         self.assertIn("attempt file", out["reason"])
-        self.assertFalse(os.path.exists(os.path.join(self.sb.lib, "reviews", "nb")))
+        self.assertFalse(os.path.exists(os.path.join(self.sb.lib, "reviews", "nb", "LEM-20",
+                                                     self.PASS, "attempt.json")))
 
 
 if __name__ == "__main__":

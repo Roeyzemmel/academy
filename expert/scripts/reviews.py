@@ -92,7 +92,8 @@ recorded (``reviewed``) beside the same read now (``current``) and whether the p
 hash ``changed``: a dependency amendment counts only when it did. A pass where a run
 landed before any snapshot (opened before #176) records nothing, since the proof it
 reviewed is not on record, unless ``--attest`` gives the human's words that the proof is
-unchanged since run A. Any other subject writes nothing.
+unchanged since run A. Until a run lands, a rerun rewrites the snapshot (a lost run A);
+only an open pass takes one. Any other subject writes nothing.
 
 **A renamed record** (T-0476, the human's decision of 2026-10-17: a label rename is a
 rewording, given one reword run). The record's id is its label, so a rename makes a new
@@ -899,14 +900,22 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
     the proof changed since. Returns ``{"tex", "written", "kept", "attested",
     "has_proof", "reviewed", "reviewed_hash", "current", "current_hash", "changed",
     "reason"}`` (no texts: they stay in the file; ``has_proof``: the snapshot holds a
-    proof, or with none on record, one follows the statement now). ``reviewed`` is the snapshot's pointer
-    (``_snapshot_id``), ``current`` the same read now; ``changed`` is true when both
-    proof hashes are known and differ. Written only at the pass's start: once a run has
-    landed in the pass with no snapshot (a pass opened before #176) the proof it reviewed
-    is not on record, and nothing is written unless ``attest`` (the human's words that the
-    proof is unchanged since run A) is given. A snapshot on record is never rewritten.
-    A subject that is not a tex statement (a notebook or lab claim, whose attempt file
-    the prepare stage reports) writes nothing."""
+    proof, or with none on record, one follows the statement now). ``reviewed`` is the
+    snapshot's pointer (``_snapshot_id``), ``current`` the same read now; ``changed`` is
+    true when the stored proof text, hashed now, differs from the proof now.
+
+    Raises Refused unless ``pass_name`` is an open pass of ``subject`` (``new-pass``
+    opened it; no decision.md or abandoned.md). Until a run lands the snapshot is
+    (re)written on every call, so a rerun after a lost run A records what the next A
+    reviews; once one has landed it is kept and never rewritten. A pass where a run landed
+    before any snapshot (opened before #176) has the proof it reviewed off record, and
+    nothing is written unless ``attest`` (the human's words that the proof is unchanged
+    since run A) is given. A subject that is not a tex statement (a notebook or lab claim,
+    whose attempt file the prepare stage reports) writes nothing."""
+    attest = str(attest or "").strip()
+    if pass_name not in open_passes(home, subject):
+        raise Refused("%s has no open pass %r (new-pass opens one; a concluded or "
+                      "abandoned pass takes no snapshot)" % (subject, pass_name))
     out = {"tex": False, "written": "", "kept": False, "attested": "", "has_proof": False,
            "reviewed": "", "reviewed_hash": "", "current": "", "current_hash": "",
            "changed": False, "reason": ""}
@@ -923,8 +932,11 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
         out["has_proof"] = bool(rec["proof_lines"])     # the snapshot's, once there is one
     d = pass_dir(home, subject, pass_name)
     path = os.path.join(d, SNAPSHOT_FILE)
+    landed = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else ())
+                    if RE_RUN_FILE.match(f))
     reasons = []
-    if os.path.isfile(path):
+    snap = None
+    if os.path.isfile(path) and (landed or rec is None):
         try:
             with open(path, encoding="utf-8") as fh:
                 snap = json.load(fh)
@@ -938,25 +950,22 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
     elif rec is None:
         out["reason"] = "%s: no %s" % (why, SNAPSHOT_FILE)
         return out
+    elif landed and not attest:
+        out["reason"] = (
+            "run(s) %s landed in the pass %s before any snapshot (a pass opened before "
+            "#176): the proof run A reviewed is not on record, and a snapshot taken now "
+            "may not be it; only the human's word that the proof is unchanged since run A "
+            "records it (reviews.py snapshot %s %s --attest <their words>), else a fresh "
+            "pass" % (", ".join(landed), pass_name, subject, pass_name))
+        return out
     else:
-        landed = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else ())
-                        if RE_RUN_FILE.match(f))
-        if landed and not attest:
-            out["reason"] = (
-                "run(s) %s landed in the pass %s before any snapshot (a pass opened before "
-                "#176): the proof run A reviewed is not on record, and a snapshot taken now "
-                "may not be it; only the human's word that the proof is unchanged since run "
-                "A records it (`reviews.py snapshot %s %s --attest \"<their words>\"`), "
-                "else a fresh pass" % (", ".join(landed), pass_name, subject, pass_name))
-            return out
-        h = out["current_hash"]
         snap = {"subject": subject, "pass": pass_name,
                 "taken": (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M"),
-                "attested": str(attest or "").strip() if landed else "",
+                "attested": attest if landed else "",
                 "statement_hash": registry_statement(subject)[1] or "",
                 "file": rec["file"], "lines": rec["lines"], "proof_file": rec["proof_file"],
                 "proof_lines": rec["proof_lines"],
-                "proof_hash": h, "attempt": out["current"],
+                "proof_hash": out["current_hash"], "attempt": out["current"],
                 "statement": rec["statement"], "proof": rec["proof"]}
         os.makedirs(d, exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
@@ -966,7 +975,9 @@ def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
     out["attested"] = str(snap.get("attested") or "")
     out["has_proof"] = bool(snap.get("proof_lines"))
     out["reviewed"] = str(snap.get("attempt") or "")
-    out["reviewed_hash"] = str(snap.get("proof_hash") or "")
+    # the stored text, hashed now: what run A was given, whatever hash was stored with it
+    out["reviewed_hash"] = (statement_hash(snap["proof"]) if isinstance(snap.get("proof"), str)
+                            else str(snap.get("proof_hash") or ""))
     out["changed"] = bool(out["reviewed_hash"] and out["current_hash"]
                           and out["reviewed_hash"] != out["current_hash"])
     if not out["has_proof"]:
@@ -1198,8 +1209,12 @@ def main(argv=None):
             sys.stderr.write("reviews: refused: %r is not a namespaced id (ns:id)\n"
                              % args.subject)
             return 1
-        print(json.dumps(pass_snapshot(home, args.subject, args.pass_name, args.attest),
-                         indent=2, ensure_ascii=False))
+        try:
+            res = pass_snapshot(home, args.subject, args.pass_name, args.attest)
+        except Refused as exc:
+            sys.stderr.write("reviews: refused: %s\n" % exc)
+            return 1
+        print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "abandon":
         try:
