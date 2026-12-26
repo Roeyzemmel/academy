@@ -275,6 +275,10 @@ amendment is asked for.
   (an anomaly). The repair asks for the tex proof amended (the Author lands it), not a new
   attempt file; a repair delivered before the tex proof is amended leaves the human to wait
   for the Author to land it and rerun (the pass resumes), or another repair, or a fresh pass.
+  A statement with no proof environment (a definition whose check lives in its text, #164)
+  has no proof to amend: citing the inputs in it rewords the statement, and declaring them in
+  `depends_on` alone is no amendment (below). No repair is filed; the ticket is blocked on
+  the human, who is offered a fresh pass once the dependencies are in.
   A pass where a run landed before any snapshot (opened before #176) has nothing on
   record: the human is offered only what can succeed, never a repair that no rerun could
   recognise: if the proof is unchanged since run A, the human's word recorded with

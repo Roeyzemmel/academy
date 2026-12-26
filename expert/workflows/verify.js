@@ -462,6 +462,10 @@ if (TEX && !TEX_REC) {
   notes.push(`no tex proof on record for ${A.claim} in the pass ${prep.pass}: ` +
     (String(SNAP.reviewed_hash || '').trim() && !SNAP.has_proof ? 'the snapshot found no proof environment after the statement' : SNAP.reason || 'the snapshot recorded none'))
 }
+// #164: a snapshot of a statement with no proof (a definition): there is no text to amend but
+// the statement itself, which an amendment never rewords
+const NO_PROOF = TEX && !!String(SNAP.reviewed_hash || '').trim() && !SNAP.has_proof
+const NO_PROOF_WHY = `${A.claim} has no proof environment, so there is no proof to amend (citing the inputs in the statement rewords it)`
 const LEVEL1 = STEPS && STEPS.written && Array.isArray(STEPS.level1) ? STEPS.level1.map(String) : []
 if (STEPS && STEPS.written) notes.push(`steps.json ${STEPS.kept ? 'kept (written at the pass\'s start)' : 'written'} in the pass folder: ${LEVEL1.length} level-1 steps${STEPS.violations ? `, ${STEPS.violations} violation(s) of the step grammar` : ''}`)
 else if (STEPS) notes.push(`no steps.json: ${STEPS.reason || 'no reason given'}`)
@@ -660,7 +664,9 @@ function amendmentIn(deps) {
   // 'differed' from the current attempt, so an untouched proof passed)
   const rec = TEX ? TEX_REC : String(am.reviewed_attempt || '').trim()
   const attempt = TEX ? String(SNAP.current || '') : String(am.attempt || '')
-  if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) {
+  if (am.request && !open && NO_PROOF) {
+    why.push(NO_PROOF_WHY)
+  } else if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) {
     why.push('the pass did not record the attempt run A reviewed' + (TEX ? ' (no snapshot of the tex proof)' : ''))
   } else if (am.request && !open && TEX && (!String(SNAP.current_hash || '').trim() || SNAP.current_hash === SNAP.reviewed_hash)) {
     why.push(`the proof of ${A.claim} in the tex (${attempt || 'not read'}) is the one run A reviewed: the proof was not amended there`)
@@ -681,9 +687,13 @@ async function requestAmendment(deps, st) {
   // reviews the amended proof); for a tex proof not yet repaired, also the human's word that
   // it is unchanged since run A, which records it
   const attest = `reviews.py snapshot ${A.claim} ${prep.pass} --attest <the human's words>`
-  const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies added to the proof, then a new verify ticket)`
+  const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies ${NO_PROOF ? 'added to its depends_on and, where the text needs them, cited in the statement' : 'added to the proof'}, then a new verify ticket)`
   const canAttest = TEX && !!String(SNAP.current_hash || '').trim() && !!SNAP.has_proof   // the proof reads now
-  const how = !st.open && !st.request && !reviewed
+  const how = !st.open && !st.request && NO_PROOF
+    ? [`${NO_PROOF_WHY}: file nothing. ` +
+       (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "run A suggests adding ${list} to ${A.claim}, but ${NO_PROOF_WHY}: the human decides (${fresh})".`
+          : 'There is no verify ticket to block.')]
+    : !st.open && !st.request && !reviewed
     ? [(TEX ? `The pass holds no snapshot of the tex proof of ${A.claim} that run A reviewed (${SNAP.reason || 'none recorded'})`
             : `The prepare stage reported no proof attempt for ${A.claim}`) +
        ', so the attempt run A reviewed is not on record and an amendment could not be checked: file nothing. ' +

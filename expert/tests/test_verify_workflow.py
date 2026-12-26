@@ -794,6 +794,29 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertNotIn("--attest", p)       # the proof was repaired: no attestation now
         self.assertIn("fresh pass", p)
 
+    def test_a_statement_with_no_proof_environment_is_told_so_and_offered_a_fresh_pass(self):
+        """#164 (T-2268, paper:defn:geodesic): a definition has no proof to amend: a repair
+        of its text rewords it, one of its depends_on alone is not an amendment. No repair
+        is filed, and the human is not told of a missing record or an attestation."""
+        why = "no proof environment follows the statement: the snapshot holds the statement alone"
+        for prep in (dict(PREP, amendment=self.NO_AM, snapshot=snap(has_proof=False, reason=why)),
+                     dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
+                          snapshot=snap(has_proof=False, reason=why, kept=True))):
+            out, labels, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
+                                              "amendment": self.HUMAN})
+            self.assertEqual(labels[-1], "amendment")
+            p = calls[-1]["prompt"]
+            self.assertIn("file nothing", p.lower())
+            reason = p.split('reason "', 1)[1].rsplit('".', 1)[0]
+            self.assertIn("has no proof environment", reason)
+            self.assertIn("fresh pass", reason)
+            self.assertIn("depends_on", reason)
+            self.assertNotIn("not on record", reason)
+            self.assertNotIn("did not record", reason)
+            self.assertNotIn("added to the proof", reason)
+            self.assertNotIn("--attest", p)
+            self.assertNotIn("another repair", p)
+
     def test_a_notebook_claim_without_an_attempt_is_offered_a_fresh_pass_only(self):
         prep = dict(PREP, amendment=self.NO_AM)
         _o, _l, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
