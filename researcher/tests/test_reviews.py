@@ -306,6 +306,68 @@ class PairDecisionTests(Workspace):
         self.assertIn("run B", out)
 
 
+class HomeTests(Workspace):
+    """#184, #174: which home a pass decides in, where the table was read, what landed where."""
+
+    def setUp(self):
+        super().setUp()
+        meta = {"id": "T-0003", "title": "Review lab:ew-check", "kind": "review-experiment",
+                "from": "scientist@t", "to": "researcher@t", "status": "in-progress", "priority": "normal",
+                "ask": "a", "deliverable": "d", "refs": ["lab:ew-check"], "blocks": [], "waiting_on": [],
+                "budget": {"runs": 1}, "packets": [], "created": "2026-09-28", "updated": "2026-09-28"}
+        meta, body = ac.read_frontmatter(ac.new_ticket(meta))
+        ac.as_store(self.B).save(meta, body)
+
+    def land(self, run, verdict="SOUND", home=None, agent_id="a", date="2026-09-27"):
+        return land_review.land({"agent_type": "researcher:experiment-reviewer", "cwd": home or self.R, "agent_id": agent_id,
+                                 "last_assistant_message": report(run=run, verdict=verdict)}, date=date)[1]
+
+    def test_home_is_the_receivers_or_an_error(self):
+        ok = {"home": self.R, "instance": "researcher@t"}
+        for args in (["--ticket", "T-0003"], ["--instance", "researcher@t"], ["--ticket", "T-0003", "--instance", "researcher@t"]):
+            rc, out, err = self.run_script("reviews.py", "home", *args, cwd=self.O)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual({k: json.loads(out)[k] for k in ok}, ok)
+        for args in ([], ["--ticket", "T-0099"], ["--ticket", "x"], ["--instance", "scientist@t"], ["--instance", "researcher@no"],
+                     ["--ticket", "T-0003", "--instance", "researcher@old"]):
+            rc, out, err = self.run_script("reviews.py", "home", *args, cwd=self.O)
+            self.assertEqual((rc, out), (2, ""), args)
+            self.assertIn("reviews.py: ", err)
+
+    def test_decide_says_where_it_looked_and_what_has_landed_anywhere(self):
+        self.land("A", agent_id="a1")
+        self.land("B", home=self.O, agent_id="b-elsewhere")
+        d = json.loads(self.run_script("reviews.py", "--home", self.R, "decide", "lab:ew-check", "--json", cwd=self.O)[1])
+        self.assertEqual((d["state"], d["home"], d["instance"]), ("need-B", self.R, "researcher@t"))
+        self.assertEqual(sorted(d["landed"]), ["a1", "b-elsewhere"])
+        d = json.loads(self.run_script("reviews.py", "decide", "lab:ew-check", "--json", cwd=self.O)[1])
+        self.assertEqual((d["state"], d["home"], d["instance"]), ("need-A", self.O, "researcher@old"))
+
+    def test_landed_leaves_out_the_known_runs_and_says_which_home(self):
+        self.land("A", agent_id="a1")
+        self.land("A", home=self.O, agent_id="a2")
+        run = lambda *k: json.loads(self.run_script("reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A",
+                                                    "--json", *k)[1])["found"]
+        self.assertEqual([(f["run_id"], f["here"], f["instance"]) for f in run()],
+                         [("a1", True, "researcher@t"), ("a2", False, "researcher@old")])
+        self.assertEqual([f["run_id"] for f in run("--known", "a1")], ["a2"])
+        self.assertEqual(run("--known", "a1", "a2"), [])
+
+    def test_uncounted_runs_change_no_decision(self):
+        def d():
+            runs = reviews.load_runs(reviews.audits_dir(self.R), "lab:ew-check")
+            return reviews.decide(runs)["state"], reviews.uncounted(runs)
+        self.assertEqual(d(), ("need-A", []))
+        self.land("A", agent_id="a1")
+        self.assertEqual(d(), ("need-B", []))
+        self.land("A", "SOUND MODULO x", agent_id="a2")
+        self.assertEqual(d(), ("need-B", ["run A SOUND MODULO (2026-09-27-A-2.md)"]))
+        self.land("B", agent_id="b1", date="2026-09-28")
+        self.assertEqual(d(), ("cleared", ["run A SOUND MODULO (2026-09-27-A-2.md)"]))
+        self.land("A", agent_id="a3", date="2026-09-29")      # a new round leaves the old one behind
+        self.assertEqual(d(), ("need-B", []))
+
+
 class SettleTests(Workspace):
     def cands(self, *verdict_lists):
         out = []

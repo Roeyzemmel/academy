@@ -13,7 +13,7 @@ section 3.6). The model-side work is split by role:
 
 This script decides; it launches nothing and files nothing.
 
-Usage (from a Researcher home, or with --home):
+Usage (from a Researcher home, or with --home, before the subcommand; a workflow always gives it, #184):
 
     py settle.py plan   SUBJECT --candidates FILE [--max N] [--json]
     py settle.py decide SUBJECT --candidates FILE [--json]

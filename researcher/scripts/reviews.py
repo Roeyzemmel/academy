@@ -4,10 +4,17 @@ Plan section 8 (experiment review) and references/budget.md. The reviews are the
 ``land_review.py`` writes under ``<home>/<paths.audits>/<subject slug>/``. This script
 never writes: it reads them and says what happens next.
 
-Usage (from a Researcher home, or with --home):
+Usage (from a Researcher home, or with --home, which goes before the subcommand; a workflow
+always gives it: the home a clerk happens to sit in is no answer, #184):
 
     py reviews.py list SUBJECT [--json]          the landed runs for a claim id
     py reviews.py decide SUBJECT [--json]        state, next step, proposed status, grounds
+    py reviews.py landed SUBJECT --run A|B [--known ID ...] [--json]
+                                                 the runs landed in ANY Researcher home of the
+                                                 workspace, but for the run ids already known
+    py reviews.py home [--ticket T-NNNN] [--instance researcher@x]
+                                                 the home that ticket's (or instance's) pass
+                                                 decides in, as JSON; an error, never a guess
     py reviews.py pending [--json]               subjects waiting for run B
     py reviews.py brief SUBJECT --run A|B [--result R] [--ticket T-NNNN] [--report P-NNNN]
 
@@ -21,6 +28,11 @@ The decision table (run B only after a positive run A; neither run sees the othe
     both SOUND MODULO                          cleared-modulo    (assumptions quoted)
     SOUND with SOUND MODULO                    unresolved        (disagreement is not averaged)
     different commits, or different outcomes   unresolved
+
+``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
+run of the subject in any Researcher home (``landed``), and the landed runs of the current
+round the table does not count (``uncounted``: a run launched twice, #184). Those change no
+state: the table reads one A and one B, as above.
 
 A cleared pair proposes ``supported`` (outcome supports) or ``refuted`` (outcome refutes);
 never ``proved``. The grounds object is the shape the MCP ``claims_set_status`` checks
@@ -86,6 +98,72 @@ def current_pair(runs):
         if r["run"] == "B":
             b = r
     return runs[a_idx], b
+
+
+def uncounted(runs):
+    """The landed runs of the current round that ``current_pair`` leaves out, as
+    ``run A SOUND MODULO (2026-12-25-A-2.md)``: more than one run A with no B between them,
+    or more than one B after it. Information for the report; it decides nothing."""
+    a, b = current_pair(runs)
+    if a is None:
+        return []
+    i = runs.index(a)
+    while i and runs[i - 1]["run"] == "A":
+        i -= 1
+    return ["run %s %s (%s)" % (r["run"], _v(r) or r.get("verdict"), os.path.basename(r["path"]))
+            for r in runs[i:] if r is not a and r is not b]
+
+
+def run_id(run):
+    """The id of a landed run: its ``run_id`` (the agent's), else its file name."""
+    return str(run.get("run_id") or os.path.splitext(os.path.basename(run["path"]))[0])
+
+
+def _slashes(path):
+    return os.path.abspath(path).replace("\\", "/")
+
+
+def landed_anywhere(subject, home=None, ws=None):
+    """``[(home, instance, run)]``: the landed runs of ``subject`` in ``home`` and in every
+    Researcher home of workspace.json. The land_review hook picks its own home (the
+    session's cwd first), so a run can land elsewhere than where the pass decides."""
+    ws = ws if ws is not None else rs.workspace_or_none()
+    homes = [home] if home else []
+    homes += [i["home"] for _, i in sorted(((ws or {}).get("instances") or {}).items())
+              if i.get("role") == "researcher" and i.get("home")]
+    out, seen = [], set()
+    for h in homes:
+        found, cfg, instance = rs.researcher_home(h, ws)
+        if not found or os.path.realpath(found) in seen:
+            continue
+        seen.add(os.path.realpath(found))
+        out += [(_slashes(found), instance, r)
+                for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject)]
+    return out
+
+
+def resolve_home(ticket=None, instance=None, ws=None):
+    """``{"home", "instance", "why"}`` of the Researcher a pass is for: the instance the
+    ticket is addressed to, or the one named. AcademyError when neither settles it, or when
+    they disagree: a home is never guessed (#184)."""
+    ws = ws if ws is not None else ac.load_workspace()
+    why = "the instance given"
+    if ticket:
+        if not ac.RE_TICKET_ID.match(ticket):
+            raise ac.AcademyError("%s is no ticket id" % ticket)
+        try:
+            to = ac.open_store(ws).get(ticket)[1].get("to")
+        except Exception as exc:
+            raise ac.AcademyError("the board gave no %s (%s)" % (ticket, exc))
+        if instance and to != instance:
+            raise ac.AcademyError("%s is addressed to %s, not to %s" % (ticket, to, instance))
+        instance, why = to, "%s is addressed to it" % ticket
+    if not instance:
+        raise ac.AcademyError("no ticket and no instance: nothing says which Researcher this is for")
+    inst = (ws.get("instances") or {}).get(instance) or {}
+    if inst.get("role") != "researcher" or not inst.get("home"):
+        raise ac.AcademyError("%s is no Researcher instance of workspace.json with a home" % instance)
+    return {"home": _slashes(inst["home"]), "instance": instance, "why": why}
 
 
 def _v(run):
@@ -210,10 +288,17 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--home", help="the Researcher home (default: from the cwd)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "decide"):
+    for name in ("list", "decide", "landed"):
         p = sub.add_parser(name)
         p.add_argument("subject")
         p.add_argument("--json", action="store_true")
+        if name == "landed":
+            p.add_argument("--run", required=True, choices=("A", "B"))
+            p.add_argument("--known", nargs="*", default=[], metavar="ID",
+                           help="run ids already landed before the run asked about")
+    p = sub.add_parser("home")
+    p.add_argument("--ticket")
+    p.add_argument("--instance")
     p = sub.add_parser("pending")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("brief")
@@ -227,7 +312,25 @@ def main(argv=None):
         if args.cmd == "brief":
             print(brief(args.subject, args.run, args.result, args.ticket, args.report))
             return 0
+        if args.cmd == "home":
+            print(json.dumps(resolve_home(args.ticket, args.instance), ensure_ascii=False))
+            return 0
         audits = audits_dir(args.home or os.getcwd())
+        home, _, instance = rs.researcher_home(args.home or os.getcwd())
+        # the home as it was given, so a caller can compare it with the one it asked for
+        home = _slashes(args.home or home)
+        if args.cmd == "landed":
+            found = [{"home": h, "instance": i, "here": os.path.realpath(r["path"]).startswith(
+                          os.path.join(os.path.realpath(audits), "")),
+                      "run_id": run_id(r), "verdict": _v(r) or r.get("verdict"), "path": r["path"]}
+                     for h, i, r in landed_anywhere(args.subject, args.home or home)
+                     if r["run"] == args.run and run_id(r) not in args.known]
+            if args.json:
+                print(json.dumps({"home": home, "found": found}, ensure_ascii=False, indent=1))
+            else:
+                print("\n".join("%s  %s  %s" % (f["run_id"], f["verdict"], f["path"]) for f in found)
+                      or "(no new run %s landed for %s in any Researcher home)" % (args.run, args.subject))
+            return 0
         if args.cmd == "pending":
             subs = pending(audits)
             print(json.dumps(subs) if args.json else ("\n".join(subs) or "(none)"))
@@ -246,12 +349,16 @@ def main(argv=None):
                     print("(no landed runs for %s)" % args.subject)
             return 0 if rows else 1
         d = decide(runs)
+        d.update(home=home, instance=instance, uncounted=uncounted(runs),
+                 landed=[run_id(r) for _, _, r in landed_anywhere(args.subject, args.home or home)])
         if args.json:
             print(json.dumps(d, ensure_ascii=False, indent=1))
         else:
             print("%s: %s -- next: %s" % (args.subject, d["state"], d["next"]))
             for r in d["reasons"] + d["grounds_problems"]:
                 print("  - %s" % r)
+            for r in d["uncounted"]:
+                print("  - landed, not counted: %s" % r)
             if d["proposed_status"]:
                 print("  proposed status: %s" % d["proposed_status"])
         return 0
