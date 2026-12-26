@@ -630,6 +630,18 @@ class AmendAfterATests(unittest.TestCase):
                                      "conclude": dict(DONE, run_files=["A.md", "B.md"])})
         self.assertIn("run B", labels)                   # canonical spelling: Thm-11 == Thm11
 
+    def test_a_pinpoint_with_items_is_compared_in_one_spelling(self):
+        """#168: depKey spells a pinpoint's items as decision_table.canon_input does."""
+        sug = dict(self.A_SUG, add_dependency=["bib:Ha02#Prop1.40(a)-(c)"])
+        for have in ("bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#Prop 1.40 (a)--(c)",
+                     "bib:Ha02#Prop1.40(a) \u2013 (c)"):
+            prep = dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=[have])
+            _o, labels, _ = self.run_wf({"prepare": prep, "table A": sug, "amend-brief": self.BUNDLE,
+                                         "run B": "r", "table B": tab("CONFIRMED", "confirmed-modulo", run="B"),
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            self.assertIn("run B", labels, have)
+        self._not_done({}, inputs=["bib:Ha02#Prop1.40(a)"], a_tab=sug)
+
     def test_the_repair_ask_records_the_attempt_and_the_verify_marker(self):
         am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
         _o, _l, calls = self.run_wf({"prepare": dict(PREP, amendment=am), "run A": "r",

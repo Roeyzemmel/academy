@@ -243,7 +243,8 @@ bib:key#pinpoint>` (a missing argument is still GAP). On run A alone the table t
 `awaiting-amendment` (no `launch_b`), with an `add-dependency` item routed as a `prove`
 ticket in mode `repair`. A counterexample already on record (section 1a) spends no
 amendment; no falsifier is waited for. Each suggested dependency must be an existing result (a registry id
-`ns:id` the registry knows, or `bib:key[#pinpoint]`); anything else (a lemma still to be
+`ns:id` the registry knows, or `bib:key[#pinpoint]`, the pinpoint with its items where
+it names some: `#Prop1.40(a)-(c)`, however it is spaced, #168); anything else (a lemma still to be
 proved, a statement in words) makes the run GAP for this route, with an anomaly, and no
 amendment is asked for.
 

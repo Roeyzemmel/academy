@@ -2559,3 +2559,40 @@ class AmendItemsTests(unittest.TestCase):
                          (0, "awaiting-amendment", False), err)
         code, out, err = fixtures.run_script("decision_table.py", None, [a, b, "--json"])
         self.assertEqual((out["outcome"], out["proposed_status"]), ("invalid-amend", None), out)
+
+
+class ItemPinpointTests(unittest.TestCase):
+    """#168 (T-1809, paper:lem:quotient-flat-structure): a pinpoint naming a result's items
+    was read as free text, and the CONFIRMED run counted as GAP."""
+
+    AS_WRITTEN = ["bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#\u00a71.3 Exercise 23"]
+
+    def test_the_recorded_suggestion_is_a_citation(self):
+        r = dt.decide(arec(add=", ".join(self.AS_WRITTEN)))
+        self.assertEqual(r["outcome"], "awaiting-amendment", r)
+        self.assertEqual(r["add_dependency"],
+                         ["bib:Ha02#Prop1.40(a)-(c)", "bib:Ha02#\u00a71.3 Exercise 23"])
+        self.assertEqual(r["anomalies"], [])
+
+    def test_items_of_a_pinpoint(self):
+        for d in ("bib:Ha02#Prop1.40(a)-(c)", "bib:Ha02#Prop1.40 (a)", "bib:Ha02#Thm2.6(iii)",
+                  "bib:Ha02#Theorem 2.6 (1)\u2013(3)", "paper:lem:x2#item 2 (b)"):
+            with self.subTest(d=d):
+                self.assertTrue(dt.dependency_ok(d), d)
+        # still free text: words in the brackets, words after them, items of nothing
+        for d in ("bib:Ha02#Prop1.40 (a) for covers", "bib:Ha02#Prop1.40 (lifting)",
+                  "bib:Ha02#(a)", "bib:Ha02#(a) Prop1.40", "bib:Ha02#Prop1.40 (a)-",
+                  "bib:Ha02#Prop1.40 ([CHECK])", "paper:lem:y (a)"):
+            with self.subTest(d=d):
+                self.assertFalse(dt.dependency_ok(d), d)
+
+    def test_one_spelling(self):
+        want = "bib:Ha02#Prop1.40(a)-(c)"
+        for d in ("bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#Prop 1.40(a)--(c)",
+                  "bib:Ha02#Prop-1.40 (a) \u2013 (c)", want):
+            with self.subTest(d=d):
+                self.assertEqual(dt.canon_input(d), want)
+        # pointer text keeps its place: it may restrict the input
+        self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (T-1144)"), "bib:Ha02#Thm2.6 (T-1144)")
+        self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (first clause)"),
+                         "bib:Ha02#Thm2.6 (first clause)")

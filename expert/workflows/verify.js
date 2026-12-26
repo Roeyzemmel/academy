@@ -637,10 +637,14 @@ async function requestFalsifier(gap) {
 // For a paper statement (#176) the attempt is the tex proof: the one run A reviewed is the
 // pass's snapshot (TEX_REC), and it was amended when the proof hash changed since.
 const PIN_GLUE = /(\b(?:thm|theorem|lem|lemma|prop|proposition|cor|corollary|defn?|definition|rmk|rem|remark|sect?|section|item|pp?|ex|example|eq|fig|figure|tab|table|claim|step|fact|obs|ch|chapter|app|appendix)|§)[\s.\-]+(?=\d)/gi
+// a pinpoint's items in one spelling (#168), as decision_table.py _norm_pin_items: 1.40 (a)--(c) -> 1.40(a)-(c)
+const PIN_ITEM = "\\((?:[A-Za-z]|[ivxIVX]{2,6}|\\d{1,2})['′]?\\)"
+const PIN_ITEMS = new RegExp(`(?<=[\\p{L}\\p{N}_])\\s*(${PIN_ITEM}(?:\\s*(?:-{1,3}|[–—])?\\s*${PIN_ITEM})*)(?=\\s|$)`, 'gu')
 function depKey(x) {
   const t = String(x || '').split(/\s+/).filter(Boolean).join(' ').replace(/^[`'"]+|[`'"]+$/g, '')
   const i = t.indexOf('#')
   return i < 0 ? t : t.slice(0, i) + '#' + t.slice(i + 1).trim().replace(PIN_GLUE, '$1')
+    .replace(PIN_ITEMS, (_m, items) => items.replace(/\s+/g, '').replace(/[-–—]+/g, '-'))
 }
 const REPAIR_DONE = /^(delivered|closed)$/
 const NO_ATTEMPT = /^\(?\s*(none|no attempt( reported)?|unknown|n\/a)\s*\)?$/i

@@ -907,6 +907,12 @@ PIN_WORDS = {
     "assumption", "assumptions", "part", "case", "line", "lines", "para", "paragraph",
     "conj", "conjecture", "notation", "construction", "proof", "statement"}
 RE_PIN_SLUG = re.compile(r"^[\w.'+/:§-]+$")
+#: the items of a pinpointed result, ``(a)``, ``(ii)``, ``(a)-(c)`` (#168): one letter, a
+#: roman numeral or a number in each bracket; any other bracket is pointer text
+_PIN_ITEM = r"\((?:[A-Za-z]|[ivxIVX]{2,6}|\d{1,2})['′]?\)"
+RE_PIN_ITEMS = re.compile(r"(?<=\w)\s*(%s(?:\s*(?:-{1,3}|[–—])?\s*%s)*)(?=\s|$)"
+                          % (_PIN_ITEM, _PIN_ITEM))
+RE_PIN_ITEMS_END = re.compile(r"(?<=\w)(?:%s-?)*%s$" % (_PIN_ITEM, _PIN_ITEM))
 
 
 def has_open_check(item):
@@ -917,8 +923,9 @@ def has_open_check(item):
 def pinpoint_ok(pin):
     """True when ``pin`` (the text after ``#``) is a pinpoint, not free text: one slug
     with no brackets (``Thm2.6``, ``labelled-points``), or a few words each a pinpoint
-    word or carrying a number (``Assumption 3.2``, ``§2.3 Example``, ``items 2-3``)."""
-    words = str(pin or "").split()
+    word or carrying a number (``Assumption 3.2``, ``§2.3 Example``, ``items 2-3``); a word
+    may end with the items it means (``Prop1.40(a)-(c)``, #168)."""
+    words = [RE_PIN_ITEMS_END.sub("", w) for w in _norm_pin_items(pin).split()]
     if not words:
         return False
     if len(words) == 1:
@@ -1017,8 +1024,16 @@ RE_PIN_GLUE = re.compile(
 
 def _norm_pinpoint(pin):
     """A pinpoint without the punctuation between a word and its number:
-    ``Thm-2.6``, ``Thm 2.6`` -> ``Thm2.6``; ``item-4`` -> ``item4``; ``p. 2`` -> ``p2``."""
-    return RE_PIN_GLUE.sub(r"\1", pin.strip())
+    ``Thm-2.6``, ``Thm 2.6`` -> ``Thm2.6``; ``item-4`` -> ``item4``; ``p. 2`` -> ``p2``;
+    and its items next to it (``_norm_pin_items``)."""
+    return _norm_pin_items(RE_PIN_GLUE.sub(r"\1", pin.strip()))
+
+
+def _norm_pin_items(pin):
+    """A pinpoint's items in one spelling (#168): ``1.40 (a)--(c)`` -> ``1.40(a)-(c)``.
+    verify.js depKey does the same."""
+    return RE_PIN_ITEMS.sub(
+        lambda m: re.sub(r"[-–—]+", "-", re.sub(r"\s+", "", m.group(1))), str(pin or ""))
 
 
 def normalise_modulo(items, subject="", canon=None):
