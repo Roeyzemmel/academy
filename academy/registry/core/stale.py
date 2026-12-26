@@ -21,10 +21,8 @@ under the library's ``reviews/<ns>/<id-slug>/`` that is closed by a ``decision.m
   record (``S.json``, or the JSON block of ``S.md``) checked and applied by
   ``settle_deps.py`` (``confirmed-settled``), else, with no such record (the passes
   settled before it existed, T-1461), the outcome ``decision.md`` records
-  (``confirmed`` / ``confirmed-modulo``). When the table gives ``invalid-amend`` for a
-  blind B after a structured run A that suggested a dependency, which it confirmed per
-  item until #182, the outcome ``decision.md`` records decides too
-  (:func:`tabled_per_item`);
+  (``confirmed`` / ``confirmed-modulo``). The passes of :data:`TABLED_PER_ITEM`, a fixed
+  list, stay positive although the table now gives them ``invalid-amend`` (#182);
 * a reword pass: ``decide`` on its latest ``R`` record (``mode: reword``) with its base
   pass's records; when the table gives ``invalid-base`` because the base was settled,
   the reword pass stands if its base pass is positive by the rule above, run R is
@@ -283,14 +281,43 @@ def settled(d, table):
     return _outcome(sd.apply(rec, table)).startswith("confirmed")
 
 
+#: The recorded passes (``<ns>/<id-slug>/<pass>`` under the library's ``reviews/``) that the
+#: decision table confirmed when they were concluded and gives ``invalid-amend`` since #182:
+#: a structured run A (``items:``), CONFIRMED with a suggested dependency, was decided per
+#: item, so B ran blind on the unamended proof and the pair came out confirmed. The statuses
+#: resting on them were set then, so the repaired table does not un-review those claims.
+#: The list is closed: a pass made after the repair is never added, and one not listed is
+#: decided by the table alone, whatever its decision.md says. The human may strike an entry
+#: (its claim is then reported as proved without a positive review); for T-2782 that is the
+#: question of packet P-0748, D1.
+TABLED_PER_ITEM = frozenset((
+    "flat/FND-78/2026-12-11-T-2229",
+    "paper/cor-descend-dihedral/2026-12-13-T-2314",
+    "paper/cor-relative-marking-compatible/2026-12-24-T-2612",
+    "paper/lem-dihedral-structure-group/2026-12-04-1424",
+    "paper/lem-quotient-flat-structure/2026-12-13-T-1809",
+    "paper/prop-descend-flat/2026-12-12-T-2313",
+    "paper/prop-garage-stabilisers/2026-12-18-T-2494",
+    "paper/prop-polygon-determined/2026-12-04-1454",
+    "paper/prop-unfolding-compact-iff/2026-12-16-T-2451",
+    "paper/rmk-dihedral-unfolding/2026-12-14-T-1900",
+    "paper/thm-torus-periodic-points/2026-12-26-T-2782",
+    "s1/GEO-130/2026-12-24-T-2692",
+    "s1/GEO-137/2026-12-26-T-2740",
+))
+
+
 def tabled_per_item(d, a, b):
-    """Whether an ``invalid-amend`` pass is one the table of its day confirmed (#182):
-    until then a structured run A (``items:``) that suggested a dependency was decided per
-    item, B ran blind, and the pair came out confirmed. The statuses resting on those
-    passes were set (some on the human's word), so decision.md's recorded outcome keeps
-    them reviewed; the pass is still no reword base (:func:`reword_base_refusal`)."""
-    return bool(a.get("items")) and a.get("verdict") == b.get("verdict") == "CONFIRMED" \
-        and str(b.get("mode") or "") != "amend" and recorded_confirmed(d)
+    """Whether the ``invalid-amend`` pass ``d`` is one of :data:`TABLED_PER_ITEM` and still a
+    pair: structured runs, both CONFIRMED, B blind, one statement hash, two run ids (the
+    amend table stops before those checks), and a confirmed outcome in decision.md. Such a
+    pass is still no reword base (:func:`reword_base_refusal`)."""
+    return "/".join(Path(d).parts[-3:]) in TABLED_PER_ITEM \
+        and bool(a.get("items")) and a.get("verdict") == b.get("verdict") == "CONFIRMED" \
+        and str(b.get("mode") or "") != "amend" \
+        and bool(a.get("statement_hash")) and a.get("statement_hash") == b.get("statement_hash") \
+        and bool(a.get("run_id")) and bool(b.get("run_id")) and a["run_id"] != b["run_id"] \
+        and recorded_confirmed(d)
 
 
 def read_pass(d):

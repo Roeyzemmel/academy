@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from _util import Homes, write, ENGINE
@@ -491,6 +492,41 @@ class TestFind(StaleHomes):
         write(d / "decision.md", decision)
         return d
 
+    def listed(self, *passes):
+        p = mock.patch.object(stale, "TABLED_PER_ITEM", frozenset(passes))
+        p.start()
+        self.addCleanup(p.stop)
+        registry.clear_cache()
+
+    def test_a_pass_not_on_the_fixed_list_is_not_revived(self):
+        """The same records, the same decision.md, one pass name off the list."""
+        self.claim("prop:foo")
+        self.listed("paper/prop-foo/2026-11-01-T-0002", "paper/prop-bar/2026-11-01-T-0001",
+                    "s1/prop-foo/2026-11-01-T-0001")
+        self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", self.hash_of("prop:foo"),
+                                  "- outcome: `confirmed`\n")
+        self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
+
+    def test_the_fixed_list(self):
+        self.assertEqual(len(stale.TABLED_PER_ITEM), 13)
+        for p in stale.TABLED_PER_ITEM:
+            self.assertRegex(p, r"^(flat|paper|s1)/[A-Za-z0-9-]+/2026-12-\d\d-[T0-9-]+$")
+            self.assertLessEqual(p.split("/")[2][:10], "2026-12-26")
+
+    def test_a_listed_pass_must_still_be_a_pair(self):
+        """Two hashes, one run id, an amend B or a run that is not CONFIRMED: not positive."""
+        self.claim("prop:foo")
+        self.listed("paper/prop-foo/2026-11-01-T-0001")
+        h = self.hash_of("prop:foo")
+        d = self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", h,
+                                      "- outcome: `confirmed`\n")
+        a, b = (stale.latest_records(d)[k][1] for k in "AB")
+        self.assertTrue(stale.tabled_per_item(d, a, b))
+        for change in ({"statement_hash": "0123456789abcdef"}, {"statement_hash": ""},
+                       {"run_id": a["run_id"]}, {"mode": "amend"}, {"verdict": "GAP"}):
+            with self.subTest(change=change):
+                self.assertFalse(stale.tabled_per_item(d, a, dict(b, **change)))
+
     def test_a_pass_tabled_confirmed_before_182_stays_reviewed_and_is_held(self):
         """The per-item table confirmed such a pass until #182 and statuses rest on it: the
         repaired table's invalid-amend does not un-review the claim, but the pass is no
@@ -499,6 +535,7 @@ class TestFind(StaleHomes):
         h = self.hash_of("prop:foo")
         d = self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", h,
                                       "- outcome: `confirmed`\n")
+        self.listed("paper/prop-foo/2026-11-01-T-0001")
         recs = stale.latest_records(d)
         self.assertEqual(stale.decision_table().decide(recs["A"][1], recs["B"][1])["outcome"],
                          "invalid-amend")
@@ -519,10 +556,8 @@ class TestFind(StaleHomes):
                                   "- outcome: `confirmed`\n", items="")
         self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
 
-    # review of 29f61e2: the recorded word must not revive a pass that is invalid. Open
-    # findings while ``expectedFailure``.
+    # review of 29f61e2: the recorded word must not revive a pass that is invalid.
 
-    @unittest.expectedFailure
     def test_another_passs_confirmed_in_decision_md_does_not_revive_an_invalid_pass(self):
         """decision.md cites earlier passes as "(outcome `confirmed`, ...)" (T-2610)."""
         self.claim("prop:foo")
@@ -531,7 +566,6 @@ class TestFind(StaleHomes):
                                   "- outcome: `invalid-amend`\n")
         self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
 
-    @unittest.expectedFailure
     def test_an_invalid_amend_pass_with_runs_on_two_statements_is_not_positive(self):
         """The amend table stops before the pair checks, so invalid-amend says nothing of
         hashes or run ids; main's per-item table gave invalid-pair here."""
