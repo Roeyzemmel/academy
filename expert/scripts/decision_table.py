@@ -19,6 +19,7 @@ The table (from the old /paper:verify, in the academy's verdict words):
 | CONFIRMED (modulo X) | CONFIRMED modulo Y, still different after the mechanical reduction, no blocking step | ``settle-dependencies``: no status yet; the dependency-settler classifies each differing input (``differing_inputs``), ``settle_deps.py`` checks and applies it (#121) |
 | CONFIRMED (modulo X) | CONFIRMED modulo Y, a run naming a blocking step | ``disagreement`` |
 | CONFIRMED | GAP | ``disagreement``: no status; file the weaker run's blocking step |
+| CONFIRMED over a weaker item, or paired with such a run | | where the whole verdicts decide (a run gives no ``items:``), that run is read as its weakest item, with an anomaly: never a status |
 | DISPROVED (either run) | any | ``disproved``: no status; the counterexample goes to the human at once |
 | GAP | not run | ``single-negative``: no status; A's blocking step is the repair item; B skipped by design |
 | PLAUSIBLE (either run) | any non-DISPROVED | ``degraded``: a fallback verdict never counts; re-run that run on a primary |
@@ -1556,8 +1557,17 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
         subj = (rec_a or {}).get("subject") or ""
         rec_a, rec_b, step_info = check_steps(
             rec_a, rec_b, steps, normalise_modulo(established, subj, canon))
-    res = _decide_canon(rec_a, rec_b, established, primary, producer_role, kind_of, base,
+    whole_a, whole_b, weak_notes = rec_a, rec_b, []
+    if not is_reword(rec_a) and not _amend_pair(rec_a, rec_b, primary):
+        reg = items_of(rec_a["subject"]) if items_of is not None and (rec_a or {}).get(
+            "subject") else None
+        keys, short, weak = _item_keys(rec_a, rec_b, reg)
+        if not keys or short or weak:       # the whole verdicts decide, not the items
+            (whole_a, na), (whole_b, nb) = _no_stronger(rec_a), _no_stronger(rec_b)
+            weak_notes = [n for n in (na, nb) if n]
+    res = _decide_canon(whole_a, whole_b, established, primary, producer_role, kind_of, base,
                         base_notes, canon, links_of, exists, tags_of)
+    res["anomalies"] = weak_notes + list(res.get("anomalies") or [])
     if est_info:
         res["established_inputs"] = [dict(est_info[k], input=k) for k in sorted(est_info)]
     res["anomalies"] = dep_notes + list(res.get("anomalies") or [])
@@ -1630,6 +1640,22 @@ def _item_rec(rec, key):
 _ITEM_FINAL = ("confirmed", "confirmed-modulo")
 
 
+def _item_keys(rec_a, rec_b, reg=None):
+    """``(keys, short, weak)`` for a blind pass decided per item: the items (the structured
+    record's, else the first run's that gives some; empty when no run does), the readable
+    runs that leave one out, and the further items, not among them, that a run calls weaker
+    than CONFIRMED. With ``short`` or ``weak`` the whole statement is decided instead."""
+    recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
+    given = [r for r in recs if r.get("items")]
+    if not given:
+        return [], [], []
+    keys = list(reg["items"]) if reg else list(given[0]["items"])
+    short = [r for r in recs if set(keys) - set(r.get("items") or {})]
+    weak = sorted({k for r in recs for k, v in (r.get("items") or {}).items()
+                   if k not in keys and v["verdict"] != "CONFIRMED"})
+    return keys, short, weak
+
+
 def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_role=None,
                  kind_of=None, links_of=None, exists=None, canon=None, tags_of=None,
                  items_of=None):
@@ -1640,8 +1666,9 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     ``confirmed-modulo``, modulo the union; an item awaiting B -> ``awaiting-b`` (B reviews
     every item); every item the same other outcome -> that outcome; else ``per-item``
     (no whole status; ``items`` lists each item's outcome and ``proposed_items`` the item
-    statuses to set). A run without ``items:`` on a structured record leaves today's
-    whole-statement decision, with a note. Each item's grounds carry ``item`` and, when
+    statuses to set). A run without ``items:`` on a structured record leaves the
+    whole-statement decision, with a note, each run read no stronger than its weakest item
+    (``_no_stronger``, in :func:`decide`). Each item's grounds carry ``item`` and, when
     the runs' statement hash is the record's current one, ``item_hash`` (the keeper
     checks it against the item's hash)."""
     recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
@@ -1660,13 +1687,18 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
                                  % ", ".join(reg["items"]))
             res["anomalies"].append(res["items_note"])
         return res
-    keys = list(reg["items"]) if reg else list(with_items[0]["items"])
-    short = [r for r in recs if set(keys) - set(r.get("items") or {})]
+    keys, short, weak = _item_keys(rec_a, rec_b, reg)
     if short:
         res["items_note"] = ("run %s gave no `items:` entry for %s: decided on the whole "
                              "statement" % (", ".join(r.get("run") or "?" for r in short),
                                             ", ".join(sorted(set(keys) - set(
                                                 short[0].get("items") or {})))))
+        res["anomalies"].append(res["items_note"])
+        return res
+    if weak:
+        res["items_note"] = ("item(s) %s, weaker than CONFIRMED, are given by one run only or "
+                             "are not items of the record: decided on the whole statement"
+                             % ", ".join(weak))
         res["anomalies"].append(res["items_note"])
         return res
     extra = sorted(set().union(*[set(r["items"]) for r in recs]) - set(keys))
@@ -2100,6 +2132,20 @@ def _suggests(rec, primary=None):
         and effective(rec, primary)[0] == "CONFIRMED"
 
 
+def _no_stronger(rec):
+    """``(rec, note)``: a run read no stronger than the weakest of its items (#127: a run's
+    whole ``verdict`` is the weakest of the items'). ``rec`` itself, and no note, when its
+    verdict says so already or it has no items."""
+    items = (rec or {}).get("items") or {}
+    if not items or rec.get("problems"):
+        return rec, ""
+    key, word = _weakest((k, v["verdict"]) for k, v in items.items())
+    if WORD_RANK[word] >= WORD_RANK.get(rec["verdict"], 3):
+        return rec, ""
+    return dict(rec, verdict=word), "run %s: it says %s but item %s is %s: read as %s" % (
+        rec.get("run") or "?", rec["verdict"], key, word, word)
+
+
 def _read_by_items(rec):
     """``(rec, note)``: a structured run (#127) as the amend table reads it, on the whole
     statement: its verdict no stronger than the weakest of its items', its modulo holding
@@ -2108,20 +2154,16 @@ def _read_by_items(rec):
     items = (rec or {}).get("items") or {}
     if not items or rec.get("problems"):
         return rec, ""
-    out, notes = dict(rec), []
-    key, word = _weakest((k, v["verdict"]) for k, v in items.items())
-    if WORD_RANK[word] < WORD_RANK.get(rec["verdict"], 3):
-        out["verdict"] = word
-        notes.append("it says %s but item %s is %s: read as %s"
-                     % (rec["verdict"], key, word, word))
+    out, note = _no_stronger(rec)
     more = []
     for v in items.values():
         more += [m for m in v.get("modulo") or () if m not in more + list(rec["modulo"])]
     if more:
-        out["modulo"] = list(rec["modulo"]) + more
-        notes.append("its items are modulo %s, which its modulo line leaves out: added"
-                     % ", ".join(more))
-    return out, "run %s: %s" % (rec.get("run") or "?", "; ".join(notes)) if notes else ""
+        out = dict(out, modulo=list(rec["modulo"]) + more)
+        note = (note + "; " if note else "run %s: " % (rec.get("run") or "?")) + (
+            "its items are modulo %s, which its modulo line leaves out: added"
+            % ", ".join(more))
+    return out, note
 
 
 def _route_items(res, rec_a, rec_b, producer_role):
@@ -2633,6 +2675,8 @@ def _reword_base(res, rec_r, base_a, base_b, established, primary, producer_role
         base_res = decide_amend(base_a, base_b, established, primary, producer_role,
                                 kind_of, tags_of=tags_of)
     elif not bad:
+        (base_a, na), (base_b, nb) = _no_stronger(base_a), _no_stronger(base_b)
+        res["anomalies"].extend("base pass: " + n for n in (na, nb) if n)
         base_res = _decide(base_a, base_b, established, primary, producer_role, kind_of,
                            tags_of=tags_of)
     if base_res is not None:
@@ -2702,6 +2746,9 @@ def decide_reword(rec_r, base_a=None, base_b=None, established=(), primary=None,
             res["anomalies"].extend("run R: " + p for p in rec_r["problems"])
         return res
     prod_role = producer_role_for(rec_r.get("subject"), producer_role)
+    rec_r, weak = _no_stronger(rec_r)
+    if weak:
+        res["anomalies"].append(weak)
     eff, note = effective(rec_r, primary)
     rec_r["_eff"] = eff
     if note:
@@ -2897,7 +2944,7 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
     | CONFIRMED + X | amend, DISPROVED | ``disproved``: no status; the counterexample goes to the human |
     | CONFIRMED + X, an item weaker (W) | not yet run | W's own outcome (``single-negative``, ``disproved``, ``degraded``), X ignored; no B |
     | CONFIRMED or GAP (#127: some items), no X | blind (not amend), CONFIRMED + add_dependency Z | ``new-pass-after-amendment``: no status, whole or per item; Z to the producer (``add-dependency`` item, as A's suggestion), A's GAP for repair, then a new pass |
-    | CONFIRMED + X | blind (not amend) | ``invalid-amend``: no status; X to the producer, then a new pass |
+    | CONFIRMED + X | blind (not amend) | ``invalid-amend``: no status; X to the producer, then a new pass (a DISPROVED or PLAUSIBLE run first: ``disproved``, ``degraded``) |
     | either PLAUSIBLE (or CONFIRMED off a primary) | | ``degraded`` |
     | no X, or B not amend, or amended_with != X, another pass / hash / statement / subject, a shared run id, or B suggesting further dependencies | | ``invalid-amend``: no status |
     """

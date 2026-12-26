@@ -2733,3 +2733,87 @@ class AmendReviewTests(unittest.TestCase):
         a, b = (with_items(rec("CONFIRMED", modulo=m, run=x), "C1 CONFIRMED modulo " + m)
                 for x in "AB")
         self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved-modulo", m]})
+
+
+class WeakItemTests(unittest.TestCase):
+    """A run is read no stronger than its weakest item wherever its whole verdict decides:
+    one run without an ``items:`` line, the other CONFIRMED over a weaker item, came out
+    proved (also before #182)."""
+    WORDS = (("GAP", "disagreement"), ("DISPROVED", "disproved"), ("PLAUSIBLE", "degraded"))
+
+    def run_(self, run, items=None, verdict="CONFIRMED", **kw):
+        r = rec(verdict, run=run, **kw)
+        return with_items(r, items) if items else r
+
+    def named(self, r, run, word):
+        self.assertTrue(any("run %s" % run in x and "C2 is %s" % word in x and "read as" in x
+                            for x in r["anomalies"]), r["anomalies"])
+
+    def no_status(self, r):
+        self.assertIsNone(r["proposed_status"], r)
+        self.assertFalse(r.get("proposed_items"), r)
+        self.assertFalse(r["recolour"])
+        self.assertIsNone(r.get("grounds"))
+
+    def test_one_run_without_items_in_both_orders(self):
+        for word, outcome in self.WORDS:
+            weak = "C1 CONFIRMED; C2 " + word
+            for mod in ("none", "paper:lem:z"):
+                for items_of in (None, lambda _q: {"hash": "abc123", "items": {
+                        "C1": {"hash": "1", "status": "sketch"},
+                        "C2": {"hash": "2", "status": "sketch"}}}):
+                    with self.subTest(word=word, mod=mod, reg=bool(items_of), weak="B"):
+                        r = dt.decide(self.run_("A", modulo=mod), self.run_("B", weak, modulo=mod),
+                                      items_of=items_of)
+                        self.no_status(r)
+                        self.assertEqual(r["outcome"], outcome)
+                        self.named(r, "B", word)
+                    with self.subTest(word=word, mod=mod, reg=bool(items_of), weak="A"):
+                        r = dt.decide(self.run_("A", weak, modulo=mod), self.run_("B", modulo=mod),
+                                      items_of=items_of)
+                        self.no_status(r)
+                        self.named(r, "A", word)
+
+    def test_differing_inputs_over_a_weak_item_are_not_settled(self):
+        r = dt.decide(self.run_("A", modulo="paper:lem:z"),
+                      self.run_("B", "C1 CONFIRMED; C2 GAP", modulo="paper:lem:y"))
+        self.no_status(r)
+        self.assertNotEqual(r["outcome"], "settle-dependencies")
+
+    def test_a_weak_item_only_one_run_names(self):
+        """Without a structured record the first run's items are the list: a further item of
+        the other run is not dropped when it is weaker."""
+        for a, b in (("C1 CONFIRMED", "C1 CONFIRMED; C2 GAP"),
+                     ("C1 CONFIRMED; C2 GAP", "C1 CONFIRMED")):
+            with self.subTest(a=a, b=b):
+                self.no_status(dt.decide(self.run_("A", a), self.run_("B", b)))
+
+    def test_a_consistent_pair_is_decided_as_before(self):
+        ok = "C1 CONFIRMED; C2 CONFIRMED"
+        for a, b in ((None, ok), (ok, None), (ok, "C1 CONFIRMED"), ("C1 CONFIRMED", ok)):
+            with self.subTest(a=a, b=b):
+                r = dt.decide(self.run_("A", a), self.run_("B", b))
+                self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed", "proved"))
+                self.assertFalse(any("read as" in x for x in r["anomalies"]))
+        r = dt.decide(self.run_("A"), self.run_("B", "C1 CONFIRMED; C2 GAP", "GAP",
+                                                blocking="C2: no"))
+        self.assertEqual(r["outcome"], "disagreement")
+        self.assertFalse(any("read as" in x for x in r["anomalies"]))
+
+    def test_both_runs_with_the_items_are_still_decided_per_item(self):
+        weak = "C1 CONFIRMED; C2 GAP"
+        r = dt.decide(self.run_("A", weak), self.run_("B", weak))
+        self.assertEqual((r["outcome"], r["proposed_items"]), ("per-item", {"C1": ["proved"]}))
+        self.assertEqual(dt.decide(self.run_("A", weak))["outcome"], "awaiting-b")
+
+    def test_a_reword_run_and_its_base_are_read_so_too(self):
+        weak = "C1 CONFIRMED; C2 GAP"
+        r = dt.decide(with_items(rwrec(), weak), base=(self.run_("A"), self.run_("B")))
+        self.no_status(r)
+        self.assertEqual(r["outcome"], "reword-gap")
+        for a, b in ((None, weak), (weak, None), (weak, weak)):
+            with self.subTest(a=a, b=b):
+                r = dt.decide(rwrec(), base=(self.run_("A", a), self.run_("B", b)))
+                self.no_status(r)
+                self.assertEqual(r["outcome"], "invalid-base")
+                self.assertTrue(any("read as GAP" in x for x in r["anomalies"]), r["anomalies"])

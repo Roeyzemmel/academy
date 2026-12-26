@@ -140,7 +140,10 @@ decides on the whole statement, each run read no stronger than its weakest item 
 its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. An A whose
 whole verdict says CONFIRMED over a weaker item is tabled on that weaker word alone, its
 suggestion ignored (an anomaly), and launches no B. A run without `items:` on a structured record:
-the table decides on the whole statement and says so (`items_note`).
+the table decides on the whole statement and says so (`items_note`). There, in a reword run
+and in a reword's base, a run is read no stronger than its weakest item: CONFIRMED over a GAP
+item reads as GAP, with an anomaly (`it says CONFIRMED but item C2 is GAP`), and the pair
+gives no status. An item weaker than CONFIRMED that only one run names is not dropped either.
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
 hash now; absent, with an anomaly, when the statement moved since the runs: re-verify).
