@@ -722,10 +722,8 @@ class AmendAfterATests(unittest.TestCase):
             self.assertIn("amend pass", notes)
             self.assertIn("reviewed the proof amended", p["conclude"])
 
-    # review of 9ead4be: what is left of the landed-B description. Open findings while
-    # ``expectedFailure``.
+    # review of 9ead4be: what is left of the landed-B description.
 
-    @unittest.expectedFailure
     def test_a_resumed_amend_b_whose_mode_was_not_reported_is_not_called_blind(self):
         """run_mode is optional in the table stage's schema, and an absent one reads as blind:
         a true amend B that is invalid-amend for another reason (amended_with, a further
@@ -740,7 +738,6 @@ class AmendAfterATests(unittest.TestCase):
         self.assertNotEqual(run["mode"], "blind")
         self.assertNotIn("a blind run on the proof without it", p["conclude"])
 
-    @unittest.expectedFailure
     def test_a_resumed_blind_b_that_is_disproved_or_degraded_is_not_called_an_amend_run(self):
         """The table says disproved / degraded before it says invalid-amend; B's file still
         has no mode line, so nobody may record that it reviewed the amended proof
@@ -752,6 +749,27 @@ class AmendAfterATests(unittest.TestCase):
                 self.assertNotEqual(run["mode"], "amend")
                 self.assertNotIn("tabled as its amend run", notes)
                 self.assertNotIn("reviewed the proof amended", p["conclude"])
+
+    def test_a_resumed_blind_b_that_is_disproved_or_degraded_names_the_suggestion(self):
+        """The table files no add-dependency item then, so the concluder names it."""
+        for verdict, outcome in (("DISPROVED", "disproved"), ("PLAUSIBLE", "degraded")):
+            with self.subTest(outcome=outcome):
+                b = dict(tab(verdict, outcome, run="B"), run_mode="")
+                notes, run, p = self._landed_b(self.NO_AM, b)
+                self.assertEqual(run["mode"], "blind")
+                self.assertIn("the table gives " + outcome, p["conclude"])
+                self.assertIn("name A's suggestion in the packet's Decisions needed", p["conclude"])
+                self.assertNotIn("File the table's add-dependency item", p["conclude"])
+                self.assertEqual("counterexample" in p["conclude"].split("Then: ")[0],
+                                 outcome == "disproved")
+                self.assertEqual("Do not relaunch B blind" in p["conclude"], outcome == "degraded")
+                notes, _r, p = self._landed_b(dict(self.DONE_AM, request_status="open"), b)
+                self.assertIn(self.DONE_AM["request"], notes)
+                self.assertIn("do not file it again", p["conclude"])
+                # a true amend B with that outcome is an amend run
+                _n, run, p = self._landed_b(self.DONE_AM, dict(b, run_mode="amend"))
+                self.assertEqual(run["mode"], "amend")
+                self.assertIn("reviewed the proof amended", p["conclude"])
 
     def test_dep_key_and_canon_input_agree_on_pinpoint_items(self):
         """#168: verify.js depKey and decision_table.canon_input, one shared list and every

@@ -255,7 +255,7 @@ const TABLE = {
     add_dependency: { type: 'array', items: { type: 'string' }, description: 'decision_table.py add_dependency: the dependencies the run suggests adding (empty when none)' },
     blocking_step: { type: 'string', description: 'for a GAP verdict: the blocking step the run file names (where it is and, in one line, what fails), as the run states it; else empty' },
   },
-  required: ['landed', 'run_file', 'verdict', 'outcome', 'launch_b', 'hash_now', 'run_hash'],
+  required: ['landed', 'run_file', 'verdict', 'outcome', 'launch_b', 'hash_now', 'run_hash', 'run_mode'],
 }
 const DONE = {
   type: 'object',
@@ -491,6 +491,7 @@ const brief = (run) => run === 'B' && amendBundle
 // ---- 2. Review: one run, checked by the table, relaunched once when it did not land ----
 let amending = false      // run A suggested a dependency: B is to be an amend run (2026-11-20)
 let blindB = false        // B had landed blind although A suggested a dependency
+let blindOutcome = ''     // what the table gives that pair: invalid-amend, or disproved / degraded first
 let blindRepair = ''      // the repair of A's suggestion still out, when there is one
 let suggestedByA = []
 // what B is, said only of what is known: a landed B may be a blind one (a pass of before #182)
@@ -817,11 +818,15 @@ if (MODE === 'reword') {
         }
         const resumed = landed.has('B')
         const b = await review('B')     // amend mode: a fresh agent told only A's suggestion (the bundle)
-        blindB = resumed && !b.lost && b.outcome === 'invalid-amend' && String(b.run_mode || '').trim() !== 'amend'
+        // its file says what it is; only an amend run is ever confirmed or in disagreement here
+        blindB = resumed && !b.lost && String(b.run_mode || '').trim() !== 'amend' && !/^(confirmed|disagreement)/.test(b.outcome || '')
         if (blindB) {
+          blindOutcome = b.outcome
           blindRepair = st.request && st.open ? st.request : ''
           notes.push(`run B had landed as a blind run on the proof without ${suggested.join(', ')}, which A suggested: not an amend run, so it is no second verdict (${b.outcome}); ` +
-            `the suggestion goes to the producer (${blindRepair ? 'the repair ' + blindRepair + ' is out' : 'filed at conclude'}), then a new pass`)
+            (blindRepair ? `the suggestion is out as the repair ${blindRepair}`
+              : blindOutcome === 'invalid-amend' ? 'the suggestion is filed for the producer at conclude' : 'the suggestion is named for the human at conclude') +
+            (blindOutcome === 'disproved' ? '; the counterexample is the human\'s first' : ', then a new pass'))
         } else if (!b.lost) {
           notes.push(`amend pass: A suggested ${suggested.join(', ')}; ` + (resumed ? `the landed B is tabled as its amend run (${b.outcome})`
             : `the producer added ${suggested.length > 1 ? 'them' : 'it'}; B reviewed the amended proof, told the suggestion only`))
@@ -1002,11 +1007,15 @@ const done = await launch(STAGE('conclude', [
         'one ticket, kind decision to human, at once, with the counterexample and where it is recorded (what becomes of the claim, a weaker statement or a repair, is the human\'s call); ' +
         'then the packet (the counterexample in Decisions needed, for the human), the ticket result and delivery, the blast radius, the report.'
       : (blindB
-          ? `Run A suggested a dependency (${suggestedByA.join(', ')}) and run B had already landed, a blind run on the proof without it: no amend run, so the pair is ${runs.find(r => r.run === 'B').outcome} (conclude.md section 1b, "A blind B landed after A's suggestion"). ` +
+          ? `Run A suggested a dependency (${suggestedByA.join(', ')}) and run B had already landed, a blind run on the proof without it: no amend run, and the table gives ${blindOutcome} (conclude.md section 1b, "A blind B landed after A's suggestion"). ` +
             'No status and never claims_propose_status; return proposed_status none. ' +
-            (blindRepair ? `The table's add-dependency item is already out as the repair ${blindRepair}: do not file it again, name it. `
+            (blindOutcome === 'disproved' ? 'Route the counterexample as the table routes it, to the human, at once. '
+              : blindOutcome === 'degraded' ? 'Do not relaunch B blind, whatever the table says of re-running a run: a blind B is no second verdict here. ' : '') +
+            (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
+              : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
               : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: it files its own verify ticket); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
-            'Say in the record, the packet and the ticket result that B was blind and that a new pass is needed after the repair. Then: '
+            'Say in the record, the packet and the ticket result that B was blind and that ' +
+            (blindOutcome === 'disproved' ? 'what becomes of the claim is the human\'s call. Then: ' : 'a new pass is needed after the repair. Then: ')
           : amending && runs.some(r => r.run === 'B' && !r.lost)
           ? 'An amend pass (conclude.md section 1b): run B reviewed the proof amended with A\'s suggested dependencies; decision_table.py A.md B.md decides it (mode amend), the added dependencies in its modulo until established. Then: '
           : '') +
