@@ -38,6 +38,20 @@ def api_error(text, error="rate_limit", status=429, api="usage_limit_reached"):
                         "content": [{"type": "text", "text": text}]}}
 
 
+def call(command, tid="c1"):
+    """An agent's shell call, not answered yet."""
+    return {"type": "assistant", "message": {"role": "assistant", "model": "claude-haiku-5-5", "content": [
+        {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": command}}]}}
+
+
+def answer(text="{}", tid="c1"):
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tid, "content": text}]}}
+
+
+#: the transcript of the cause stage while this script runs for it
+BRIEF = {"type": "user", "message": {"role": "user", "content": "WORKFLOW STAGE lost-run. Run `py lost_run.py`"}}
+ASKING = [BRIEF, call('py /acad/academy/scripts/lost_run.py --label "run A" --agent expert:rigor-reviewer')]
 INTERRUPTED = {"type": "user", "message": {"role": "user", "content": [
     {"type": "text", "text": "[Request interrupted by user]"}]}}
 
@@ -74,7 +88,7 @@ class Case(unittest.TestCase):
 
     def lost(self, *rows, **opt):
         """The verdict on one lost run A whose transcript is ``rows``, asked by its stage."""
-        self.workflow([("run A", list(rows), opt), ("cause of run A", [], {"agent": "x:clerk"})])
+        self.workflow([("run A", list(rows), opt), ("cause of run A", ASKING, {"agent": "x:clerk"})])
         return self.why()
 
 
@@ -151,7 +165,7 @@ class TheVerdict(Case):
 
 
 class WhichRun(Case):
-    STAGE = ("cause of run A", [], {"agent": "x:clerk"})
+    STAGE = ("cause of run A", ASKING, {"agent": "x:clerk"})
 
     def test_the_last_run_of_that_label_before_the_stage(self):
         """An inbox run holds every ticket's agents: an earlier ticket's lost run A is not
@@ -183,6 +197,45 @@ class WhichRun(Case):
         r = self.why()
         self.assertEqual(r["verdict"], "unknown")
         self.assertIn("2 workflows", r["cause"])
+
+    def test_a_dead_cause_stage_asks_nothing(self):
+        """Review of 7b86975: under the 5-hour limit the cause stage is lost too, and its journal
+        keeps a started row with no result (nor a failed one, on record). A later Fable
+        limit of the same label in the session must still be read."""
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.STAGE], wf="wf_now")
+        dead = {"the limit at once": [BRIEF, api_error(FIVE_HOUR)],
+                "the limit during the call": ASKING + [api_error(FIVE_HOUR)],
+                "the limit after the answer": ASKING + [answer(), api_error(FIVE_HOUR)],
+                "interrupted": ASKING + [INTERRUPTED],
+                "never got a turn": [BRIEF],
+                "the call was answered": ASKING + [answer()],
+                "no transcript": None}
+        for why, rows in dead.items():
+            with self.subTest(why):
+                self.workflow([("run A", [turn(), api_error(FIVE_HOUR)], {}),
+                               ("cause of run A", rows, {"agent": "x:clerk"})], wf="wf_before")
+                self.assertEqual(self.why()["verdict"], "usage-limit")
+
+    def test_a_stage_killed_during_the_call_is_dropped_once_it_is_old(self):
+        """The session died while the script ran: the call stays open for ever."""
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.STAGE], wf="wf_now")
+        d = self.workflow([("run A", [turn(), INTERRUPTED], {}), self.STAGE], wf="wf_before")
+        self.assertEqual(self.why()["verdict"], "unknown")                 # maybe still running
+        path = os.path.join(d, "agent-wf_before01.jsonl")
+        old = os.path.getmtime(path) - lost_run.LIVE_SECONDS - 1
+        os.utime(path, (old, old))
+        self.assertEqual(self.why()["verdict"], "usage-limit")
+
+    def test_the_only_stage_asking_is_the_caller_however_long_it_waited(self):
+        """A permission prompt can hold the call for hours."""
+        d = self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.STAGE])
+        os.utime(os.path.join(d, "agent-wf_101.jsonl"), (1, 1))
+        self.assertEqual(self.why()["verdict"], "usage-limit")
+
+    def test_a_call_beside_another_one_is_asking(self):
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}),
+                       ("cause of run A", ASKING + [call("ls", "c2"), answer(tid="c2")], {"agent": "x:clerk"})])
+        self.assertEqual(self.why()["verdict"], "usage-limit")
 
     def test_nothing_to_read_is_unknown(self):
         self.assertEqual(self.why()["verdict"], "unknown")                 # no session folder

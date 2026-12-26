@@ -200,6 +200,15 @@ class TestGradingFloor(Tmp):
             self.assertEqual(ac.primary_models(raw),
                              ac.primary_models(self.workspace(grading=dict(grading))), grading)
 
+    def test_the_model_named_first_is_the_model(self):
+        """Review of 7b86975: a remark after the id names no model the run had."""
+        for name, want in (("claude-sonnet-5-6 (Fable unavailable)", "sonnet"),
+                           ("claude-haiku-5-5, not claude-opus-5-6", "haiku"),
+                           ("claude-opus-5-5 (equal primary with Fable 5.1)", "opus-5.5"),
+                           ("claude-fable-5-1 (a primary; budget says sonnet)", "fable"),
+                           ("opus (claude-opus-5-5)", "opus-5.5")):
+            self.assertEqual(ac.model_label(name), want, name)
+
     def test_model_label(self):
         for name, want in (("claude-opus-5-5[1m]", "opus-5.5"), ("Opus 5.5", "opus-5.5"),
                            ("claude-opus-5-6", "opus-5.6"), ("claude-opus-5-6[1m]", "opus-5.6"),

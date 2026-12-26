@@ -197,6 +197,11 @@ degrade"), whatever the tier map says. The primaries are:
   library). An older Opus (4.8, 4.1, ...) is not one. They do not depend on the tier map,
   so Fable stays a primary while max is Opus, and both Opus versions while it is Fable.
   A version is never dropped from the list: the reviews it wrote would lose their standing.
+  **A new Opus release is not a primary until it is added** to `PRIMARY_OPUS` (or to the
+  workspace's `grading.primaryModels`). The alias `opus` (the large tier, a max launch, the
+  retry) follows Claude Code to the new version with no edit here, and nothing warns, since
+  the map still says `opus`: until the version is added, the graders that ran on it count as
+  a fallback model (at most PLAUSIBLE or GAP). Add it when a review first records it.
 - **The floor's**: what the tiers from `grading.minTier` (default `large`) up are mapped
   to. The alias `opus` stands for the Opus versions the academy names, so an unversioned
   `large` is valid and warns about nothing. A versioned id stands for itself, so a newer

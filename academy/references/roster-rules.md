@@ -141,7 +141,8 @@ Each agent's frontmatter carries `model:`, `tier:`, `effort:` and `fallback:`.
   authority; the graders' frontmatter fallback `opus` counts as the version it resolved
   to (Opus 5.5 and 5.6 are both primaries). Every verdict records the exact model it ran
   on (`claude-fable-…`, `claude-opus-5-6`), never a bare family name: a bare `opus`
-  names no version and is read as a fallback.
+  names no version and is read as a fallback. An Opus release newer than those named is a
+  fallback too until it is added to the primaries (docs/config.md, "Grading primaries").
 - **Graders degrade rather than substitute.** A proof verdict reached on any other
   model (Sonnet, Haiku, an older Opus) is at most PLAUSIBLE; an experiment verdict on
   one is at most GAP; a referee report on one marks itself reduced-strength. A

@@ -25,8 +25,10 @@ this reads it. Prints one JSON object (ASCII, one line)::
 **The run.** ``$CLAUDE_CODE_SESSION_ID`` (or ``--session``) names the session, whose folder
 under ``~/.claude/projects`` (``$CLAUDE_CONFIG_DIR/projects``) holds
 ``subagents/workflows/<wf>/journal.jsonl`` and the runs' transcripts. The workflow is the one
-whose own ``cause of <label>`` stage is running (the caller, ``STAGE_PREFIX``), so a parallel
-workflow's run of the same label is not read; the run is the last one of that label started
+whose own ``cause of <label>`` stage is running this script now (the caller,
+``STAGE_PREFIX``): its transcript holds the call, not answered yet. So a parallel workflow's
+run of the same label is not read, nor one of a workflow whose cause stage was itself lost
+(the journal's ``started`` row then stays without a result for ever). The run is the last one of that label started
 before that stage, of that agent type, with no result. ``--journal`` names a journal instead
 (by hand, for a finished workflow: the last run of the label).
 
@@ -53,6 +55,9 @@ FAMILIES = ("fable", "opus", "sonnet", "haiku")
 RE_SESSION = re.compile(r"^[A-Za-z0-9_-]+$")
 RE_LIMIT = re.compile(r"\b(?:hit|reached|exceeded)\b.*\blimit\b", re.I)
 INTERRUPTED = "[Request interrupted by user"
+#: a stage whose call has been open this long is taken as killed during it, when another one
+#: is asking too (alone, it is the caller, held by a permission prompt)
+LIVE_SECONDS = 3600
 
 
 def family(name):
@@ -86,6 +91,38 @@ def text_of(row):
     return str(c or "").strip()
 
 
+def turns_of(path):
+    return [r for r in rows_of(path) if r.get("type") in ("assistant", "user")]
+
+
+def is_error(row):
+    """Claude Code's own error entry (never an agent's words)."""
+    return row.get("isApiErrorMessage") is True and (row.get("message") or {}).get("model") == "<synthetic>"
+
+
+def is_interruption(row):
+    return row["type"] == "user" and text_of(row).startswith(INTERRUPTED)
+
+
+def is_calling(path):
+    """Whether the transcript is of an agent running this script now: a tool call naming it
+    has no answer yet, and the run did not end in an error or an interruption."""
+    turns = turns_of(path)
+    if not turns or is_error(turns[-1]) or is_interruption(turns[-1]):
+        return False
+    calls = set()
+    for t in turns:
+        c = (t.get("message") or {}).get("content")
+        for b in c if isinstance(c, list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use" and "lost_run.py" in json.dumps(b.get("input")):
+                calls.add(b.get("id"))
+            elif b.get("type") == "tool_result":
+                calls.discard(b.get("tool_use_id"))
+    return bool(calls)
+
+
 def journals(session, projects):
     if not RE_SESSION.match(str(session or "")):
         return []
@@ -94,19 +131,25 @@ def journals(session, projects):
 
 
 def lost_agent(journal, label, stage=True):
-    """``(asking, agent id)`` of one journal: whether its ``cause of <label>`` stage is
-    running (always True with ``stage`` off), and the last run of ``label`` started before
-    it, None when there is none or it returned."""
+    """``(asked, agent id)`` of one journal. ``asked``: when its ``cause of <label>`` stage
+    made the call it is waiting on (its transcript's mtime), None when no such stage is
+    running this script (0 with ``stage`` off). The agent: the last run of ``label`` started
+    before that stage, None when there is none or it returned."""
     rows = rows_of(journal)
     done = {r.get("agentId") for r in rows if r.get("type") == "result"}
     started = [r for r in rows if r.get("type") == "started"]
+    asked = 0
     if stage:
         asks = [i for i, r in enumerate(started) if r.get("label") == STAGE_PREFIX + label]
         if not asks or started[asks[-1]].get("agentId") in done:
-            return False, None
+            return None, None
+        path = os.path.join(os.path.dirname(journal), "agent-%s.jsonl" % started[asks[-1]].get("agentId"))
+        if not is_calling(path):
+            return None, None
+        asked = os.path.getmtime(path)
         started = started[:asks[-1]]
     runs = [r.get("agentId") for r in started if r.get("label") == label]
-    return True, (runs[-1] if runs and runs[-1] not in done else None)
+    return asked, (runs[-1] if runs and runs[-1] not in done else None)
 
 
 def judge(folder, aid, agent):
@@ -121,7 +164,7 @@ def judge(folder, aid, agent):
         meta = None
     if not isinstance(meta, dict) or meta.get("agentType") != agent:
         return out("unknown", "the lost run is not on record as a run of %s" % agent)
-    turns = [r for r in rows_of(base + ".jsonl") if r.get("type") in ("assistant", "user")]
+    turns = turns_of(base + ".jsonl")
     model = family(meta.get("model"))
     if not model:
         ran = [family((r.get("message") or {}).get("model")) for r in turns if r["type"] == "assistant"]
@@ -130,7 +173,7 @@ def judge(folder, aid, agent):
         return out("unknown", "the lost run left no transcript", model)
     last = turns[-1]
     text = text_of(last)
-    if last.get("isApiErrorMessage") is True and (last.get("message") or {}).get("model") == "<synthetic>":
+    if is_error(last):
         whose = text.split("\u00b7")[0]
         if last.get("error") == "rate_limit" and RE_LIMIT.search(whose) and family(whose):
             if not model:
@@ -138,7 +181,7 @@ def judge(folder, aid, agent):
             if family(whose) == model:
                 return out("usage-limit", text, model)
         return out("other", text or "an API error", model)
-    if last["type"] == "user" and text.startswith(INTERRUPTED):
+    if is_interruption(last):
         return out("other", "interrupted by the user", model)
     return out("unknown", "the lost run's transcript ends with no error on record", model)
 
@@ -152,7 +195,9 @@ def _once(label, agent, session, projects, journal):
         if not session:
             return unknown("no session id ($CLAUDE_CODE_SESSION_ID)")
         found = [(j,) + lost_agent(j, label) for j in journals(session, projects)]
-        asking = [(j, aid) for j, asks, aid in found if asks]
+        found = [f for f in found if f[1] is not None]
+        newest = max([asked for _j, asked, _aid in found], default=0)
+        asking = [(j, aid) for j, asked, aid in found if newest - asked <= LIVE_SECONDS]
         if not asking:
             return unknown("no workflow of this session is asking about %r" % label)
     got = [judge(os.path.dirname(j), aid, agent) if aid else

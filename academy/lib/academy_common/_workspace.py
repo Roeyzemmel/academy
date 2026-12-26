@@ -258,21 +258,20 @@ def model_label(name):
     ``haiku``) of any other model; the name itself (lower-cased) when it names no known
     family, '' when empty. ``claude-opus-5-6[1m]``, ``claude-opus-5-6-20261220``,
     ``Opus 5.6`` and ``opus-5.6`` all read as ``opus-5.6``; a bare ``opus`` (or a major
-    alone, ``claude-opus-5``) names no version and reads as ``opus``. (The one copy: researcher ``_researcher.py`` and
+    alone, ``claude-opus-5``) names no version and reads as ``opus``. When the text names
+    several families, the first is the model and the rest a remark (``claude-sonnet-5-6
+    (Fable unavailable)`` is ``sonnet``). (The one copy: researcher ``_researcher.py`` and
     expert ``decision_table.py`` call it.)"""
     n = str(name or "").strip().lower()
     if not n:
         return ""
     k = re.sub(r"[\s_.]+", "-", n)
-    if "fable" in k:
-        return "fable"
-    m = RE_OPUS_VERSION.search(k)
-    if m:
-        return "opus-%d.%d" % (int(m.group(1)), int(m.group(2)))
-    for fam in ("opus", "sonnet", "haiku"):
-        if fam in k:
-            return fam
-    return n
+    named = [f for f in ("fable", "opus", "sonnet", "haiku") if f in k]
+    if not named:
+        return n
+    fam = min(named, key=k.index)
+    m = RE_OPUS_VERSION.search(k) if fam == "opus" else None
+    return "opus-%d.%d" % (int(m.group(1)), int(m.group(2))) if m else fam
 
 
 def model_family(name):
