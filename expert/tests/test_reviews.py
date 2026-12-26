@@ -870,5 +870,189 @@ class StepsJsonTests(unittest.TestCase):
                             for x in res["anomalies"]), res["anomalies"])
 
 
+TEX = """\\section{A}
+\\begin{lem}[Strip] \\label{lem:x}
+Every point is illuminated.
+\\end{lem}
+\\begin{proof}
+By compactness.
+\\end{proof}
+
+\\begin{lem} \\label{lem:bare}
+Every point is lit.
+\\end{lem}
+"""
+
+
+class SnapshotTests(unittest.TestCase):
+    """#176: a statement with no proof attempt file (a paper label, its proof in the tex)
+    gets the statement and proof run A reviews recorded in the pass folder at the pass's
+    start (``attempt.json``), so a repair is recognised as the amendment when the proof
+    changed since; a pass where a run landed first records nothing (unless the human
+    attests that the proof is unchanged since run A)."""
+
+    PASS = "2026-12-24-T-0900"
+
+    def setUp(self):
+        self.sb = fixtures.Sandbox()
+        self.addCleanup(self.sb.close)
+        self.tex = self.sb.write("paperhome/sections/a.tex", TEX)
+        self.pdir = os.path.join(self.sb.lib, "reviews", "paper", "lem-x", self.PASS)
+        for slug in ("paper/lem-x", "paper/lem-bare", "paper/lem-nowhere", "nb/LEM-20"):
+            self.sb.write("papers/reviews/%s/.open/%s" % (slug, self.PASS),
+                          "ticket: T-0900\nopened: 2026-12-24 10:00\n")     # as new-pass notes it
+
+    def run_cli(self, *args):
+        return fixtures.run_script("reviews.py", args=list(args) + ["--home", self.sb.lib])
+
+    def land_a(self):
+        os.makedirs(self.pdir, exist_ok=True)
+        with open(os.path.join(self.pdir, "A.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\nrun: A\nverdict: CONFIRMED\n---\n")
+
+    def test_a_tex_statement_is_snapshot_once_and_a_changed_proof_is_seen(self):
+        import decision_table as dt
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["tex"], out)
+        self.assertTrue(out["written"].endswith("/paper/lem-x/%s/attempt.json" % self.PASS), out)
+        self.assertFalse(out["kept"])
+        self.assertTrue(out["has_proof"])
+        self.assertEqual(out["reviewed_hash"], dt.statement_hash(
+            "\\begin{proof}\nBy compactness.\n\\end{proof}"))
+        self.assertEqual((out["current"], out["current_hash"]),
+                         (out["reviewed"], out["reviewed_hash"]))
+        self.assertFalse(out["changed"])
+        self.assertIn("sections/a.tex", out["reviewed"])
+        self.assertIn(out["reviewed_hash"], out["reviewed"])
+        self.assertNotIn("By compactness", json.dumps(out))     # the texts stay in the file
+        with open(out["written"], encoding="utf-8") as fh:
+            snap = json.load(fh)
+        self.assertEqual(snap["subject"], "paper:lem:x")
+        self.assertIn("Every point is illuminated.", snap["statement"])
+        self.assertIn("By compactness.", snap["proof"])
+        self.assertEqual(snap["proof_hash"], out["reviewed_hash"])
+        # run A lands; the repair amends the proof: a rerun keeps the snapshot, says it changed
+        self.land_a()
+        with open(self.tex, "w", encoding="utf-8") as fh:
+            fh.write(TEX.replace("By compactness.", "By compactness and \\cref{lem:lift}."))
+        code, again, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(again["kept"])
+        self.assertEqual(again["reviewed_hash"], out["reviewed_hash"])
+        self.assertNotEqual(again["current_hash"], out["reviewed_hash"])
+        self.assertTrue(again["changed"])
+        with open(out["written"], encoding="utf-8") as fh:
+            self.assertIn("By compactness.", json.load(fh)["proof"])    # never rewritten
+
+    def test_before_any_run_lands_a_rerun_refreshes_the_snapshot(self):
+        """Review 4: run A lost, the tex edited, the pass rerun: A will review the new text."""
+        _c, out, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        with open(self.tex, "w", encoding="utf-8") as fh:
+            fh.write(TEX.replace("By compactness.", "By compactness and more."))
+        code, again, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(again["kept"])
+        self.assertEqual(again["written"], out["written"])
+        self.assertNotEqual(again["reviewed_hash"], out["reviewed_hash"])
+        self.assertEqual(again["reviewed_hash"], again["current_hash"])
+        self.assertFalse(again["changed"])
+        with open(again["written"], encoding="utf-8") as fh:
+            self.assertIn("and more.", json.load(fh)["proof"])
+
+    def test_changed_is_read_from_the_stored_proof_text(self):
+        """Review 7: the stored text is re-hashed, not its stored hash trusted."""
+        _c, out, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.land_a()
+        with open(out["written"], encoding="utf-8") as fh:
+            snap = json.load(fh)
+        snap["proof"] = snap["proof"].replace("compactness", "something else")
+        with open(out["written"], "w", encoding="utf-8") as fh:
+            json.dump(snap, fh)
+        _c, again, _e = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertTrue(again["kept"])
+        self.assertTrue(again["changed"])
+        self.assertNotEqual(again["reviewed_hash"], again["current_hash"])
+
+    def test_only_an_open_pass_takes_a_snapshot(self):
+        """Review 5: a mistyped pass, or a concluded one, is refused (no phantom pass)."""
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", "2026-12-24-T-0901")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no open pass", err)
+        self.assertFalse(os.path.exists(os.path.join(self.sb.lib, "reviews", "paper", "lem-x",
+                                                     "2026-12-24-T-0901")))
+        self.land_a()
+        with open(os.path.join(self.pdir, "decision.md"), "w", encoding="utf-8") as fh:
+            fh.write("---\n---\n")
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest", "Ada: yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("no open pass", err)
+        self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
+
+    def test_a_blank_attestation_is_none(self):
+        self.land_a()
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest", "  ")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out["written"], out["attested"]), ("", ""))
+
+    def test_a_pass_where_a_run_landed_first_records_nothing_unless_attested(self):
+        self.land_a()
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["tex"])
+        self.assertEqual((out["written"], out["reviewed"]), ("", ""))
+        self.assertIn("not on record", out["reason"])
+        self.assertIn("--attest", out["reason"])
+        self.assertNotIn('"', out["reason"])           # the nit: no quotes to nest in a reason
+        self.assertTrue(out["current_hash"])
+        self.assertTrue(out["has_proof"])        # one follows the statement now
+        self.assertFalse(os.path.exists(os.path.join(self.pdir, "attempt.json")))
+        code, out, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest",
+                                      "Ada, 2026-12-24: the proof is unchanged since run A")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["written"], out)
+        self.assertIn("unchanged since run A", out["attested"])
+        self.assertEqual(out["reviewed_hash"], out["current_hash"])
+        with open(out["written"], encoding="utf-8") as fh:
+            self.assertIn("unchanged since run A", json.load(fh)["attested"])
+        # an attestation never replaces a snapshot on record
+        code, again, err = self.run_cli("snapshot", "paper:lem:x", self.PASS, "--attest", "x")
+        self.assertTrue(again["kept"])
+        self.assertIn("unchanged since run A", again["attested"])
+
+    def test_a_statement_with_no_proof_environment_is_recorded_without_one(self):
+        code, out, err = self.run_cli("snapshot", "paper:lem:bare", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["written"], out)
+        self.assertFalse(out["has_proof"])
+        self.assertIn("no proof environment", out["reason"])
+
+    def test_a_proof_given_elsewhere_is_the_one_recorded(self):
+        self.sb.write("paperhome/sections/b.tex",
+                      "\\begin{proof}[Proof of \\cref{lem:bare}]\nIt is lit.\n\\end{proof}\n")
+        code, out, err = self.run_cli("snapshot", "paper:lem:bare", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["has_proof"], out)
+        self.assertIn("proof sections/b.tex lines 1-3", out["reviewed"])
+        with open(out["written"], encoding="utf-8") as fh:
+            self.assertIn("It is lit.", json.load(fh)["proof"])
+
+    def test_a_missing_label_writes_nothing(self):
+        code, out, err = self.run_cli("snapshot", "paper:lem:nowhere", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out["tex"])
+        self.assertEqual(out["written"], "")
+        self.assertIn("lem:nowhere", out["reason"])
+
+    def test_a_notebook_claim_keeps_its_attempt_file(self):
+        code, out, err = self.run_cli("snapshot", "nb:LEM-20", self.PASS)
+        self.assertEqual(code, 0, err)
+        self.assertFalse(out["tex"])
+        self.assertEqual(out["written"], "")
+        self.assertIn("attempt file", out["reason"])
+        self.assertFalse(os.path.exists(os.path.join(self.sb.lib, "reviews", "nb", "LEM-20",
+                                                     self.PASS, "attempt.json")))
+
+
 if __name__ == "__main__":
     unittest.main()

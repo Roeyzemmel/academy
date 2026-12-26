@@ -915,6 +915,12 @@ class CliTests(WorkspaceCase):
         self.assertEqual(el.classes(el.read_all(self.board)), {})
 
     def test_sync_report_resolve_settle_through_the_cli(self):
+        # the records are dated from NOW, so the CLI's clock is NOW too: on the wall clock
+        # the --quiet-days 30 step closed them once NOW was 30 days past (from 2026-12-19)
+        from unittest import mock
+        clock = mock.patch.object(el, "_now", lambda: NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.make({"repo": "me/academy", "spool": "spool"})
         self.use_fake()
         el.append_file(el.spool_file(self.spool, "author@t"), err(1))

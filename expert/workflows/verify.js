@@ -172,6 +172,7 @@ const PREP = {
       required: ['request', 'request_status', 'attempt', 'reviewed_attempt'] },
     researcher: { type: 'string', description: 'blind mode: the instance field of `reviews.py researcher-for <claim> --party <each from and to of the ticket and its parent chain>` (a researcher@ instance, or human)' },
     researcher_why: { type: 'string', description: 'its why field, verbatim' },
+    snapshot: { type: 'string', description: 'blind mode: the whole output of `reviews.py snapshot <claim> <pass>`, verbatim (a JSON object: tex, written, kept, has_proof, reviewed, reviewed_hash, current, current_hash, changed, reason; #176)' },
     steps: { type: 'string', description: 'the whole output of `reviews.py steps-json <claim> <pass>`, verbatim (a JSON object: written, kept, level1, skeleton, reason)' },
   },
   required: ['ok', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
@@ -362,10 +363,11 @@ const prep = await launch(STAGE('prepare', [
   A.base_subject ? `base_subject: ${A.base_subject}` : '',
   A.findings ? `findings for the bundle: ${A.findings}` : '',
   `Once the pass is open (a resumed pass too), run \`reviews.py steps-json ${A.claim} <pass>\` once (#127: it writes the attempt's steps.json into the pass folder when the proof is in the step form, keeps one already there, and writes nothing otherwise) and return its whole output verbatim as steps; fix nothing, whatever it prints.`,
+  MODE === 'reword' ? '' : `Then run \`reviews.py snapshot ${A.claim} <pass>\` once (#176: for a paper statement, whose proof is the tex and no attempt file, it records the statement and proof run A reviews as the pass's attempt.json, keeps one already there and says whether the proof changed since; it writes nothing otherwise) and return its whole output verbatim as snapshot; fix nothing, whatever it prints.`,
   '',
   MODE === 'reword'
     ? `conclude.md section 7 steps 1-4: take the ticket, recover old.txt, check the old hash (for a reword base pass: the wording its R confirmed, #127), \`reviews.py new-pass <id> --reword-of <base pass>\` (with --base-subject when given), write the bundle with \`reviews.py reword-brief ... --out-dir <the session's scratch folder>\` (no --new-file: it takes the registry's statement; --out-dir writes it to this claim's and pass's own file and prints the path, which you return as bundle: never a shared <scratch>/bundle.md, #146); when the ticket's ask says the proof changed since the base pass (a repair after a reword GAP, #147: still a reword, even with the proof rewritten), add --proof-file <the attempt it names as the proof now> and --base-proof-file <the proof the base pass reviewed, when that file exists>, both absolute paths in the claim's home. statement_hash is the NEW statement's hash, the registry engine's: \`reviews.py hash --claim ${A.claim}\` (T-0464).`
-    : `conclude.md section 0: take the ticket (its budget field gates nothing: never block it for budget), pin and hash the statement with \`reviews.py hash --claim ${A.claim}\` (the registry engine's statement text, the hash claims_set_status checks; never a hand-copied extract, T-0464), open the pass (\`reviews.py new-pass\`, \`reviews.py dir\`). For a statement that lives in a tex file, location is the output line of \`statement.py <label> --where --home <that Author home>\` (the file and the line ranges of the statement and its proof): a section file is too large to read whole, and the reviewer has no shell to find the lines. Write nothing in the pass folder yourself (steps-json writes its steps.json). ` +
+    : `conclude.md section 0: take the ticket (its budget field gates nothing: never block it for budget), pin and hash the statement with \`reviews.py hash --claim ${A.claim}\` (the registry engine's statement text, the hash claims_set_status checks; never a hand-copied extract, T-0464), open the pass (\`reviews.py new-pass\`, \`reviews.py dir\`). For a statement that lives in a tex file, location is the output line of \`statement.py <label> --where --home <that Author home>\` (the file and the line ranges of the statement and its proof): a section file is too large to read whole, and the reviewer has no shell to find the lines. Write nothing in the pass folder yourself (steps-json writes its steps.json, snapshot its attempt.json). ` +
       'new-pass returns the open pass of this same ticket when one is open (a rerun, #89): then list in landed the run files already in its folder (A.md, B.md) with the statement_hash of each one\'s frontmatter. ' +
       'Report the claim\'s falsifier on record (falsifier; conclude.md section 0, the sources prove.js accepts, #117): one that attacked this claim; or one recorded on a declared input, or on the parent lead or direction item, whose class or statement covers it, saying how; ' +
       'or the ticket thread records one (a falsifier request on this claim, once it is back: its result); or the human waived it on the ticket or the claim (quote that thread line verbatim); else none. ' +
@@ -413,6 +415,34 @@ const STEPS = (() => {
   notes.push(`the steps-json output is no JSON object (${JSON.stringify(t.slice(0, 160))}): no step skeleton in the briefs`)
   return null
 })()
+// #176: a paper statement's attempt is the tex proof the pass recorded at its start
+// (reviews.py snapshot, attempt.json): reviewed is it, current the same read now
+const SNAP = (() => {
+  const t = String(prep.snapshot || '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
+  if (!t) return null
+  try {
+    const v = JSON.parse(t)
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v
+  } catch (e) { /* noted below */ }
+  notes.push(`the snapshot output is no JSON object (${JSON.stringify(t.slice(0, 160))}): the tex proof run A reviews is not on record`)
+  return null
+})()
+// a paper statement's pass with no snapshot cannot check a dependency amendment later: stop
+// before run A (review of 5c3007a), rather than spend a review that may end parked
+if (MODE === 'blind' && !SNAP && /^paper:/.test(A.claim)) {
+  const why = `the prepare stage returned no snapshot of ${A.claim} (the output of \`reviews.py snapshot ${A.claim} ${prep.pass}\`, a JSON object, #176): without it the proof run A reviews is not on record`
+  notes.push('ANOMALY: ' + why)
+  log('pass not started: ' + why)
+  return { claim: A.claim, outcome: 'not-started', pass: prep.pass, notes,
+    reason: why + '; rerun the ticket (the open pass is resumed, nothing landed in it)' }
+}
+const TEX = !!(SNAP && SNAP.tex)
+// the record: a snapshot with a proof in it (one without cannot show an amended proof)
+const TEX_REC = TEX && SNAP.has_proof && String(SNAP.reviewed_hash || '').trim() ? String(SNAP.reviewed || '').trim() : ''
+if (TEX && !TEX_REC) {
+  notes.push(`no tex proof on record for ${A.claim} in the pass ${prep.pass}: ` +
+    (String(SNAP.reviewed_hash || '').trim() && !SNAP.has_proof ? 'the snapshot found no proof environment after the statement' : SNAP.reason || 'the snapshot recorded none'))
+}
 const LEVEL1 = STEPS && STEPS.written && Array.isArray(STEPS.level1) ? STEPS.level1.map(String) : []
 if (STEPS && STEPS.written) notes.push(`steps.json ${STEPS.kept ? 'kept (written at the pass\'s start)' : 'written'} in the pass folder: ${LEVEL1.length} level-1 steps${STEPS.violations ? `, ${STEPS.violations} violation(s) of the step grammar` : ''}`)
 else if (STEPS) notes.push(`no steps.json: ${STEPS.reason || 'no reason given'}`)
@@ -585,6 +615,8 @@ async function requestFalsifier(gap) {
 // among the declared inputs as the registry reads them now, namespace and #pinpoint kept,
 // compared in canonical spelling (decision_table's canon_input: the table reports A's
 // suggestion in it, the prepare stage the inputs; the spelling-only part is redone here).
+// For a paper statement (#176) the attempt is the tex proof: the one run A reviewed is the
+// pass's snapshot (TEX_REC), and it was amended when the proof hash changed since.
 const PIN_GLUE = /(\b(?:thm|theorem|lem|lemma|prop|proposition|cor|corollary|defn?|definition|rmk|rem|remark|sect?|section|item|pp?|ex|example|eq|fig|figure|tab|table|claim|step|fact|obs|ch|chapter|app|appendix)|§)[\s.\-]+(?=\d)/gi
 function depKey(x) {
   const t = String(x || '').split(/\s+/).filter(Boolean).join(' ').replace(/^[`'"]+|[`'"]+$/g, '')
@@ -603,34 +635,54 @@ function amendmentIn(deps) {
   if (am.request && !open && !REPAIR_DONE.test(status)) why.push(`the repair ${am.request} ended ${status}, not delivered or closed`)
   // a placeholder is no record (second look at 7044d82: '(no attempt reported)' always
   // 'differed' from the current attempt, so an untouched proof passed)
-  const rec = String(am.reviewed_attempt || '').trim()
-  if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) why.push('the pass did not record the attempt run A reviewed')
-  else if (am.request && !open && (!String(am.attempt || '').trim() || NO_ATTEMPT.test(am.attempt.trim()) || am.attempt.trim() === am.reviewed_attempt.trim())) {
+  const rec = TEX ? TEX_REC : String(am.reviewed_attempt || '').trim()
+  const attempt = TEX ? String(SNAP.current || '') : String(am.attempt || '')
+  if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) {
+    why.push('the pass did not record the attempt run A reviewed' + (TEX ? ' (no snapshot of the tex proof)' : ''))
+  } else if (am.request && !open && TEX && (!String(SNAP.current_hash || '').trim() || SNAP.current_hash === SNAP.reviewed_hash)) {
+    why.push(`the proof of ${A.claim} in the tex (${attempt || 'not read'}) is the one run A reviewed: the proof was not amended there`)
+  } else if (am.request && !open && !TEX && (!attempt.trim() || NO_ATTEMPT.test(attempt.trim()) || attempt.trim() === rec)) {
     why.push(`the claim's current attempt (${am.attempt || 'none reported'}) is the one run A reviewed: the proof was not amended`)
   }
   if (am.request && !open && missing.length) why.push(`the declared inputs of ${A.claim} lack ${missing.join(', ')} (namespace and pinpoint as suggested)`)
   const done = !!am.request && !open && !why.length
-  return { done, missing, open, why, request: am.request || '', status, attempt: am.attempt || '' }
+  const texUnchanged = !!am.request && !open && TEX && !!rec && !SNAP.changed && SNAP.current_hash === SNAP.reviewed_hash
+  return { done, missing, open, why, request: am.request || '', status, attempt, unrecorded: !rec || NO_ATTEMPT.test(rec), texUnchanged }
 }
 async function requestAmendment(deps, st) {
   const T = ticket === 'none' ? '' : ticket
   const list = deps.join(', ')
-  const reviewed = String((prep.amendment || {}).attempt || '').trim()
-  // no repair without the attempt A reviewed on record: the human decides instead
+  const reviewed = TEX ? TEX_REC : String((prep.amendment || {}).attempt || '').trim()
+  // #176: the human is offered only what can succeed. With nothing on record no repair can
+  // be recognised as the amendment: a fresh pass after the dependencies are added (its run A
+  // reviews the amended proof); for a tex proof not yet repaired, also the human's word that
+  // it is unchanged since run A, which records it
+  const attest = `reviews.py snapshot ${A.claim} ${prep.pass} --attest <the human's words>`
+  const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies added to the proof, then a new verify ticket)`
+  const canAttest = TEX && !!String(SNAP.current_hash || '').trim() && !!SNAP.has_proof   // the proof reads now
   const how = !st.open && !st.request && !reviewed
-    ? [`The prepare stage reported no proof attempt for ${A.claim}, so the attempt run A reviewed cannot be recorded and an amendment could not be checked: file nothing. ` +
-       (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "run A suggests adding ${list} to ${A.claim}, but the attempt it reviewed is not on record: the human decides (record it and rerun, or a fresh pass)".` : 'There is no verify ticket to block.')]
+    ? [(TEX ? `The pass holds no snapshot of the tex proof of ${A.claim} that run A reviewed (${SNAP.reason || 'none recorded'})`
+            : `The prepare stage reported no proof attempt for ${A.claim}`) +
+       ', so the attempt run A reviewed is not on record and an amendment could not be checked: file nothing. ' +
+       (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "run A suggests adding ${list} to ${A.claim}, but the attempt it reviewed is not on record: the human decides (` +
+            (canAttest ? `if the proof is unchanged since run A, record it with \`${attest}\` and rerun ${T}; or ${fresh}` : fresh) + ')".'
+          : 'There is no verify ticket to block.')]
     : st.open
     ? [`An earlier run of this pass filed the repair ${st.request} (${st.status || 'status unknown'}), which is not back: file nothing. ` +
        (T ? `Block ${T}: tickets_update status blocked, waiting_on [${st.request}], note "amendment ${st.request} not back; the pass ${prep.pass} stays open".` : 'There is no verify ticket to block.')]
     : st.request
       ? [`The repair ${st.request} ended (${st.status}) without the amendment: ${st.why.join('; ')}. File nothing. ` +
-         (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "the repair ${st.request} ended (${st.status}) without the amendment of ${A.claim} (${st.why.join('; ')}): the human decides (another repair, or a fresh pass)".` : 'There is no verify ticket to block.')]
+         (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "the repair ${st.request} ended (${st.status}) without the amendment of ${A.claim} (${st.why.join('; ')}): the human decides (` +
+              (st.unrecorded ? fresh
+                : (st.texUnchanged ? `wait for the Author to land the amended proof, then rerun ${T} (the pass resumes); ` : '') +
+                  `another repair${TEX ? ' (the amendment counts once the tex proof cites them)' : ''}, or a fresh pass`) + ')".'
+            : 'There is no verify ticket to block.')]
       : [`File one repair with tickets_create: kind prove, to the Researcher instance that owns the namespace of ${A.claim} ` +
          `(for a claim of another namespace, paper: or lab:, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist), ` +
          `refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; title "Repair: add dependencies to ${A.claim}"; ` +
-         `ask (mode repair, researcher prove.js): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; write the amended proof as a new attempt. ` +
-         (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}" and its detail says "run A reviewed ${reviewed}": this repair files no verify ticket (run B of ${T}'s pass, on the amended proof, is the second verdict) and delivers with the new attempt's path. ` : '') +
+         `ask (mode repair, researcher prove.js): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; ` +
+         (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+         (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}" and its detail says "run A reviewed ${reviewed}": this repair files no verify ticket (run B of ${T}'s pass, on the amended proof, is the second verdict) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
          `deliverable: the amended proof attempt and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
          T ? `Then block ${T}: tickets_update status blocked, waiting_on [<the repair's id>], note "amendment requested: <id> (add ${list}); run A reviewed ${reviewed}; the pass ${prep.pass} stays open and resumes when it is back". ` +
              `If tickets_create refuses, block ${T} waiting_on [human] with the refusal as the reason, and return the refusal.`
@@ -694,7 +746,7 @@ if (MODE === 'reword') {
         if (!landed.has('B')) {
           const bb = await launch(STAGE('amend-brief', [
             `claim: ${A.claim}`, `pass: ${prep.pass}`, `ticket: ${ticket}`,
-            `conclude.md section 1b, "The amend run": write run B's bundle with \`reviews.py amend-brief ${A.claim} ${prep.pass} --attempt ${st.attempt || '<the claim\'s current proof attempt>'}${ticket !== 'none' ? ' --ticket ' + ticket : ''} --out-dir <the session's scratch folder>\` ` +
+            `conclude.md section 1b, "The amend run": write run B's bundle with \`reviews.py amend-brief ${A.claim} ${prep.pass} --attempt ${TEX ? JSON.stringify(st.attempt) : st.attempt || '<the claim\'s current proof attempt>'}${ticket !== 'none' ? ' --ticket ' + ticket : ''} --out-dir <the session's scratch folder>\` ` +
             '(it writes the bundle to this claim\'s and pass\'s own file and prints the path, #146), once, and return that path; on a refusal return it verbatim and write nothing else.',
           ].join('\n')), { label: 'amend-brief', phase: 'Review', agentType: CHAIR, schema: BUNDLE_OUT, effort: 'low' })
           if (!bb || bb.refusal || !String(bb.bundle || '').trim()) {
@@ -824,13 +876,14 @@ async function fileSettled(st) {
   if (decl.length || repairNotes.length) {
     if (!to.instance) notes.push(`no declaration repair filed${decl.length ? ' for ' + decl.join(', ') : ''}: no Researcher to ask (${to.why}); the record and the packet name it as an open item`)
     else {
-      const reviewed = String((prep.amendment || {}).attempt || '').trim()
+      const reviewed = TEX ? TEX_REC : String((prep.amendment || {}).attempt || '').trim()
       asks.push(`One declaration repair with tickets_create: kind prove, to ${to.instance} (${to.why}; reviews.py researcher-for), refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
         `title "Repair: declare dependencies of ${A.claim}"; ask (mode repair, researcher prove.js): ` +
         (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
         (repairNotes.length ? `and in the proof: ${repairNotes.map(noteText).join('; ')}; ` : '') +
-        'change nothing else, not the statement; write the amended proof as a new attempt. ' +
-        (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with the new attempt's path. ` : '') +
+        'change nothing else, not the statement; ' +
+        (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+        (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
         'deliverable: the amended proof attempt and the record\'s depends_on. The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
     }
   }

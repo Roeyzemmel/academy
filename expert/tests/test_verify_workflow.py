@@ -54,7 +54,11 @@ FALS = {"source": "claim", "on": "", "evidence": "lab:x-search (results/x.json):
         "found": "nothing", "request": "", "request_status": "", "statement_hash": "abcdef12"}
 NO_FALS = {"source": "none", "on": "", "evidence": "", "found": "", "request": "",
            "request_status": "", "statement_hash": ""}
-PREP = {"ok": True, "stop_reason": "", "pass": "2026-10-31-T-0001",
+# `reviews.py snapshot`'s output for a claim with an attempt file (#176): not a tex statement
+NOTEX = json.dumps({"tex": False, "written": "", "kept": False, "attested": "", "has_proof": False,
+                    "reviewed": "", "reviewed_hash": "", "current": "", "current_hash": "",
+                    "changed": False, "reason": "not a paper statement"})
+PREP = {"ok": True, "stop_reason": "", "pass": "2026-10-31-T-0001", "snapshot": NOTEX,
         "pass_dir": "/lib/reviews/paper/x/2026-10-31-T-0001", "statement_hash": "abcdef12",
         "location": "sections/a.tex:lem:x", "bundle": "", "ticket": "T-0001",
         "falsifier": FALS, "inputs": [],
@@ -643,6 +647,165 @@ class AmendAfterATests(unittest.TestCase):
         self.assertIn("amendment", calls[0]["prompt"])
         tab_a = next(c for c in calls if c["label"] == "table A")["prompt"]
         self.assertIn("add_dependency", tab_a)
+
+
+def snap(reviewed_hash="1111aaaa2222bbbb", current_hash=None, **kw):
+    """`reviews.py snapshot`'s output (#176), as the prepare stage returns it verbatim."""
+    cur = current_hash or reviewed_hash
+    s = {"tex": True, "written": "/lib/reviews/paper/lem-x/2026-10-31-T-0001/attempt.json",
+         "kept": False, "attested": "", "has_proof": True,
+         "reviewed": "sections/a.tex lines 3-5, proof lines 6-9 (proof hash %s)" % reviewed_hash
+         if reviewed_hash else "",
+         "reviewed_hash": reviewed_hash,
+         "current": "sections/a.tex lines 3-5, proof lines 6-11 (proof hash %s)" % cur,
+         "current_hash": cur, "changed": bool(reviewed_hash) and cur != reviewed_hash,
+         "reason": ""}
+    s.update(kw)
+    return json.dumps(s)
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class AmendPaperStatementTests(unittest.TestCase):
+    """#176 (T-2570): a paper statement has no attempt file, so the pass records the tex
+    proof run A reviewed (reviews.py snapshot, attempt.json) and the amendment counts when
+    that proof's hash changed; where nothing is on record, the human is offered only what
+    can succeed."""
+    run_wf = GateTests.run_wf
+    A_SUG = AmendAfterATests.A_SUG
+    FILED = AmendAfterATests.FILED
+    BUNDLE = AmendAfterATests.BUNDLE
+    LANDED_A = AmendAfterATests.LANDED_A
+    NO_AM = {"request": "", "request_status": "", "attempt": "", "reviewed_attempt": ""}
+    BACK = {"request": "T-0003", "request_status": "delivered", "attempt": "",
+            "reviewed_attempt": ""}
+    HUMAN = {"request": "", "blocked": True, "waiting_on": ["human"], "refusal": ""}
+
+    def test_the_prepare_stage_is_asked_for_the_snapshot(self):
+        _o, _l, calls = self.run_wf({"prepare": dict(PREP, snapshot=snap()), "run A": "r",
+                                     "table A": tab("GAP", "single-negative"), "conclude": DONE})
+        self.assertIn("reviews.py snapshot paper:lem:x", calls[0]["prompt"])
+
+    def test_the_snapshot_is_the_attempt_the_repair_records(self):
+        prep = dict(PREP, amendment=self.NO_AM, snapshot=snap())
+        out, labels, calls = self.run_wf({"prepare": prep, "run A": "r",
+                                          "table A": self.A_SUG, "amendment": self.FILED})
+        self.assertEqual(labels, ["prepare", "run A", "table A", "amendment"])
+        p = calls[-1]["prompt"]
+        self.assertIn("tickets_create", p)
+        self.assertNotIn("not on record", p)
+        self.assertIn("run A reviewed sections/a.tex lines 3-5, proof lines 6-9 "
+                      "(proof hash 1111aaaa2222bbbb)", p)
+        self.assertIn("sections/a.tex", p.split("ask (mode repair")[1])   # amend the tex proof
+        self.assertEqual(out["result"]["amendment_request"], "T-0003")
+
+    def test_a_changed_tex_proof_with_the_dependency_launches_the_amend_b(self):
+        prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
+                    snapshot=snap(current_hash="3333cccc4444dddd", kept=True))
+        done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
+        out, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                          "amend-brief": self.BUNDLE, "run B": "r",
+                                          "table B": tab("CONFIRMED", "confirmed-modulo", run="B"),
+                                          "conclude": done})
+        self.assertEqual(labels, ["prepare", "table A", "amend-brief", "run B", "table B", "conclude"])
+        brief = next(c for c in calls if c["label"] == "amend-brief")["prompt"]
+        self.assertIn("proof hash 3333cccc4444dddd", brief)      # the amended proof, now
+        self.assertEqual(out["result"]["anomalies"], [])
+
+    def test_an_unchanged_tex_proof_is_not_the_amendment(self):
+        prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
+                    snapshot=snap(kept=True))
+        out, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                          "amendment": self.HUMAN})
+        self.assertEqual(labels, ["prepare", "table A", "amendment"])
+        p = calls[-1]["prompt"]
+        self.assertIn("is the one run A reviewed", p)
+        self.assertIn("another repair", p)
+        self.assertIn("wait for the Author to land the amended proof, then rerun T-0001 "
+                      "(the pass resumes)", p)                         # review 3
+        self.assertNotIn("did not record", p)
+
+    def test_no_snapshot_on_record_offers_only_what_can_succeed(self):
+        """T-2570, T-2580: a pass opened before #176 (A landed, no snapshot)."""
+        none = snap(reviewed_hash="", current_hash="3333cccc4444dddd",
+                    written="", reason="run(s) A.md landed ... not on record")
+        prep = dict(PREP, amendment=self.NO_AM, landed=self.LANDED_A, snapshot=none)
+        _o, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "amendment": self.HUMAN})
+        p = calls[-1]["prompt"]
+        self.assertIn("file nothing", p)
+        self.assertIn("is not on record", p)
+        self.assertNotIn("record it and rerun", p)
+        self.assertIn("reviews.py snapshot paper:lem:x 2026-10-31-T-0001 --attest", p)
+        self.assertIn("fresh pass", p)
+        reason = p.split('reason "', 1)[1].rsplit('".', 1)[0]
+        self.assertNotIn('"', reason)                  # no quotes nested in the block reason
+        # no proof follows the statement now: an attestation could record none
+        noproof = dict(prep, snapshot=snap(reviewed_hash="", current_hash="3333cccc4444dddd",
+                                           written="", has_proof=False))
+        _o, _l, calls = self.run_wf({"prepare": noproof, "table A": self.A_SUG,
+                                     "amendment": self.HUMAN})
+        self.assertNotIn("--attest", calls[-1]["prompt"])
+        self.assertIn("fresh pass", calls[-1]["prompt"])
+        # the repair came back, but nothing records what A reviewed: a fresh pass only
+        prep = dict(prep, amendment=self.BACK, inputs=["paper:lem:lift"])
+        _o, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "amendment": self.HUMAN})
+        self.assertNotIn("run B", labels)
+        p = calls[-1]["prompt"]
+        self.assertIn("did not record the attempt run A reviewed", p)
+        self.assertNotIn("another repair", p)
+        self.assertNotIn("--attest", p)       # the proof was repaired: no attestation now
+        self.assertIn("fresh pass", p)
+
+    def test_a_notebook_claim_without_an_attempt_is_offered_a_fresh_pass_only(self):
+        prep = dict(PREP, amendment=self.NO_AM)
+        _o, _l, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
+                                     "amendment": self.HUMAN})
+        p = calls[-1]["prompt"]
+        self.assertIn("is not on record", p)
+        self.assertNotIn("record it and rerun", p)
+        self.assertNotIn("--attest", p)
+        self.assertIn("fresh pass", p)
+
+    def test_a_paper_claim_without_the_snapshot_stops_before_run_a(self):
+        """Review 2: the prepare stage returned no snapshot (or no JSON): an anomaly, no A."""
+        for bad in (None, "reviews: refused: paper:lem:x has no open pass 'x'"):
+            prep = dict(PREP, amendment=self.NO_AM)
+            prep.pop("snapshot")
+            if bad:
+                prep["snapshot"] = bad
+            out, labels, _c = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG})
+            self.assertEqual(labels, ["prepare"], bad)
+            r = out["result"]
+            self.assertEqual(r["outcome"], "not-started")
+            self.assertIn("reviews.py snapshot", r["reason"])
+            self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r)
+        # a claim of another namespace is not held to it
+        prep = dict(PREP)
+        prep.pop("snapshot")
+        _o, labels, _c = self.run_wf({"prepare": prep, "run A": "r",
+                                      "table A": tab("GAP", "single-negative"), "conclude": DONE},
+                                     claim="flat:GEO-1")
+        self.assertIn("run A", labels)
+
+    def test_the_settled_declaration_repair_of_a_paper_statement_names_the_tex(self):
+        """Review 3: the #121 declaration repair asks for the tex proof, not an attempt file."""
+        S = SettleDependenciesTests
+        plan = S.plan(S(), prep=dict(PREP, snapshot=snap()))
+        out, labels, calls = self.run_wf(plan)
+        f = next(c for c in calls if c["label"] == "settle-file")["prompt"]
+        self.assertNotIn("as a new attempt", f)
+        self.assertIn("sections/a.tex", f)
+        self.assertIn("run A reviewed sections/a.tex lines 3-5", f)
+        self.assertIn("the amended tex proof landed", f)
+
+    def test_a_snapshot_without_a_proof_is_no_record(self):
+        prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
+                    snapshot=snap(current_hash="3333cccc4444dddd", has_proof=False, kept=True))
+        out, labels, _c = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                       "amendment": self.HUMAN})
+        self.assertNotIn("run B", labels)
+        self.assertIn("no proof environment", " ".join(out["result"]["notes"]))
 
 
 @unittest.skipUnless(NODE, "node is not installed")

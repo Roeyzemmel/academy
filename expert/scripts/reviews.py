@@ -32,6 +32,11 @@
                                                       pass folder (steps.json, #127) when the
                                                       proof is in the step form; prints JSON
                                                       (written, level1, skeleton, reason)
+    py reviews.py snapshot SUBJECT PASS [--attest WORDS]
+                                                      record the statement and proof run A
+                                                      reviews (attempt.json, #176) when no
+                                                      attempt file does (a paper statement);
+                                                      prints JSON (reviewed, current, changed)
     py reviews.py abandon SUBJECT PASS --reason R     close an open pass with no decision
     py reviews.py list SUBJECT [--home H] [--json]    passes and their records
 
@@ -76,6 +81,19 @@ items) and a later repair diffs its step hashes against it. The command prints t
 level-1 steps and the step skeleton (each step's assertion with its ``BY`` / ``DEF``)
 that the workflow puts in the reviewers' brief; a proof without steps, or a statement
 with no attempt file (a tex proof), writes nothing and says why.
+
+**A paper statement's attempt** (#176). A notebook claim's proof is an attempt file, so
+the attempt run A reviewed is a path the pass records in its repair ask; a paper label's
+proof is the tex, which no file records. At a blind pass's start the verify workflow runs
+``snapshot``: for a statement of the ``paper`` rule set it writes ``<pass>/attempt.json``
+(the statement and the proof that follows it, as the Author plugin's ``statement.py``
+reads them, with the proof's hash), kept on a resumed pass, and prints the pointer it
+recorded (``reviewed``) beside the same read now (``current``) and whether the proof
+hash ``changed``: a dependency amendment counts only when it did. A pass where a run
+landed before any snapshot (opened before #176) records nothing, since the proof it
+reviewed is not on record, unless ``--attest`` gives the human's words that the proof is
+unchanged since run A. Until a run lands, a rerun rewrites the snapshot (a lost run A);
+only an open pass takes one. Any other subject writes nothing.
 
 **A renamed record** (T-0476, the human's decision of 2026-10-17: a label rename is a
 rewording, given one reword run). The record's id is its label, so a rename makes a new
@@ -795,6 +813,182 @@ def pass_steps(home, subject, pass_name, attempt=None, runner=None):
     return out
 
 
+SNAPSHOT_FILE = "attempt.json"
+#: a run record in a pass folder (land_verdict.py: A.md, A-2.md, A-noverdict.md)
+RE_RUN_FILE = re.compile(r"^[ABR](?:-[^\\/]+)?\.md$")
+
+
+def _namespace_home(ns):
+    """``(home, rule set)`` of namespace ``ns``: its home in workspace.json (None when it
+    has none) and the registry rule set (``paper``, ``notebook``, ``lab``; '' when the
+    engine cannot be found)."""
+    if not ns:
+        return None, ""
+    try:
+        plugin = os.path.join(ex.ac.repo_root(), "academy")
+        if plugin not in sys.path:
+            sys.path.insert(0, plugin)
+        from registry.core import workspace as rws
+        info = rws.namespaces().get(ns) or {}
+        home = info.get("home")
+        return (str(home) if home else None), rws.rule_set(ns, home)
+    except Exception:        # no workspace or engine: not a tex statement we can read
+        return None, ""
+
+
+def statement_cli(label, home):
+    """``(code, stdout, stderr)`` of the Author plugin's ``statement.py <label> --proof
+    --json --home <home>``: the statement's environment and the proof that follows it."""
+    import subprocess
+    cmd = [sys.executable, os.path.join(ex.ac.repo_root(), "author", "scripts",
+                                        "statement.py"), label, "--proof", "--json",
+           "--home", str(home)]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 2, "", str(exc)
+    return p.returncode, p.stdout, p.stderr
+
+
+def tex_statement(subject, runner=None):
+    """``(is_tex, rec, why)`` for ``subject`` (#176). ``is_tex``: its namespace's rule set
+    is ``paper``, so its proof lives in the tex and no proof attempt file records it.
+    ``rec``: ``{file, lines, proof_file, proof_lines, statement, proof}`` as the Author
+    plugin's ``statement.py`` reads them now (the proof that follows the statement, or one
+    elsewhere that names it; ``proof_lines`` None and ``proof`` '' when there is none), or
+    None with ``why``.
+    ``runner(label, home)`` replaces :func:`statement_cli`."""
+    ns, name = split_subject(subject)
+    home, rules = _namespace_home(ns)
+    if rules != "paper":
+        return False, None, ""
+    if not home:
+        return True, None, "the paper namespace %s has no home in workspace.json" % ns
+    code, stdout, stderr = (runner or statement_cli)(name, home)
+    try:
+        data = json.loads(stdout) if str(stdout or "").strip() else None
+    except ValueError:
+        data = None
+    found = (data.get("found") or []) if isinstance(data, dict) else []
+    if not found:
+        return True, None, ("statement.py found no statement labelled %s in %s (%s)" % (
+            name, home, " ".join(str(stderr or "").split())[:300] or "exit %s" % code))
+    r = found[0]
+    proof = r.get("proof") or {}
+    return True, {"file": r.get("file") or "", "lines": r.get("lines") or [],
+                  "proof_file": proof.get("file") or r.get("file") or "",
+                  "proof_lines": proof.get("lines") or None,
+                  "statement": r.get("text") or "", "proof": proof.get("text") or ""}, ""
+
+
+def _snapshot_id(rec, h):
+    """How a snapshot names the attempt: ``<file> lines A-B, proof lines C-D (proof hash
+    H)``, the pointer a brief and a repair ask can give."""
+    lines = rec.get("lines") or ["?", "?"]
+    pl = rec.get("proof_lines")
+    pf = rec.get("proof_file") or ""
+    where = "proof %s lines" % pf if pf and pf != rec.get("file") else "proof lines"
+    return "%s lines %s-%s, %s (proof hash %s)" % (
+        rec.get("file") or "?", lines[0], lines[-1],
+        "%s %s-%s" % (where, pl[0], pl[-1]) if pl else "no proof environment follows", h)
+
+
+def pass_snapshot(home, subject, pass_name, attest=None, runner=None, now=None):
+    """Record the statement and proof run A reviews when no proof attempt file does (#176:
+    a paper label, whose proof is the tex), as ``<pass>/attempt.json``, and say whether
+    the proof changed since. Returns ``{"tex", "written", "kept", "attested",
+    "has_proof", "reviewed", "reviewed_hash", "current", "current_hash", "changed",
+    "reason"}`` (no texts: they stay in the file; ``has_proof``: the snapshot holds a
+    proof, or with none on record, one follows the statement now). ``reviewed`` is the
+    snapshot's pointer (``_snapshot_id``), ``current`` the same read now; ``changed`` is
+    true when the stored proof text, hashed now, differs from the proof now.
+
+    Raises Refused unless ``pass_name`` is an open pass of ``subject`` (``new-pass``
+    opened it; no decision.md or abandoned.md). Until a run lands the snapshot is
+    (re)written on every call, so a rerun after a lost run A records what the next A
+    reviews; once one has landed it is kept and never rewritten. A pass where a run landed
+    before any snapshot (opened before #176) has the proof it reviewed off record, and
+    nothing is written unless ``attest`` (the human's words that the proof is unchanged
+    since run A) is given. A subject that is not a tex statement (a notebook or lab claim,
+    whose attempt file the prepare stage reports) writes nothing."""
+    attest = str(attest or "").strip()
+    if pass_name not in open_passes(home, subject):
+        raise Refused("%s has no open pass %r (new-pass opens one; a concluded or "
+                      "abandoned pass takes no snapshot)" % (subject, pass_name))
+    out = {"tex": False, "written": "", "kept": False, "attested": "", "has_proof": False,
+           "reviewed": "", "reviewed_hash": "", "current": "", "current_hash": "",
+           "changed": False, "reason": ""}
+    is_tex, rec, why = tex_statement(subject, runner)
+    if not is_tex:
+        out["reason"] = ("%s is not a paper statement: its proof attempt file is the "
+                         "attempt (the prepare stage reports it); no %s"
+                         % (subject, SNAPSHOT_FILE))
+        return out
+    out["tex"] = True
+    if rec is not None:
+        out["current_hash"] = statement_hash(rec["proof"])
+        out["current"] = _snapshot_id(rec, out["current_hash"])
+        out["has_proof"] = bool(rec["proof_lines"])     # the snapshot's, once there is one
+    d = pass_dir(home, subject, pass_name)
+    path = os.path.join(d, SNAPSHOT_FILE)
+    landed = sorted(f for f in (os.listdir(d) if os.path.isdir(d) else ())
+                    if RE_RUN_FILE.match(f))
+    reasons = []
+    snap = None
+    if os.path.isfile(path) and (landed or rec is None):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                snap = json.load(fh)
+        except (OSError, ValueError) as exc:
+            out["reason"] = "the pass's %s cannot be read (%s): not rewritten" % (
+                SNAPSHOT_FILE, exc)
+            return out
+        out["kept"] = True
+        if attest:
+            reasons.append("a snapshot is on record: the attestation is not taken")
+    elif rec is None:
+        out["reason"] = "%s: no %s" % (why, SNAPSHOT_FILE)
+        return out
+    elif landed and not attest:
+        out["reason"] = (
+            "run(s) %s landed in the pass %s before any snapshot (a pass opened before "
+            "#176): the proof run A reviewed is not on record, and a snapshot taken now "
+            "may not be it; only the human's word that the proof is unchanged since run A "
+            "records it (reviews.py snapshot %s %s --attest <their words>), else a fresh "
+            "pass" % (", ".join(landed), pass_name, subject, pass_name))
+        return out
+    else:
+        snap = {"subject": subject, "pass": pass_name,
+                "taken": (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M"),
+                "attested": attest if landed else "",
+                "statement_hash": registry_statement(subject)[1] or "",
+                "file": rec["file"], "lines": rec["lines"], "proof_file": rec["proof_file"],
+                "proof_lines": rec["proof_lines"],
+                "proof_hash": out["current_hash"], "attempt": out["current"],
+                "statement": rec["statement"], "proof": rec["proof"]}
+        os.makedirs(d, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(snap, fh, indent=1, ensure_ascii=False)
+            fh.write("\n")
+        out["written"] = path.replace("\\", "/")
+    out["attested"] = str(snap.get("attested") or "")
+    out["has_proof"] = bool(snap.get("proof_lines"))
+    out["reviewed"] = str(snap.get("attempt") or "")
+    # the stored text, hashed now: what run A was given, whatever hash was stored with it
+    out["reviewed_hash"] = (statement_hash(snap["proof"]) if isinstance(snap.get("proof"), str)
+                            else str(snap.get("proof_hash") or ""))
+    out["changed"] = bool(out["reviewed_hash"] and out["current_hash"]
+                          and out["reviewed_hash"] != out["current_hash"])
+    if not out["has_proof"]:
+        reasons.append("no proof environment follows the statement: the snapshot holds "
+                       "the statement alone, so an amended proof cannot be recognised")
+    if rec is None:
+        reasons.append("the proof cannot be read now (%s)" % why)
+    out["reason"] = "; ".join(reasons)
+    return out
+
+
 def list_passes(home, subject):
     """Every pass folder of ``subject``, oldest first: ``{"pass", "dir", "files",
     "outcome", "abandoned"}`` (``outcome``: what its decision.md records, #147)."""
@@ -901,6 +1095,13 @@ def main(argv=None):
     sj.add_argument("--attempt", help="the attempt file (default: the record's proof:, else "
                                       "its newest attempt, as registry.py steps finds it)")
     sj.add_argument("--home")
+    sn = sub.add_parser("snapshot", help="record the statement and proof run A reviews in "
+                        "the pass folder (attempt.json, #176; a paper statement only)")
+    sn.add_argument("subject")
+    sn.add_argument("pass_name")
+    sn.add_argument("--attest", help="the human's words that the proof is unchanged since "
+                                     "run A: records it in a pass where a run landed first")
+    sn.add_argument("--home")
     ab = sub.add_parser("abandon")
     ab.add_argument("subject")
     ab.add_argument("pass_name")
@@ -1002,6 +1203,18 @@ def main(argv=None):
             return 1
         print(json.dumps(pass_steps(home, args.subject, args.pass_name, args.attempt),
                          indent=2, ensure_ascii=False))
+        return 0
+    if args.cmd == "snapshot":
+        if not split_subject(args.subject)[0]:
+            sys.stderr.write("reviews: refused: %r is not a namespaced id (ns:id)\n"
+                             % args.subject)
+            return 1
+        try:
+            res = pass_snapshot(home, args.subject, args.pass_name, args.attest)
+        except Refused as exc:
+            sys.stderr.write("reviews: refused: %s\n" % exc)
+            return 1
+        print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
     if args.cmd == "abandon":
         try:

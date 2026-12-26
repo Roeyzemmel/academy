@@ -83,6 +83,80 @@ class Statement(unittest.TestCase):
         rec = st.find(self.home, {}, "prop:free", proof=True)
         self.assertNotIn("proof", rec)
 
+    def test_a_proof_elsewhere_that_names_the_statement_is_its_proof(self):
+        """#176: a theorem stated in the introduction and proved in a later section
+        (\\begin{proof}[Proof of \\cref{thm:x}]): that proof, with its own file."""
+        with open(os.path.join(self.home, "sections", "a-unread.tex"), "w", newline="") as fh:
+            fh.write("\\begin{proof}[Proof of \\cref{prop:free}] not in the paper \\end{proof}\n")
+        with open(os.path.join(self.home, "main.tex"), "w") as fh:
+            fh.write("\\input{sections/flat}\n\\input{sections/later}\n")
+        with open(os.path.join(self.home, "sections", "later.tex"), "w", newline="") as fh:
+            fh.write("\\section{Later}\n% \\begin{proof}[Proof of \\cref{prop:free}] old \\end{proof}\n"
+                     "\\begin{proof}[Proof of \\cref{lem:other,prop:free}]\nIt is free.\n"
+                     "\\begin{proof} inner \\end{proof}\n\\end{proof}\n")
+        rec = st.find(self.home, {}, "prop:free", proof=True)
+        self.assertEqual(("sections/later.tex", [3, 6]), (rec["proof"]["file"], rec["proof"]["lines"]))
+        self.assertTrue(rec["proof"]["text"].startswith("\\begin{proof}[Proof of"))
+        self.assertTrue(rec["proof"]["text"].endswith("inner \\end{proof}\n\\end{proof}"))
+        self.assertEqual("prop:free: sections/flat.tex lines 17-19, proof sections/later.tex lines 3-6",
+                         st.where_line(rec))
+        # an adjacent proof is still the statement's own, with no file of its own
+        self.assertNotIn("file", st.find(self.home, {}, "lem:lift", proof=True)["proof"])
+
+    def _home(self, files):
+        d = tempfile.mkdtemp(prefix="stmt-")
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "sections"))
+        with open(os.path.join(d, "main.tex"), "w") as fh:
+            fh.write("".join("\\input{sections/%s}\n" % n for n in files))
+        for n, t in files.items():
+            with open(os.path.join(d, "sections", n + ".tex"), "w", newline="") as fh:
+                fh.write(t)
+        return d
+
+    def test_only_a_proof_of_the_label_itself_is_its_remote_proof(self):
+        """Review of 518e2e2: a title that only cites the label, a sketch, a second proof
+        or a longer label is not the proof; the title must begin "Proof of" its reference."""
+        d = self._home({"a": "\\begin{lem}\\label{lem:a} A.\\end{lem}\nText.\n\n"
+                             "\\begin{proof}[Proof of \\cref{lem:ab}]\nAB.\n\\end{proof}\n"})
+        self.assertNotIn("proof", st.find(d, {}, "lem:a", proof=True))
+        d = self._home({"a": "\\begin{lem}\\label{lem:a} A.\\end{lem}\nText.\n",
+                        "b": "\\begin{proof}[Proof of \\cref{thm:B}, using \\cref{lem:a}]\nB.\n\\end{proof}\n"
+                             "\\begin{proof}[Proof of \\cref{lem:a}]\nThe real one.\n\\end{proof}\n"})
+        self.assertIn("The real one.", st.find(d, {}, "lem:a", proof=True)["proof"]["text"])
+        d = self._home({"a": "\\begin{thm}\\label{thm:A} A.\\end{thm}\nText.\n\n"
+                             "\\begin{proof}[Sketch of the proof of \\cref{thm:A}]\nIdea.\n\\end{proof}\n",
+                        "b": "\\begin{proof}[Proof of \\cref{thm:A}]\nFull.\n\\end{proof}\n"})
+        self.assertIn("Full.", st.find(d, {}, "thm:A", proof=True)["proof"]["text"])
+        d = self._home({"a": "\\begin{thm}\\label{thm:A} A.\\end{thm}\nText.\n"
+                             "\\begin{thm}\\label{thm:C} C.\\end{thm}\nText.\n",
+                        "b": "\\begin{proof}[Second proof of \\cref{thm:A}]\n2nd.\n\\end{proof}\n"
+                             "\\begin{proof}[Proof of \\cref{thm:A,thm:C}]\nBoth.\n\\end{proof}\n"
+                             "\\begin{proof}[Proof of \\cref{thm:A}]\nFull.\n\\end{proof}\n"})
+        self.assertIn("Full.", st.find(d, {}, "thm:A", proof=True)["proof"]["text"])   # exact first
+        self.assertIn("Both.", st.find(d, {}, "thm:C", proof=True)["proof"]["text"])  # a shared one
+        d = self._home({"a": "\\begin{thm}\\label{thm:A} A.\\end{thm}\nText.\n",
+                        "b": "\\begin{proof}[Second proof of \\cref{thm:A}]\n2nd.\n\\end{proof}\n"})
+        self.assertNotIn("proof", st.find(d, {}, "thm:A", proof=True))
+
+    def test_a_margin_note_between_statement_and_proof_is_skipped(self):
+        """#176 (T-2593, lem:marked-point-chart): a note macro after \\end{lem} hid the proof."""
+        text = ("\\begin{lem}\\label{lem:n} N.\\end{lem}\n\\Claude[check]{T-1 (b2): a {nested} note}\n"
+                "\\Ada{why?}\n\\begin{proof} P. \\end{proof}\n")
+        end = text.index("\\end{lem}") + len("\\end{lem}")
+        start, stop = st.proof_span(text, end, notes=("Claude", "Ada"))
+        self.assertEqual(text[start:stop], "\\begin{proof} P. \\end{proof}")
+        self.assertIsNone(st.proof_span(text, end))                  # no note macros named
+        prose = text.replace("\\Ada{why?}", "Then a sentence.")
+        self.assertIsNone(st.proof_span(prose, end, notes=("Claude", "Ada")))
+        self.assertEqual(("Claude", "cl", "Ada"),
+                         st.note_macros({"author": {"noteMacros": {"machine": ["\\Claude", "\\cl"],
+                                                                   "human": ["\\Ada"]}}}))
+        self.assertEqual(("Claude", "cl"), st.note_macros({}))
+        with open(os.path.join(self.home, "sections", "flat.tex"), "w", newline="") as fh:
+            fh.write(text.replace("\\Ada{why?}\n", ""))
+        self.assertIn("proof", st.find(self.home, {}, "lem:n", proof=True))   # the default \Claude
+
     def test_a_proof_in_its_own_wrapper_is_found(self):
         """#113: the statement and its proof each wrapped (\\end{lem} \\end{sketch}
         \\end{added} | \\begin{added} \\begin{sketch} \\begin{proof}); a sketch with no
