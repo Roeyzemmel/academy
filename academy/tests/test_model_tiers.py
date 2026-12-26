@@ -61,8 +61,8 @@ class TestTierMap(Tmp):
     def test_the_academy_default(self):
         self.assertEqual(ac.TIERS, ("base", "medium", "large", "max"))
         self.assertEqual(ac.DEFAULT_MODEL_TIERS,
-                         {"base": "haiku", "medium": "sonnet", "large": "claude-opus-5-5",
-                          "max": "claude-opus-5-5"})
+                         {"base": "haiku", "medium": "sonnet", "large": "opus",
+                          "max": "claude-opus-5-6"})
         ws = self.workspace()
         self.assertEqual(ws["models"]["tiers"], ac.DEFAULT_MODEL_TIERS)
         self.assertEqual(ac.model_tiers(ws), ac.DEFAULT_MODEL_TIERS)
@@ -71,7 +71,7 @@ class TestTierMap(Tmp):
     def test_a_partial_map_is_merged_over_the_default(self):
         ws = self.workspace(models={"tiers": {"medium": "opus", "max": "fable"}})
         self.assertEqual(ac.model_tiers(ws), {"base": "haiku", "medium": "opus",
-                                              "large": "claude-opus-5-5", "max": "fable"})
+                                              "large": "opus", "max": "fable"})
         self.assertEqual(ac.tier_model("medium", ws), "opus")
 
     def test_bad_maps_are_refused(self):
@@ -99,7 +99,7 @@ class TestTierMap(Tmp):
                 self.assertEqual(ac.model_problems(extra), [])
 
     def test_launch_model_is_the_agent_tool_alias(self):
-        self.assertEqual(ac.launch_model("claude-opus-5-5"), "opus")
+        self.assertEqual(ac.launch_model("claude-opus-5-6"), "opus")
         self.assertEqual(ac.launch_model("claude-fable-5-1"), "fable")
         self.assertEqual(ac.launch_model("sonnet"), "sonnet")
         self.assertEqual(ac.launch_model("claude-haiku-4-5"), "haiku")
@@ -111,10 +111,11 @@ class TestTierMap(Tmp):
 
 
 class TestGradingFloor(Tmp):
-    def test_default_primaries_unchanged(self):
+    def test_the_default_primaries_are_an_explicit_list(self):
         ws = self.workspace()
         self.assertEqual(ws["grading"]["minTier"], "large")
-        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5"))
+        self.assertEqual(ac.PRIMARY_OPUS, ("opus-5.5", "opus-5.6"))
+        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5", "opus-5.6"))
         self.assertEqual(ac.primary_models(ws), ac.DEFAULT_PRIMARY_MODELS)
 
     def test_the_floor_follows_the_tier_map(self):
@@ -125,20 +126,72 @@ class TestGradingFloor(Tmp):
                             grading={"minTier": "max", "primaryModels": []})
         self.assertEqual(ac.primary_models(ws), ("fable",))
 
-    def test_a_bare_alias_names_no_version_and_grants_nothing(self):
-        # roster-rules.md: a bare "opus" names no version and is read as a fallback; so
-        # does a model id the labeller cannot version yet (model_label)
-        for model in ("opus", "claude-opus-6-0"):
-            ws = self.workspace(models={"tiers": {"large": model, "max": model}})
-            self.assertEqual(ac.primary_models(ws), ("fable",), model)
+    ALL = ("fable", "opus-5.5", "opus-5.6")
 
-    def test_floor_tiers_without_a_version_are_warned(self):
-        self.assertEqual(ac.model_warnings(self.workspace()), [])
-        ws = self.workspace(models={"tiers": {"large": "opus", "max": "opus"}})
-        warned = ac.model_warnings(ws)
-        self.assertEqual(len(warned), 2)
-        self.assertIn("claude-opus-5-5", warned[0])
+    def test_moving_max_between_opus_and_fable_loses_no_authority(self):
+        """The one-line switch (workspace.json models.tiers.max), in either direction and
+        under every floor: the reviews of the other model keep their standing."""
+        for grading in ({}, {"minTier": "large"}, {"minTier": "max"}, {"minTier": "none"}):
+            for top in ("claude-opus-5-6", "claude-fable-5-2", "claude-fable-6-0", "fable",
+                        "opus", "claude-opus-5-5"):
+                with self.subTest(max=top, grading=grading):
+                    ws = self.workspace(models={"tiers": {"max": top}}, grading=dict(grading))
+                    self.assertEqual(set(ac.primary_models(ws)), set(self.ALL))
+                    self.assertEqual(ac.model_warnings(ws), [])
+
+    def test_the_unversioned_alias_is_valid_and_its_reviews_count_by_the_recorded_id(self):
+        """large: opus warns about nothing; a review counts by the exact id it records, so
+        one recorded as a bare "opus" is no primary, nor is an older Opus."""
+        for named in (None, ["fable"], []):
+            ws = self.workspace(models={"tiers": {"large": "opus", "max": "opus"}},
+                                grading={} if named is None else {"primaryModels": named})
+            self.assertEqual(ac.model_warnings(ws), [])
+            prim = ac.primary_models(ws)
+            for name in ("claude-opus-5-5", "claude-opus-5-6[1m]"):
+                self.assertIn(ac.model_label(name), prim, named)
+            for name in ("opus", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-1-20250805",
+                         "claude-sonnet-5-6", "haiku", ""):
+                self.assertNotIn(ac.model_label(name), prim, name)
+
+    def test_naming_the_alias_as_a_primary_names_the_versions_never_a_bare_opus(self):
+        for named, want in ((["fable", "opus"], self.ALL), (["fable", "claude-opus-5"], ("fable",))):
+            grading = {"primaryModels": named, "minTier": "none"}
+            for ws in (self.workspace(grading=dict(grading)), {"grading": grading}):
+                self.assertEqual(ac.primary_models(ws), want)
+
+    def test_an_older_or_unversioned_id_in_the_map_grants_nothing_and_is_warned(self):
+        for model in ("claude-opus-4-8", "claude-opus-5", "claude-3-opus-20240229"):
+            with self.subTest(model=model):
+                ws = self.workspace(models={"tiers": {"large": model, "max": model}})
+                self.assertEqual(ac.primary_models(ws), self.ALL)
+                warned = ac.model_warnings(ws)
+                self.assertEqual(len(warned), 2)
+                self.assertIn(model, warned[0])
+                self.assertIn("count for nothing", warned[0])
+        # sonnet at the floor: as before
+        ws = self.workspace(models={"tiers": {"large": "sonnet"}})
+        self.assertEqual(ac.primary_models(ws), self.ALL)
+        self.assertEqual(len(ac.model_warnings(ws)), 1)
+        # an older Opus the workspace names itself is its own explicit choice
+        ws = self.workspace(models={"tiers": {"large": "claude-opus-4-8"}},
+                            grading={"primaryModels": ["fable", "opus-4.8"]})
+        self.assertIn("opus-4.8", ac.primary_models(ws))
+        self.assertEqual(ac.model_warnings(ws), [])
+        # the floor switched off: nothing to warn about
         self.assertEqual(ac.model_warnings(dict(ws, grading={"minTier": "none"})), [])
+
+    def test_a_newer_opus_in_the_map_counts_and_is_warned_until_it_is_named(self):
+        """max: claude-opus-6-0 needs no code change; but its authority comes from the map
+        alone and would go when the tier moves on, so that is said, raw and loaded alike."""
+        extra = {"models": {"tiers": {"max": "claude-opus-6-0"}}}
+        for ws in (self.workspace(**extra), extra):
+            self.assertEqual(ac.primary_models(ws), self.ALL + ("opus-6.0",))
+            warned = ac.model_warnings(ws)
+            self.assertEqual(len(warned), 1)
+            self.assertIn('"primaryModels": ["fable", "opus-5.5", "opus-5.6", "opus-6.0"]', warned[0])
+        named = dict(extra, grading={"primaryModels": list(self.ALL) + ["opus-6.0"]})
+        for ws in (self.workspace(**named), named):
+            self.assertEqual(ac.model_warnings(ws), [])
 
     def test_raw_and_loaded_dicts_agree(self):
         for grading in ({}, {"primaryModels": ["claude-fable-5-1"]},
@@ -149,13 +202,25 @@ class TestGradingFloor(Tmp):
 
     def test_model_label(self):
         for name, want in (("claude-opus-5-5[1m]", "opus-5.5"), ("Opus 5.5", "opus-5.5"),
+                           ("claude-opus-5-6", "opus-5.6"), ("claude-opus-5-6[1m]", "opus-5.6"),
+                           ("Opus 5.6", "opus-5.6"), ("Opus 5.6 (1M context)", "opus-5.6"),
+                           ("opus-5.6", "opus-5.6"), ("opus_5_6", "opus-5.6"), ("opus5.6", "opus-5.6"),
+                           ("claude-opus-5-6-20261220", "opus-5.6"),
+                           ("claude-opus-5-6@20261220", "opus-5.6"),
+                           ("us.anthropic.claude-opus-5-6-v1:0", "opus-5.6"),
+                           ("claude-opus-6-0", "opus-6.0"), ("claude-opus-10-12", "opus-10.12"),
+                           ("claude-opus-4-1-20250805", "opus-4.1"),
+                           # a major alone, and a date or a context size after it, is no version
+                           ("claude-opus-5", "opus"), ("claude-opus-5[1m]", "opus"),
+                           ("claude-opus-4-20250514", "opus"), ("claude-3-opus-20240229", "opus"),
+                           ("Opus 5 1M", "opus"), ("claude-fable-5-2[1m]", "fable"),
                            ("claude-fable-5-1", "fable"), ("opus", "opus"),
                            ("claude-sonnet-4-5", "sonnet"), ("", ""), ("x", "x")):
             self.assertEqual(ac.model_label(name), want, name)
 
     def test_named_primaries_add_to_the_floor_and_none_switches_it_off(self):
         ws = self.workspace(grading={"primaryModels": ["claude-fable-5-1"]})
-        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5"))
+        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5", "opus-5.6"))
         ws = self.workspace(grading={"primaryModels": ["fable"], "minTier": "none"})
         self.assertEqual(ac.primary_models(ws), ("fable",))
         with self.assertRaises(ac.ConfigError):
@@ -193,7 +258,7 @@ class TestResolver(Tmp):
         ws = self.workspace()
         r = ac.resolve_agent("expert:rigor-reviewer", ws, REPO)
         self.assertEqual((r["agent"], r["tier"], r["model"], r["launch"], r["override"]),
-                         ("expert:rigor-reviewer", "max", "claude-opus-5-5", "opus", False))
+                         ("expert:rigor-reviewer", "max", "claude-opus-5-6", "opus", False))
         self.assertEqual(ac.resolve_agent("rigor-reviewer", ws, REPO)["agent"],
                          "expert:rigor-reviewer")
         with self.assertRaises(ac.ConfigError):
@@ -223,14 +288,13 @@ class TestResolver(Tmp):
         with redirect_stdout(out):
             self.assertEqual(models.main(["check", "--workspace", path]), 0)
         self.assertIn("expert:clerk", out.getvalue())          # named as an override
-        # a tier the grading floor reaches whose model the labeller cannot version
-        path = self.ws_file(models={"tiers": {"large": "claude-opus-6-0",
-                                              "max": "claude-opus-6-0"}})
+        # a tier the grading floor reaches whose model gives no grading authority
+        path = self.ws_file(models={"tiers": {"large": "claude-opus-4-8"}})
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(models.main(["check", "--workspace", path]), 0)
-        self.assertIn("claude-opus-6-0", out.getvalue())
-        self.assertIn("names no version", out.getvalue())
+        self.assertIn("claude-opus-4-8", out.getvalue())
+        self.assertIn("count for nothing", out.getvalue())
 
     def test_launches_is_the_workflow_models_argument(self):
         """``launches`` prints the JSON object a skill passes as a workflow's
@@ -302,7 +366,7 @@ class TestResolver(Tmp):
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("max", proc.stdout)
-        self.assertIn("claude-opus-5-5", proc.stdout)
+        self.assertIn("claude-opus-5-6", proc.stdout)
 
 
 if __name__ == "__main__":

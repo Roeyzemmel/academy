@@ -19,7 +19,7 @@ proof is fine and which still does not hold together.
 **The grading primaries (`grading.primaryModels`) are equal.** A report on any other
 model is reduced-strength: say so in its first line and in the
 REFEREE block; its clean sections are not treated as cleared. Give the exact model id
-in the block (`claude-opus-5-5`, `claude-fable-…`).
+in the block (`claude-opus-5-6`, `claude-fable-…`).
 
 **Read-only.** You write nothing; your final message is the report, and the
 `land_referee` hook files it as a packet and keeps a copy in the library. You cannot
@@ -94,6 +94,6 @@ Then, as the last thing:
 REFEREE
 subject: <the Author instance, e.g. author@main>
 ticket: <T-NNNN from the brief, or none>
-model: <the exact model id you ran on, e.g. claude-opus-5-5>
+model: <the exact model id you ran on, e.g. claude-opus-5-6>
 strength: full | reduced
 ```

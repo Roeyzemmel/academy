@@ -29,6 +29,10 @@ import review_launch_guard as guard  # noqa: E402
 
 NODE = shutil.which("node")
 
+#: what lost_run.py prints for a Fable run stopped by Fable's limit, and by the account's own
+HIT_LIMIT = {"output": '{"verdict": "usage-limit", "model": "fable", "cause": "You\'ve hit your Fable limit"}'}
+HIT_ACCOUNT = {"output": '{"verdict": "other", "model": "fable", "cause": "You\'ve hit your 5-hour limit"}'}
+
 # The harness provides agent/phase/log/args; the fake answers by stage and run label.
 HARNESS = r"""
 const fs = require('fs')
@@ -154,12 +158,19 @@ class GateTests(unittest.TestCase):
         self.assertIn("statement moved", " ".join(out["result"]["notes"]))
 
     def test_a_lost_run_is_not_relaunched_and_an_unlanded_one_is(self):
-        # lost on the max model: one relaunch on opus (T-1682); lost again: nothing further
-        out, labels, calls = self.run_wf({"prepare": PREP, "run A": None, "run A (opus fallback)": None,
-                                          "conclude": DONE})
-        self.assertEqual(labels, ["prepare", "run A", "run A (opus fallback)", "conclude"])
-        self.assertEqual([c.get("model") for c in calls[1:3]], ["fable", "opus"])
+        # lost on Fable's usage limit: one relaunch on opus; lost again: nothing further
+        out, labels, calls = self.run_wf({"prepare": PREP, "run A": None, "cause of run A": HIT_LIMIT,
+                                          "run A (opus fallback)": None, "conclude": DONE})
+        self.assertEqual(labels, ["prepare", "run A", "cause of run A", "run A (opus fallback)", "conclude"])
+        self.assertEqual([calls[1].get("model"), calls[3].get("model")], ["fable", "opus"])
         self.assertIn("run A lost", " ".join(out["result"]["notes"]))
+        # lost for any other cause, or an unknown one: not relaunched, and the record says why
+        for cause, said in ((HIT_ACCOUNT, "5-hour limit"), (None, "the cause stage returned nothing")):
+            out, labels, calls = self.run_wf({"prepare": PREP, "run A": None, "cause of run A": cause,
+                                              "conclude": DONE})
+            self.assertEqual(labels, ["prepare", "run A", "cause of run A", "conclude"])
+            self.assertIn(said, " ".join(out["result"]["notes"]))
+            self.assertEqual(out["result"]["model_fallbacks"], [])
         # lost on opus itself: never relaunched
         _o, labels, _ = self.run_wf({"prepare": PREP, "run A": None, "conclude": DONE},
                                     models={"expert:rigor-reviewer": "opus"})
@@ -922,6 +933,7 @@ class SettleDependenciesTests(unittest.TestCase):
         the pass concludes as a disagreement saying the settler returned nothing."""
         plan = self.plan(done={"outcome": "disagreement", "proposed_status": ""})
         plan["settler"] = None
+        plan["cause of settler"] = HIT_ACCOUNT
         out, labels, calls = self.run_wf(plan)
         self.assertNotIn("settler (retry)", labels)
         self.assertNotIn("settle", labels)
@@ -1050,9 +1062,10 @@ class MaxTierModelTests(unittest.TestCase):
             self.assertEqual(out["result"]["launch_models"], {"expert:rigor-reviewer": want})
 
     def test_a_fallback_reaches_the_record_and_the_ticket(self):
-        out, labels, calls = self.run_wf({"prepare": PREP, "run A": None, "run A (opus fallback)": "r",
+        out, labels, calls = self.run_wf({"prepare": PREP, "run A": None, "cause of run A": HIT_LIMIT,
+                                          "run A (opus fallback)": "r",
                                           "table A": tab("GAP", "single-negative"), "conclude": DONE})
-        self.assertEqual(labels, ["prepare", "run A", "run A (opus fallback)", "table A", "conclude"])
+        self.assertEqual(labels, ["prepare", "run A", "cause of run A", "run A (opus fallback)", "table A", "conclude"])
         self.assertEqual(out["result"]["model_fallbacks"], ["run A: fable -> opus"])
         conclude = calls[-1]["prompt"]
         self.assertIn("relaunched once on opus", conclude)             # the process notes, for the record

@@ -496,8 +496,8 @@ class LandRefereeTests(unittest.TestCase):
         self.assertIn("reduced strength", meta["title"])
         self.assertIsNone(meta["ticket"])
 
-    def test_opus_55_report_is_full_strength(self):
-        text = REFEREE_REPORT.replace("claude-fable-5-1", "claude-opus-5-5")
+    def test_opus_report_is_full_strength(self):
+        text = REFEREE_REPORT.replace("claude-fable-5-1", "claude-opus-5-6")
         code, out, err = fixtures.run_script("land_referee.py",
                                              stop_event("expert:referee", text))
         self.assertEqual(code, 0, err)

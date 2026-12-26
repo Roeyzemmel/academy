@@ -36,7 +36,7 @@ INBOX_STATES = ("open", "accepted", "in-progress")
 RE_TICKET_FILE = re.compile(r"^T-\d{4,}-.*\.md$")
 RE_PACKET_FILE = re.compile(r"^P-\d{4,}-.*\.md$")
 RESERVED = ("packets", "deep-dives", ".ids", ".git")
-ATTRIBUTION = "Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>"
+ATTRIBUTION = "Co-Authored-By: Claude <noreply@anthropic.com>"
 
 
 def _meta(path):

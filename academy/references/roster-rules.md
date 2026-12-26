@@ -133,13 +133,14 @@ Each agent's frontmatter carries `model:`, `tier:`, `effort:` and `fallback:`.
   it out of habit silently costs the run whatever authority its primary model carried.
 - The Agent tool cannot override `effort`; a task that deserves another effort gets
   its own agent.
-- **Graders have equal primaries**: the versioned models the workspace maps to the tier
-  floor `grading.minTier` or above (default `large`, Opus 5.5), and the models named in
-  workspace.json's `grading.primaryModels` (default: Fable); docs/config.md, "models". A verdict of
+- **Graders have equal primaries**: the models named in workspace.json's
+  `grading.primaryModels` (default: Fable, Opus 5.5 and Opus 5.6), and those the workspace
+  maps to the tier floor `grading.minTier` (default `large`) or above; docs/config.md,
+  "models". They do not change when the max tier moves between Opus and Fable. A verdict of
   `rigor-reviewer`, `experiment-reviewer` or `referee` on any primary carries full
-  authority; with the default list, the graders' frontmatter fallback `opus` resolves
-  to Opus 5.5 and so is itself a primary. Every verdict records the exact model it ran
-  on (`claude-fable-…`, `claude-opus-5-5`), never a bare family name: a bare `opus`
+  authority; the graders' frontmatter fallback `opus` counts as the version it resolved
+  to (Opus 5.5 and 5.6 are both primaries). Every verdict records the exact model it ran
+  on (`claude-fable-…`, `claude-opus-5-6`), never a bare family name: a bare `opus`
   names no version and is read as a fallback.
 - **Graders degrade rather than substitute.** A proof verdict reached on any other
   model (Sonnet, Haiku, an older Opus) is at most PLAUSIBLE; an experiment verdict on
@@ -149,8 +150,10 @@ Each agent's frontmatter carries `model:`, `tier:`, `effort:` and `fallback:`.
   (`configured_primaries`), `researcher/scripts/_researcher.py` (`primary_models`, used
   by `land_review.py` and `settle.py`) and `expert/scripts/land_referee.py`.
 - A limit error is not "unavailable": it stops the run (budget.md rule 4), with one
-  exception (T-1682): a workflow's max-tier run (prover, graders) that returns nothing is
-  relaunched once on `opus`, and the fallback is named in the record and the ticket.
+  exception (T-1682; the human, 2026-12-26): a workflow's max-tier run (prover, graders) that was
+  launched on Fable and hit Fable's own usage limit, as its transcript records
+  (`lost_run.py`), is relaunched once on `opus`, and the fallback is named in the record and
+  the ticket. Any other lost run, or one whose cause is unknown, is not relaunched.
 
 ## Standing conduct
 

@@ -1117,3 +1117,14 @@ landed before the merge and run B after it records two different hashes for the 
 text (the old form and the new), and the decision table reads that as two statements.
 None was open on 2026-12-02. After the merge, `reword_marks.py --apply` recolours the
 paper's reworded statements (notes come out of the marks).
+
+## 2026-12-26: unversioned tiers, Opus 5.6 as max, and the retry's signal
+
+Roey: base, medium and large stay unversioned; max is Opus 5.6 for now and returns to Fable
+when that is the stronger model. `DEFAULT_MODEL_TIERS` is `haiku`, `sonnet`, `opus`,
+`claude-opus-5-6`; `model_label` reads any `opus-<major>.<minor>`; the primaries are an
+explicit list (`fable`, `opus-5.5`, `opus-5.6`) that no longer follows the tier map, so moving
+max drops none of them and every review on record keeps its standing. The max-tier retry fires
+only for a Fable run that hit Fable's own usage limit, read from the run's transcript by
+`academy/scripts/lost_run.py`; before, any `null` from a non-Opus model was relaunched, the
+account's 5-hour limit included, where Opus failed too. docs/config.md, "models".

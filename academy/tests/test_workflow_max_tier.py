@@ -7,8 +7,9 @@ around it or hard-codes its model, and runs the block under node: the launch val
 Models block's map (``args.models``, or the map that block resolved once by ``models.py
 launches`` when none was given, #83), a value that is no alias resolved by one clerk stage
 running ``models.py agent <name> --launch`` (once per agent and run), an unusable value
-launching on the agent file's model, and a run that returns nothing relaunched once on opus,
-noted. The per-workflow runs are in each
+launching on the agent file's model, and the retry (2026-12-26): a run that returns nothing is
+relaunched once on opus only when it was launched on Fable and one clerk stage running
+``lost_run.py`` (test_lost_run.py) says it hit that model's usage limit. The per-workflow runs are in each
 plugin's workflow tests; the inbox's one resolution per run in test_inbox_workflow.py.
 """
 import json
@@ -16,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -184,31 +186,107 @@ class TheBlock(unittest.TestCase):
         self.assertEqual(calls[-1]["model"], "fable")
         self.assertIn("no launch alias", " ".join(res["notes"]))
 
-    def test_a_lost_max_run_is_relaunched_once_on_opus(self):
-        res, calls = self.run_block([("referee", "expert:referee")],
-                                    {"referee": [None], "referee (opus fallback)": ["report"]},
-                                    {"expert:referee": "fable"})
-        self.assertEqual([(c["label"], c["model"]) for c in calls],
-                         [("referee", "fable"), ("referee (opus fallback)", "opus")])
+    # ---- the retry: Fable, and a usage limit of that model on record; nothing else
+    LIMIT = "You've hit your Fable limit \u00b7 resets 8pm (UTC)"
+
+    @staticmethod
+    def cause(verdict, model, cause="why", **extra):
+        """The stage's answer: what lost_run.py prints."""
+        return [{"output": json.dumps(dict({"verdict": verdict, "model": model, "cause": cause,
+                                            "label": "referee", "run": "a1"}, **extra)) + "\n"}]
+
+    def lose(self, given, answer, relaunch=None):
+        """A lost referee run: the map's launch value (None: the map leaves the agent out),
+        what the cause stage answers (None: no stage is planned), the relaunch's answer."""
+        plan = {"referee": [None]}
+        if answer is not None:
+            plan["cause of referee"] = answer
+        if relaunch is not None:
+            plan["referee (opus fallback)"] = relaunch
+        return self.run_block([("referee", "expert:referee")], plan,
+                              {"expert:referee": given} if given else {})
+
+    def assert_not_relaunched(self, res, calls, *labels):
+        self.assertEqual([c["label"] for c in calls], ["referee"] + list(labels))
+        self.assertEqual((res["results"], res["fallbacks"], res["line"]), ([None], [], ""))
+
+    def test_fable_on_its_usage_limit_is_relaunched_once_on_opus(self):
+        res, calls = self.lose("fable", self.cause("usage-limit", "fable", self.LIMIT), ["report"])
+        self.assertEqual([(c["label"], c.get("model")) for c in calls],
+                         [("referee", "fable"), ("cause of referee", None), ("referee (opus fallback)", "opus")])
         self.assertEqual(res["results"], ["report"])
         self.assertEqual(res["fallbacks"], ["referee: fable -> opus"])
-        self.assertIn("relaunched once on opus", " ".join(res["notes"]))
         self.assertEqual(res["line"], "; model fallback: referee: fable -> opus")
+        self.assertEqual(len(res["notes"]), 1)
+        self.assertIn("relaunched once on opus", res["notes"][0])
+        self.assertIn(self.LIMIT, res["notes"][0])
         # the lost run may have filed or written something: the relaunch is told to check first
-        self.assertEqual(calls[1]["prompt"], "A previous run of this stage was cut off: check what it already did "
+        self.assertEqual(calls[2]["prompt"], "A previous run of this stage was cut off: check what it already did "
                          "(files written, tickets filed) before doing it again.\nbrief")
         self.assertEqual(calls[0]["prompt"], "brief")
 
-    def test_the_fallback_is_tried_once_and_never_from_opus(self):
-        res, calls = self.run_block([("referee", "expert:referee")],
-                                    {"referee": [None], "referee (opus fallback)": [None]},
-                                    {"expert:referee": "fable"})
-        self.assertEqual(len(calls), 2)
+    def test_the_cause_stage_is_a_clerk_running_the_script(self):
+        _res, calls = self.lose("fable", self.cause("other", "fable"))
+        self.assertEqual(calls[1]["agentType"], "x:clerk")
+        self.assertIn('py /acad/academy/scripts/lost_run.py --label "referee" --agent expert:referee', calls[1]["prompt"])
+        sys.path.insert(0, str(REPO / "academy" / "scripts"))
+        import lost_run                                     # the script finds its caller by this label
+        self.assertEqual(calls[1]["label"], lost_run.STAGE_PREFIX + "referee")
+
+    def test_fable_lost_for_another_cause_is_not_relaunched(self):
+        res, calls = self.lose("fable", self.cause("other", "fable", "You've hit your 5-hour limit"))
+        self.assert_not_relaunched(res, calls, "cause of referee")
+        self.assertIn("5-hour limit", " ".join(res["notes"]))
+        self.assertIn("not relaunched", " ".join(res["notes"]))
+
+    def test_fable_lost_for_an_unknown_cause_is_not_relaunched(self):
+        for answer in (self.cause("unknown", "fable"), [None], [{"output": ""}],
+                       [{"output": "python3: can't open file lost_run.py"}],
+                       [{"output": "The run hit its usage-limit on fable."}],
+                       [{"output": "[]"}], [{"output": "null"}],
+                       [{"output": '{"verdict": ["usage-limit"], "model": "fable"}'}],
+                       self.cause("usage-limit", None), self.cause("Usage-Limit", "fable")):
+            with self.subTest(answer=answer):
+                res, calls = self.lose("fable", list(answer))
+                self.assert_not_relaunched(res, calls, "cause of referee")
+                self.assertIn("not relaunched", " ".join(res["notes"]))
+
+    def test_opus_is_never_relaunched(self):
+        # named by the map: no stage is spent, the retry is for Fable alone
+        res, calls = self.lose("opus", None)
+        self.assert_not_relaunched(res, calls)
+        # the agent file's model (the map leaves it out): the model on record decides
+        res, calls = self.lose(None, self.cause("usage-limit", "opus", "You've hit your Opus limit"))
+        self.assert_not_relaunched(res, calls, "cause of referee")
+        self.assertIn("Opus limit", " ".join(res["notes"]))
+
+    def test_an_agent_file_that_says_fable_is_fable(self):
+        """The map leaves the agent out, so the script does not know the model: it is the one
+        Claude Code recorded for the lost run, never a guess."""
+        res, calls = self.lose(None, self.cause("usage-limit", "fable"), ["report"])
+        self.assertEqual([(c["label"], c.get("model")) for c in calls],
+                         [("referee", None), ("cause of referee", None), ("referee (opus fallback)", "opus")])
+        self.assertEqual(res["fallbacks"], ["referee: fable -> opus"])
+
+    def test_the_map_said_fable_but_the_run_was_not(self):
+        res, calls = self.lose("fable", self.cause("usage-limit", "opus"))
+        self.assert_not_relaunched(res, calls, "cause of referee")
+
+    def test_a_second_failure_is_not_relaunched(self):
+        res, calls = self.lose("fable", self.cause("usage-limit", "fable"), [None])
+        self.assertEqual([c["label"] for c in calls], ["referee", "cause of referee", "referee (opus fallback)"])
         self.assertEqual(res["results"], [None])
-        res, calls = self.run_block([("referee", "expert:referee")], {"referee": [None]},
-                                    {"expert:referee": "opus"})
-        self.assertEqual([(c["label"], c["model"]) for c in calls], [("referee", "opus")])
-        self.assertEqual((res["results"], res["fallbacks"], res["line"]), ([None], [], ""))
+
+    def test_a_code_fence_around_the_answer_is_read(self):
+        out = self.cause("usage-limit", "fable")[0]["output"]
+        res, _calls = self.lose("fable", [{"output": "```json\n%s```" % out}], ["report"])
+        self.assertEqual(res["results"], ["report"])
+
+    def test_a_label_cannot_leave_its_quotes(self):
+        _res, calls = self.run_block([('run "$(x)`', "expert:referee")],
+                                     {'run "$(x)`': [None], 'cause of run "$(x)`': self.cause("other", "fable")},
+                                     {"expert:referee": "fable"})
+        self.assertIn('--label "run (x)" --agent', calls[1]["prompt"])
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -264,9 +342,11 @@ class WithTheModelsBlock(unittest.TestCase):
         self.assertIsNone(calls[0].get("model"))
 
     def test_the_fallback_beats_the_map(self):
-        res, calls = self.run_both([("run A", "expert:rigor-reviewer")], {"run A": [None], "run A (opus fallback)": ["v"]},
+        limit = [{"output": json.dumps({"verdict": "usage-limit", "model": "fable", "cause": "c"})}]
+        res, calls = self.run_both([("run A", "expert:rigor-reviewer")],
+                                   {"run A": [None], "cause of run A": limit, "run A (opus fallback)": ["v"]},
                                    {"expert:rigor-reviewer": "fable"})
-        self.assertEqual([c["model"] for c in calls], ["fable", "opus"])
+        self.assertEqual([c.get("model") for c in calls], ["fable", None, "opus"])
         self.assertEqual(res["results"], ["v"])
 
 

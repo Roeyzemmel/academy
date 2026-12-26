@@ -22,9 +22,9 @@ Review records (the experiment-reviewer's final message)
     norm_verdict(v)                     'sound-modulo x' -> ('SOUND MODULO', 'x')
     subject_slug(ref)                   'lab:ew-check' -> 'ew-check'
 Models (roster-rules.md, "Graders degrade")
-    PRIMARY_MODELS                      ('fable', 'opus-5.5'): the default primaries
+    PRIMARY_MODELS                      the default primaries (Fable, Opus 5.5 and 5.6)
     primary_models()                    workspace.json grading.primaryModels, else those
-    model_label(name)                   'claude-opus-5-5' -> 'opus-5.5', else the family
+    model_label(name)                   'claude-opus-5-6' -> 'opus-5.6', else the family
     is_primary(name)                    the name is one of primary_models()
 """
 
@@ -79,9 +79,10 @@ PRIMARY_MODELS = ac.DEFAULT_PRIMARY_MODELS
 
 
 def model_label(name):
-    """``fable``, ``opus-5.5``, or the family (``opus``/``sonnet``/``haiku``) of any
-    other model; the lower-cased name when it names no known family; '' when empty.
-    ``claude-opus-5-5[1m]``, ``Opus 5.5`` and ``opus-5.5`` all read as ``opus-5.5``."""
+    """``fable``, ``opus-<major>.<minor>`` for a versioned Opus, or the family
+    (``opus``/``sonnet``/``haiku``) of any other model; the lower-cased name when it names
+    no known family; '' when empty. ``claude-opus-5-6[1m]``, ``Opus 5.6`` and ``opus-5.6``
+    all read as ``opus-5.6``."""
     return ac.model_label(name)  # the one copy, academy_common (T-0350)
 
 

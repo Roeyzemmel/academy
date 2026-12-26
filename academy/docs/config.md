@@ -57,7 +57,7 @@ them valid.
 | `compute` | map | no | The workspace's remote workers and the gateways in front of them (below) |
 | `errors` | map | no | Where the error classes live (academy#95). `repo`: `OWNER/NAME` whose GitHub issues (label `error-family`, one per error family) hold them; the PostToolUseFailure hook then appends to a local, never committed spool and `error_ledger.py sync` posts it. The repo may be public: an issue carries only the allowlisted family, counts, days, roles, shell causes and code versions; the messages stay local. `posters`: further GitHub logins whose comments on those issues are read (owners, members and collaborators of the repo always are; anyone else is ignored). `spool`: the spool directory (relative to workspace.json; default `$ACADEMY_ERRORS_SPOOL`, else `<user cache>/academy/errors/<key of this workspace.json>`). Without `repo`, or without `gh`, the git ledger `<board>/.errors/` is used as before |
 | `models` | map | no | `tiers`: the model of each agent tier (`base`, `medium`, `large`, `max`) in this workspace, over the academy default (below, "`models`: agent tiers") |
-| `grading` | map | no | `minTier`: the graders' tier floor (default `large`; `none` switches it off): the versioned models the workspace maps to that tier or above are grading primaries. `primaryModels`: named primaries added to the floor's (default `["fable"]`). With the default map both give `fable` and `opus-5.5`, equal in authority. A positive verdict on any other model is capped (`roster-rules.md`, "Graders degrade"); read by the Expert's `decision_table.py` and `land_referee.py` and the Researcher's experiment reviews |
+| `grading` | map | no | `minTier`: the graders' tier floor (default `large`; `none` switches it off): the models the workspace maps to that tier or above are grading primaries. `primaryModels`: the named primaries (default `["fable", "opus-5.5", "opus-5.6"]`; a list given here replaces that one), to which the floor's are added. All are equal in authority, and a review counts by the exact model id it records ("Grading primaries" below). A positive verdict on any other model is capped (`roster-rules.md`, "Graders degrade"); read by the Expert's `decision_table.py` and `land_referee.py` and the Researcher's experiment reviews |
 | `decisions` | map | no | `routine`: the categories `/academy:decide` accepts without asking, under the human's standing policy (`decisions.py policy`; #86): ticket kinds (`verify`, `cite`, `notation`, `note`, `code`, `apply`, ...) and `claim-status` (a `decision` ticket titled "Status of <id> -> <status>") or `repair` (a `prove`/`research` ticket asking a repair). Default `[]`: everything is asked. `review-experiment` and a plain `decision` are refused (always asked); a ticket that names alternatives, is a ruling or edits a pinned statement is asked whatever its kind. Each acceptance is listed in one digest line per kind and can be undone (`decisions.py undo <id>`) until an inbox run touches the ticket |
 | `plugins` | list of str | no | The plugins the workspace needs (the bootstrap installs them). Default: `academy`, the role plugins of its instances, and the plugin of every domain pack an instance names (the marketplace's name for `domains/<pack>`) |
 
@@ -92,12 +92,17 @@ default map. The workspace decides which model each tier is:
 
 ```json
 "models": {"tiers": {"base": "haiku", "medium": "sonnet",
-                     "large": "claude-opus-5-5", "max": "claude-opus-5-5"}}
+                     "large": "opus", "max": "claude-opus-5-6"}}
 ```
 
 That is the academy default (`DEFAULT_MODEL_TIERS`): Haiku as base, Sonnet as medium,
-Opus 5.5 as both large and max. A partial map
-is merged over it. A value is an alias (`haiku`, `sonnet`, `opus`, `fable`) or a full
+Opus as large and max. `base`, `medium` and `large` are unversioned aliases, which follow
+the latest release with no edit; `max` alone names a version, because it changes (Opus or
+Fable, whichever is stronger at the time). **Moving `max`** is one line of the workspace's
+map, `"max": "claude-opus-5-6"` or `"max": "claude-fable-5-2"`, then the bootstrap; no code
+changes, and no review on record loses its authority in either direction ("Grading
+primaries" below). A partial map
+is merged over the default. A value is an alias (`haiku`, `sonnet`, `opus`, `fable`) or a full
 `claude-...` id; no tier may name a lighter family than the one below it; `inherit` is not
 a tier's model. `load_workspace` rejects anything else, and the workspace bootstrap reports
 it (`--strict` then exits 1).
@@ -132,8 +137,11 @@ per-workspace map, and the choice:
   passes `model: <launch>` in the Agent call, the value of
   `py academy/scripts/models.py agent <plugin:name> --launch` (or `config_get`'s
   `models.agents`). The per-call parameter takes an alias, so a tier named by a full id
-  launches as its family's alias (`claude-opus-5-5` -> `opus`); the id still decides the
-  grading floor.
+  launches as its family's alias (`claude-opus-5-6` -> `opus`); the id still decides the
+  grading floor. **So the version in the map is not enforced at launch:** which Opus `opus`
+  runs is Claude Code's choice (its version, the session, `ANTHROPIC_DEFAULT_OPUS_MODEL`
+  above, which is the way to pin it). What is certain is afterwards: every review records
+  the exact id it ran on, and counts by that.
 - **In a workflow** (the Workflow tool's scripts, which cannot read workspace.json) the
   calling skill passes `args.models`, the JSON object
   `py academy/scripts/models.py launches` prints (the agents the map overrides, and those
@@ -150,10 +158,23 @@ per-workspace map, and the choice:
   `launch()` with `exactModel`, which wins over the map (so a value resolved here, or the
   fallback below, is the model the run gets), and nested workflows get the same
   `args.models` as every other agent.
-  A max-tier run that returns nothing (a usage limit) is relaunched **once** on `opus`,
-  the next tier down (`FALLBACK_MODEL`, a fixed alias in the block, not read from the tier
-  map; its prompt starts by telling the agent to check what the lost run already did); the fallback is noted in the run's notes, the pass record and the
-  ticket result (`model_fallbacks` in the workflow's result).
+  **The retry** (the human, 2026-12-26: automatic, "only if the model was Fable to begin with and
+  the code specified model usage limit"). A max-tier run that returns nothing is relaunched
+  **once** on `opus` (`FALLBACK_MODEL`, a fixed alias in the block, not read from the tier
+  map) only when both hold on the record Claude Code kept of it: it was launched on Fable
+  (`RETRY_FROM`), and it ended on **Fable's own usage limit**. `agent()` returns `null` with
+  no reason, so one clerk stage, `cause of <label>`, runs
+  `academy/scripts/lost_run.py --label <label> --agent <plugin:agent>`, which finds the lost
+  run in the workflow's journal and reads the last entry of its transcript. It answers
+  `usage-limit` (Claude Code's error entry says "You've hit your Fable limit"), `other` (the
+  account's 5-hour or weekly limit, which stops Opus too; another API error; a skip by the
+  user) or `unknown` (nothing on record). `other`, `unknown`, an answer that is no verdict,
+  and a run on any other model are not relaunched: the run is the non-result it was, and the
+  notes say the cause. A run the map puts on `opus` spends no stage. A run on its agent
+  file's model (the map leaves the agent out) is judged by the model on record. The
+  relaunch's prompt starts by telling the agent to check what the lost run already did; if
+  it returns nothing too, nothing more is launched. The fallback is noted in the run's
+  notes, the pass record and the ticket result (`model_fallbacks` in the workflow's result).
 
 The resolver, `academy/scripts/models.py` (read-only): `tiers` (the map), `agent <name>
 [--launch]` (tier, model, launch value, whether an override is needed), `launch [names]
@@ -164,18 +185,30 @@ default alias; it names the agents that need the override in this workspace and 
 about floor tiers that give no grading authority). The MCP `config_get` returns `models`:
 the tier map and the instance's role's and the academy plugin's agents resolved.
 
-**Grading floor.** `grading.minTier` (default `large`) makes the models the workspace maps
-to that tier or above grading primaries, by their roster label (`model_label`: `fable`,
-`opus-5.5`, else the bare family). A tier whose model names no version (a bare `opus`, or
-an id the labeller does not version yet, e.g. `claude-opus-6-0`) gives no grading
-authority: a bare family is read as a fallback (`roster-rules.md`, "Graders degrade").
-**So large and max must name versioned ids** (`claude-opus-5-5`), not `opus`: a map such as
-`large: opus` loads, but graders run on it count for nothing. The bootstrap, the session
-start and `models.py check` print a warning for every such floor tier
-(`academy_common.model_warnings`). For a version the labeller does not know, teach
-`model_label` the version, or name it in `grading.primaryModels`. Named primaries are
-reduced to their labels, and `primary_models()` gives the same answer for a loaded and a
-raw workspace dict.
+**Grading primaries.** A model is named by its roster label (`model_label`: `fable`;
+`opus-<major>.<minor>` for a versioned Opus, `claude-opus-5-6[1m]` and `Opus 5.6` alike;
+else the bare family). A review counts at full strength when the label of **the exact model
+id it records** is a primary. One recorded as a bare `opus`, or as a major alone
+(`claude-opus-5`), names no version and counts for nothing (`roster-rules.md`, "Graders
+degrade"), whatever the tier map says. The primaries are:
+
+- **The named ones**, `grading.primaryModels`. The default is an explicit choice:
+  `fable`, `opus-5.5` and `opus-5.6` (`DEFAULT_NAMED_PRIMARIES`, `PRIMARY_OPUS` in the
+  library). An older Opus (4.8, 4.1, ...) is not one. They do not depend on the tier map,
+  so Fable stays a primary while max is Opus, and both Opus versions while it is Fable.
+  A version is never dropped from the list: the reviews it wrote would lose their standing.
+- **The floor's**: what the tiers from `grading.minTier` (default `large`) up are mapped
+  to. The alias `opus` stands for the Opus versions the academy names, so an unversioned
+  `large` is valid and warns about nothing. A versioned id stands for itself, so a newer
+  Opus at max (`claude-opus-6-0`) grades at once, with no code change. An older Opus, an id
+  with no minor version or a Sonnet gives nothing.
+
+`academy_common.model_warnings`, printed by the bootstrap, the session start and `models.py
+check`, says when a floor tier gives no authority, and when a primary comes from the map
+alone (that newer Opus): its reviews would stop counting once the tier moves on, so it names
+the `grading.primaryModels` line to add. (For every workspace: add the version to
+`PRIMARY_OPUS`.) Named primaries are reduced to their labels, and `primary_models()` gives
+the same answer for a loaded and a raw workspace dict.
 
 **Usage.** The usage report's "heavier than declared" check compares the models an agent
 ran on with the workspace's model for its tier (`usage_report.py`, `declared_models`).

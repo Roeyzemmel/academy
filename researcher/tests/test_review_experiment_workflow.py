@@ -27,6 +27,9 @@ SCRIPT = os.path.join(PLUGIN, "workflows", "review-experiment.js")
 NODE = shutil.which("node")
 SUBJ = "lab:ew-check"
 
+#: what lost_run.py prints for a Fable run stopped by Fable's own limit
+HIT_LIMIT = {"output": '{"verdict": "usage-limit", "model": "fable", "cause": "You\'ve hit your Fable limit"}'}
+
 # answers per label are lists, consumed in order (a label called twice gets the next one)
 HARNESS = r"""
 const fs = require('fs')
@@ -167,9 +170,10 @@ class GateTests(unittest.TestCase):
         self.assertEqual(self.labels(calls)[:5], ["prepare", "run A", "decide",
                                                   "run A (relaunch)", "decide"])
         self.assertIn("the kept run is the relaunch", " ".join(res["notes"]))
-        # lost on the max model: one relaunch on opus (T-1682); lost again: the pass stops
-        res, calls = self.run_wf({"prepare": [prep()], "run A": [None], "run A (opus fallback)": [None]})
-        self.assertEqual(self.labels(calls), ["prepare", "run A", "run A (opus fallback)"])
+        # lost on Fable's usage limit: one relaunch on opus; lost again: the pass stops
+        res, calls = self.run_wf({"prepare": [prep()], "run A": [None], "cause of run A": [HIT_LIMIT],
+                                  "run A (opus fallback)": [None]})
+        self.assertEqual(self.labels(calls), ["prepare", "run A", "cause of run A", "run A (opus fallback)"])
         self.assertIn("lost", " ".join(res["notes"]))
         self.assertNotIn("ticket_closed", res)            # still waiting on run A
         res, calls = self.run_wf({"prepare": [prep()], "run A": [None]},
@@ -191,20 +195,22 @@ class GateTests(unittest.TestCase):
         self.assertIn("run A (relaunch)", self.labels(calls))
 
     def test_the_reviewer_launches_on_the_max_model(self):
-        """T-1682: the args' model, or one clerk stage; a lost run falls back to opus once, noted in the result."""
+        """T-1682: the args' model, or one clerk stage; a run lost on Fable's limit falls back to opus once,
+        noted in the result."""
         plan = {"prepare": [prep()], "run A": ["a"], "decide": [dec("not-cleared", ["GAP"])],
                 "claim-keeper evidence": ["rows"], "close": [OK]}
         res, calls = self.run_wf(dict(plan))
         self.assertEqual(next(c for c in calls if c["label"] == "run A")["model"], "fable")
         res, calls = self.run_wf(dict(plan, **{"model researcher:experiment-reviewer": [{"output": "opus"}]}),
-                                 models={"researcher:experiment-reviewer": "claude-opus-5-5"})
+                                 models={"researcher:experiment-reviewer": "claude-opus-5-6"})
         self.assertEqual(self.labels(calls)[:3], ["prepare", "model researcher:experiment-reviewer", "run A"])
         self.assertEqual(next(c for c in calls if c["label"] == "run A")["model"], "opus")
         # no map given (#83): the Models block resolves it once, first
         res, calls = self.run_wf(dict(plan, models=[{"output": '{"researcher:experiment-reviewer": "fable"}'}]), models=None)
         self.assertEqual(self.labels(calls)[:3], ["models", "prepare", "run A"])
         self.assertEqual(next(c for c in calls if c["label"] == "run A")["model"], "fable")
-        res, calls = self.run_wf(dict(plan, **{"run A": [None], "run A (opus fallback)": ["a"]}))
+        res, calls = self.run_wf(dict(plan, **{"run A": [None], "cause of run A": [HIT_LIMIT],
+                                               "run A (opus fallback)": ["a"]}))
         self.assertEqual(res["model_fallbacks"], ["run A: fable -> opus"])
         self.assertIn("model fallback: run A: fable -> opus", next(c for c in calls if c["label"] == "close")["prompt"])
 

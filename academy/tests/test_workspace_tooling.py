@@ -89,10 +89,17 @@ class BootstrapTests(unittest.TestCase):
             ws = json.load(fh)
         self.assertEqual(ws["models"], {"tiers": tiers})
         self.assertEqual(bootstrap.PROBLEMS, [])
-        # review finding 1: a version-less floor tier is said loudly (not an error)
+        # the unversioned aliases are a valid map, said nothing about (2026-12-26)
+        self.assertNotIn("WARNING", "\n".join(self.said))
+
+    def test_a_floor_tier_with_no_authority_is_said_loudly(self):
+        self.template(models={"tiers": {"large": "claude-opus-4-8"}})
+        bootstrap.PROBLEMS[:] = []
+        self.assertTrue(os.path.isfile(bootstrap.workspace()))
+        self.assertEqual(bootstrap.PROBLEMS, [])                 # not an error
         said = "\n".join(self.said)
         self.assertIn("WARNING", said)
-        self.assertIn("models.tiers.large = opus names no version", said)
+        self.assertIn("models.tiers.large = claude-opus-4-8", said)
 
     def fake_academy(self):
         acad = os.path.join(self.root, "acad")

@@ -14,7 +14,7 @@ from ._base import (
     env_home_name, repo_root, run_pin_source)
 from ._config import (
     DEFAULT_MIN_TIER, DEFAULT_MODEL_TIERS, DEFAULT_NAMED_PRIMARIES, DEFAULT_PRIMARY_MODELS,
-    MODEL_RANK, TIERS, VERSIONLESS, _read_json)
+    MODEL_RANK, PRIMARY_OPUS, TIERS, VERSIONLESS, _read_json)
 
 _WS_VAR = re.compile(r"^ACADEMY_WS__(.+?)__(.+)$")
 
@@ -154,6 +154,7 @@ def load_workspace(path=None):
     # the file's primaryModels are named primaries; the loaded list is the effective one,
     # the named ones followed by the floor's (grading_primaries)
     grading["minTier"] = grading.get("minTier") or DEFAULT_MIN_TIER
+    grading["_mapOnly"] = _map_only(ws["models"]["tiers"], grading)   # for model_warnings
     grading["primaryModels"] = list(grading_primaries(ws["models"]["tiers"], grading))
     if not grading["primaryModels"]:
         raise ConfigError("%s: grading has no primary model: grading.primaryModels is empty "
@@ -245,16 +246,19 @@ def primary_models(ws=None):
 # workspace maps tiers to models; the graders' floor is ``grading.minTier``.
 # ----------------------------------------------------------------------------
 
-RE_OPUS_55 = re.compile(r"opus-?5-5(?![0-9])")
+#: ``opus-<major>-<minor>``, two digits at most each: a date (``opus-4-20250514``) or a
+#: context size (``opus-5-1m``) after a major alone is no minor version
+RE_OPUS_VERSION = re.compile(r"opus-?([0-9]{1,2})-([0-9]{1,2})(?![0-9a-z])")
 RE_MODEL_ID = re.compile(r"^claude-[a-z0-9][a-z0-9.-]*(\[[a-z0-9]+\])?$")
 
 
 def model_label(name):
-    """A model name reduced to the label the roster rules use: ``fable``, ``opus-5.5``,
-    or the family (``opus``, ``sonnet``, ``haiku``) of any other model; the name itself
-    (lower-cased) when it names no known family, '' when empty. ``claude-opus-5-5[1m]``,
-    ``Opus 5.5`` and ``opus-5.5`` all read as ``opus-5.5``; a bare ``opus`` names no
-    version and reads as ``opus``. (The one copy: researcher ``_researcher.py`` and
+    """A model name reduced to the label the roster rules use: ``fable``,
+    ``opus-<major>.<minor>`` for a versioned Opus, or the family (``opus``, ``sonnet``,
+    ``haiku``) of any other model; the name itself (lower-cased) when it names no known
+    family, '' when empty. ``claude-opus-5-6[1m]``, ``claude-opus-5-6-20261220``,
+    ``Opus 5.6`` and ``opus-5.6`` all read as ``opus-5.6``; a bare ``opus`` (or a major
+    alone, ``claude-opus-5``) names no version and reads as ``opus``. (The one copy: researcher ``_researcher.py`` and
     expert ``decision_table.py`` call it.)"""
     n = str(name or "").strip().lower()
     if not n:
@@ -262,8 +266,9 @@ def model_label(name):
     k = re.sub(r"[\s_.]+", "-", n)
     if "fable" in k:
         return "fable"
-    if RE_OPUS_55.search(k):
-        return "opus-5.5"
+    m = RE_OPUS_VERSION.search(k)
+    if m:
+        return "opus-%d.%d" % (int(m.group(1)), int(m.group(2)))
     for fam in ("opus", "sonnet", "haiku"):
         if fam in k:
             return fam
@@ -281,7 +286,7 @@ def model_family(name):
 
 def launch_model(value):
     """The Agent-tool ``model`` value (an alias) for a tier's model: the alias itself, or
-    the family a full id names (``claude-opus-5-5`` -> ``opus``)."""
+    the family a full id names (``claude-opus-5-6`` -> ``opus``)."""
     return model_family(value) or str(value or "")
 
 
@@ -354,44 +359,85 @@ def tier_model(tier, ws=None):
     return model_tiers(ws)[tier]
 
 
-def grading_primaries(tiers, grading):
-    """The effective grading primaries, as labels (``model_label``): the named
-    ``grading.primaryModels`` (default ``DEFAULT_NAMED_PRIMARIES``), then the label of each tier's model from
-    ``grading.minTier`` up. A tier whose model names no version (``VERSIONLESS``: a bare
-    alias, or an id ``model_label`` cannot version yet) grants nothing."""
+def _opus_version(label):
+    """``(major, minor)`` of an ``opus-<major>.<minor>`` label, else None."""
+    m = re.match(r"opus-([0-9]+)\.([0-9]+)$", label)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def _named_primaries(grading):
+    """The labels ``grading.primaryModels`` names (default ``DEFAULT_NAMED_PRIMARIES``).
+    The alias ``opus`` names ``PRIMARY_OPUS`` here too; the label ``opus`` is never one, or a
+    review that records no version would count."""
     named = grading.get("primaryModels")
     out = []
     for m in (DEFAULT_NAMED_PRIMARIES if named is None else named):
-        lab = model_label(m)
-        if lab and lab not in out:
-            out.append(lab)
+        labs = PRIMARY_OPUS if str(m).strip().lower() == "opus" else (model_label(m),)
+        out += [lab for lab in labs if lab and lab != "opus" and lab not in out]
+    return out
+
+
+def _tier_grants(value):
+    """The labels a tier's model makes primaries at the floor or above: the alias ``opus``
+    stands for the Opus versions the academy names (``PRIMARY_OPUS``; which one a review
+    ran on is the exact id it records), a versioned id for itself, unless it is an Opus
+    older than those. Anything else (``VERSIONLESS``) grants nothing."""
+    if str(value).strip().lower() == "opus":
+        return PRIMARY_OPUS
+    lab = model_label(value)
+    ver = _opus_version(lab)
+    if not lab or lab in VERSIONLESS or (ver and ver < _opus_version(PRIMARY_OPUS[0])):
+        return ()
+    return (lab,)
+
+
+def _floor_tiers(grading):
     floor = grading.get("minTier") or DEFAULT_MIN_TIER
-    if floor == "none":
-        return tuple(out)
-    for tier in TIERS[TIERS.index(floor):]:
-        lab = model_label(tiers[tier])
-        if lab and lab not in VERSIONLESS and lab not in out:
-            out.append(lab)
+    return TIERS[TIERS.index(floor):] if floor in TIERS else ()
+
+
+def grading_primaries(tiers, grading):
+    """The effective grading primaries, as labels (``model_label``): the named
+    ``grading.primaryModels`` (default ``DEFAULT_NAMED_PRIMARIES``), then what each tier's
+    model from ``grading.minTier`` up grants (``_tier_grants``). A review counts by the
+    exact model id it records, so one recorded as a bare ``opus`` is never a primary."""
+    out = _named_primaries(grading)
+    for tier in _floor_tiers(grading):
+        out += [lab for lab in _tier_grants(tiers[tier]) if lab not in out]
     return tuple(out)
 
 
+def _map_only(tiers, grading):
+    """The primaries the tier map alone grants: Opus versions neither
+    ``grading.primaryModels`` nor ``PRIMARY_OPUS`` names."""
+    known = _named_primaries(grading) + list(PRIMARY_OPUS)
+    return [lab for lab in grading_primaries(tiers, grading) if lab not in known]
+
+
 def model_warnings(ws):
-    """The floor tiers (``grading.minTier`` up) whose model names no version, and so give
-    no grading authority: a bare alias (``large: opus``) or an id ``model_label`` cannot
-    version yet. Name large/max by a versioned id (``claude-opus-5-5``). Printed by the
-    bootstrap, the session start and ``models.py check``; not an error."""
+    """What a workspace's map does to grading authority that its owner should know; not
+    errors. (1) A floor tier (``grading.minTier`` up) whose model gives none: an Opus older
+    than ``PRIMARY_OPUS``, or an id that names no version (``claude-opus-5``, a sonnet).
+    The alias ``opus`` is no such case. (2) A primary the map alone grants (a newer Opus):
+    its reviews would stop counting once the tier moves on, so it is to be named. Printed
+    by the bootstrap, the session start and ``models.py check``."""
     grading = (ws or {}).get("grading") or {}
-    floor = grading.get("minTier") or DEFAULT_MIN_TIER
-    if floor not in TIERS:
-        return []
     tiers = model_tiers(ws or {})
+    named = _named_primaries(grading)
     out = []
-    for tier in TIERS[TIERS.index(floor):]:
-        if model_label(tiers[tier]) in VERSIONLESS:
-            out.append("tier %s: models.tiers.%s = %s names no version, so graders run on "
-                       "it count for nothing (grading.minTier %s): name a versioned id "
-                       "such as claude-opus-5-5 (docs/config.md, \"models\")"
-                       % (tier, tier, tiers[tier], floor))
+    for tier in _floor_tiers(grading):
+        if not _tier_grants(tiers[tier]) and model_label(tiers[tier]) not in named:
+            out.append("tier %s: models.tiers.%s = %s is no grading primary, so graders run on "
+                       "it count for nothing (grading.minTier %s): name %s or the alias opus "
+                       "(docs/config.md, \"models\")"
+                       % (tier, tier, tiers[tier], grading.get("minTier") or DEFAULT_MIN_TIER,
+                          DEFAULT_MODEL_TIERS["max"]))
+    only = grading["_mapOnly"] if "_mapOnly" in grading else _map_only(tiers, grading)
+    if only:
+        out.append("%s: a grading primary only while models.tiers names it; its reviews stop "
+                   "counting once the tier moves on. Name it in workspace.json: \"grading\": "
+                   "{\"primaryModels\": %s} (docs/config.md, \"models\")"
+                   % (", ".join(only), json.dumps(list(grading_primaries(tiers, grading)))))
     return out
 
 

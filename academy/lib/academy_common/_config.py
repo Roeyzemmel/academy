@@ -51,20 +51,26 @@ def registry_rule_set(name):
 #: "models"); workspace.json ``models.tiers`` maps each to a model
 TIERS = ("base", "medium", "large", "max")
 #: the academy's tier map, under a workspace's ``models.tiers``; an agent file's
-#: ``model:`` is the Agent-tool alias of its tier here (``launch_model``)
-DEFAULT_MODEL_TIERS = {"base": "haiku", "medium": "sonnet", "large": "claude-opus-5-5",
-                       "max": "claude-opus-5-5"}
+#: ``model:`` is the Agent-tool alias of its tier here (``launch_model``). base, medium and
+#: large are aliases, which follow the latest release; max alone names a version
+DEFAULT_MODEL_TIERS = {"base": "haiku", "medium": "sonnet", "large": "opus",
+                       "max": "claude-opus-5-6"}
 #: the model families, lightest first (an Agent-tool / frontmatter alias each)
 MODEL_RANK = {"haiku": 0, "sonnet": 1, "opus": 2, "fable": 3}
 #: aliases that name no version (a bare family): no grading authority from a tier
 VERSIONLESS = ("haiku", "sonnet", "opus")
 #: the graders' tier floor when workspace.json sets no ``grading.minTier``
 DEFAULT_MIN_TIER = "large"
-#: named primaries added to the floor's when workspace.json sets no ``grading.primaryModels``
-DEFAULT_NAMED_PRIMARIES = ("fable",)
-#: the grading primaries of a workspace that configures neither (the named ones plus the
-#: label of the default map's floor models); a test keeps the two in step
-DEFAULT_PRIMARY_MODELS = ("fable", "opus-5.5")
+#: the Opus versions that are grading primaries, as ``model_label`` names them, oldest
+#: first: an explicit choice (docs/config.md, "models"), and what a floor tier mapped to
+#: the alias ``opus`` stands for. An older Opus is never a primary unless a workspace names
+#: it. Never drop a version here: the reviews it wrote would lose their authority
+PRIMARY_OPUS = ("opus-5.5", "opus-5.6")
+#: named primaries when workspace.json sets no ``grading.primaryModels``: they do not
+#: depend on the tier map, so moving ``max`` between Opus and Fable drops none
+DEFAULT_NAMED_PRIMARIES = ("fable",) + PRIMARY_OPUS
+#: the grading primaries of a workspace that configures neither; a test keeps the two in step
+DEFAULT_PRIMARY_MODELS = DEFAULT_NAMED_PRIMARIES
 #: where the rigor review's checklist lives in a home, unless ``paths.verifyChecklist``
 DEFAULT_VERIFY_CHECKLIST = ".claude/rules/verification-checklist.md"
 ENV_KINDS = ("wsl", "local", "ssh")

@@ -103,7 +103,7 @@ amend pass is not checked.
 Mechanical rules applied before the table:
 
 * The primaries are workspace.json's ``grading.primaryModels``, equal in authority
-  (``PRIMARY_MODELS``, Fable and Opus 5.5, when the workspace sets none); ``--primary``
+  (``PRIMARY_MODELS``, Fable, Opus 5.5 and Opus 5.6, when the workspace sets none); ``--primary``
   takes a comma-separated list instead. A CONFIRMED given on any other model (Sonnet,
   Haiku, an older Opus, a bare ``opus`` that names no version, or no model at all) is
   read as PLAUSIBLE (roster-rules.md, "Graders degrade"). Every run's recorded model is kept
@@ -1289,12 +1289,12 @@ def configured_primaries(workspace=None):
 
 
 def model_label(name):
-    """A model name reduced to the label the roster rules use: ``fable``, ``opus-5.5``,
-    or the family (``opus``, ``sonnet``, ``haiku``) of any other model; the name itself
+    """A model name reduced to the label the roster rules use: ``fable``,
+    ``opus-<major>.<minor>`` for a versioned Opus, or the family (``opus``, ``sonnet``, ``haiku``) of any other model; the name itself
     (lower-cased) when it names no known family, '' when empty.
 
-    ``claude-opus-5-5``, ``claude-opus-5-5[1m]``, ``Opus 5.5`` and ``opus-5.5`` all
-    read as ``opus-5.5``; a bare ``opus`` names no version and reads as ``opus``."""
+    ``claude-opus-5-6``, ``claude-opus-5-6[1m]``, ``Opus 5.6`` and ``opus-5.6`` all
+    read as ``opus-5.6``; a bare ``opus`` names no version and reads as ``opus``."""
     return ac.model_label(name)  # the one copy, academy_common (T-0350)
 
 
