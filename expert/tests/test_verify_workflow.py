@@ -678,7 +678,6 @@ class AmendAfterATests(unittest.TestCase):
             self.assertIn("paper:cor:completion-topology", r["reason"])
             self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r["notes"])
 
-    @unittest.expectedFailure
     def test_a_resumed_blind_b_is_not_called_an_amend_run(self):
         """Review of 29f61e2: a structured pass of before #182 resumed with its blind B
         landed. Nothing was amended, so neither the notes nor the concluder may say so."""
@@ -691,6 +690,37 @@ class AmendAfterATests(unittest.TestCase):
         self.assertEqual(labels, ["prepare", "table A", "table B", "conclude"])
         self.assertNotIn("the producer added", " ".join(out["result"]["notes"]))
         self.assertNotIn("reviewed the proof amended", calls[-1]["prompt"])
+
+    def _landed_b(self, am, tab_b):
+        prep = dict(PREP, amendment=am, inputs=["paper:lem:lift"],
+                    landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+        out, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG, "table B": tab_b,
+                                      "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+        return (" ".join(out["result"]["notes"]), out["result"]["runs"][-1],
+                {c["label"]: c["prompt"] for c in calls})
+
+    def test_a_resumed_blind_bs_suggestion_is_filed_or_named(self):
+        blind = tab("CONFIRMED", "invalid-amend", run="B")
+        notes, run, p = self._landed_b(self.NO_AM, blind)
+        self.assertEqual(run["mode"], "blind")
+        self.assertIn("blind run", notes)
+        self.assertIn("paper:lem:lift", p["conclude"])
+        self.assertIn("File the table's add-dependency item", p["conclude"])
+        self.assertIn("never claims_propose_status", p["conclude"])
+        self.assertNotIn("an amend run, mode amend", p["table B"])
+        self.assertIn("run_mode", p["table B"])
+        # a repair of it still out is named, not filed twice
+        notes, _r, p = self._landed_b(dict(self.DONE_AM, request_status="open"), blind)
+        self.assertIn(self.DONE_AM["request"], notes)
+        self.assertIn("do not file it again", p["conclude"])
+
+    def test_a_resumed_amend_b_is_still_called_one(self):
+        for outcome in ("confirmed-modulo", "invalid-amend"):
+            notes, run, p = self._landed_b(
+                self.DONE_AM, dict(tab("CONFIRMED", outcome, run="B"), run_mode="amend"))
+            self.assertEqual(run["mode"], "amend")
+            self.assertIn("amend pass", notes)
+            self.assertIn("reviewed the proof amended", p["conclude"])
 
     def test_dep_key_and_canon_input_agree_on_pinpoint_items(self):
         """#168: verify.js depKey and decision_table.canon_input, one shared list and every

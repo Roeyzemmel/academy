@@ -321,6 +321,12 @@ amendment is asked for.
   a repair (no marker: it files its own verify ticket), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
+- **A blind B landed after A's suggestion** (a pass opened before #182, resumed). The table
+  says `invalid-amend`: nothing was amended, and B is no second verdict. No status; never
+  call B an amend run. File the table's `add-dependency` item (A's suggestion) to the
+  producer as a repair without the marker, unless this pass's repair for it is still out
+  (name that one); a refused `tickets_create` puts the suggestion in the packet's
+  `## Decisions needed` for the human. A new pass is needed after the repair.
 
 ## 2. The table, input by input
 

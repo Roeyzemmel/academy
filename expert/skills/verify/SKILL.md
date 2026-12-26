@@ -86,6 +86,9 @@ report says the pass ran by hand.
 - **`new-pass-after-amendment`** (in the table): a blind B, not A, suggested a dependency.
   No status, whole or per item; the dependency goes to the producer as a repair, and a new
   pass follows it.
+- **`invalid-amend`** (in the table) with a blind B: B had landed although A suggested a
+  dependency (a pass of before #182). No status; A's suggestion goes to the producer as a
+  repair, and a new pass follows it.
 - **`reword-gap`** (reword mode, #147): run R is GAP. No status, no blind pass; R's blocking
   step went to the producer as a repair (routed as a blind GAP's), and once it lands the
   next pass is a reword against the claim's last confirmed pass, as `registry.py stale`
