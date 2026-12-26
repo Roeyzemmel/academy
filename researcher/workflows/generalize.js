@@ -173,9 +173,13 @@ async function ship(s) {   // {role, ticket, done, instance, topic, only, agentT
 // for the run when none was given, #83; nested runs get it); an agent the map leaves out runs on its
 // file's model:, which is then the workspace's. A value that is no Agent-tool alias is resolved by
 // one clerk stage running models.py agent; one still unusable launches on the agent file's
-// model:. A run that returns nothing (a usage limit) is relaunched once on FALLBACK_MODEL, the next
-// tier down, and the fallback is noted (MODEL_FALLBACKS, for the record and the ticket).
+// model:. The retry (2026-12-26): a run that returns nothing is relaunched once on FALLBACK_MODEL
+// only when it ran on RETRY_FROM and hit that model's usage limit, as Claude Code recorded both:
+// a launch gives no reason, so one clerk stage runs lost_run.py, which reads them from the lost
+// run's transcript. Any other cause, or none on record, is noted and not relaunched. The fallback
+// is noted (MODEL_FALLBACKS, for the record and the ticket).
 const MODEL_ALIAS = /^(haiku|sonnet|opus|fable)$/
+const RETRY_FROM = 'fable'
 const FALLBACK_MODEL = 'opus'
 const MODEL_OUT = { type: 'object', properties: { output: { type: 'string', description: 'the command output, verbatim' } }, required: ['output'] }
 const LAUNCH_MODELS = {}
@@ -199,12 +203,27 @@ async function launchModel(name, s) {   // s: {agentType (a clerk with a shell),
   LAUNCH_MODELS[name] = m
   return m
 }
+async function lostCause(opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
+  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${AR}/academy/scripts/lost_run.py --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType}\` once` +
+    ' (python3 where there is no py' + (ROOT ? '' : '; <academy repo> is academy.root of the MCP tool workspace_get') +
+    '). Fix nothing, whatever it prints: return its whole output verbatim.', { label: 'cause of ' + opts.label, phase: s.phase, agentType: s.agentType, schema: MODEL_OUT, effort: 'low' })
+  const w = String(r ? r.output : '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
+  let v = null
+  try { v = JSON.parse(w) } catch (e) { v = null }
+  if (v && (v.verdict === 'usage-limit' || v.verdict === 'other' || v.verdict === 'unknown')) return v
+  return { verdict: 'unknown', model: null, cause: r ? `the cause stage printed no verdict (${JSON.stringify(w.slice(0, 160))})` : 'the cause stage returned nothing' }
+}
 async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the launch model of opts.agentType
   const model = await launchModel(opts.agentType, s)
   const r = await launch(prompt, model ? Object.assign({}, opts, { exactModel: model }) : opts)
-  if (r !== null || !model || model === FALLBACK_MODEL) return r
-  MODEL_FALLBACKS.push(`${opts.label}: ${model} -> ${FALLBACK_MODEL}`)
-  s.notes.push(`${opts.label}: the ${model} run returned nothing (a usage limit?); relaunched once on ${FALLBACK_MODEL} (a fallback-model run)`)
+  if (r !== null || (model && model !== RETRY_FROM)) return r
+  const c = await lostCause(opts, s)   // model null: the agent file's, which only the record names
+  if (c.verdict !== 'usage-limit' || c.model !== RETRY_FROM) {
+    s.notes.push(`${opts.label}: the ${c.model || model || 'max-tier'} run returned nothing (${c.verdict}: ${c.cause || 'no cause given'}); not relaunched`)
+    return null
+  }
+  MODEL_FALLBACKS.push(`${opts.label}: ${RETRY_FROM} -> ${FALLBACK_MODEL}`)
+  s.notes.push(`${opts.label}: the ${RETRY_FROM} run hit its usage limit (${c.cause}); relaunched once on ${FALLBACK_MODEL} (a fallback-model run)`)
   // the lost run may have done part of its work: a stage that files or writes is not idempotent
   return launch('A previous run of this stage was cut off: check what it already did (files written, tickets filed) before doing it again.\n' + prompt,
     Object.assign({}, opts, { label: `${opts.label} (${FALLBACK_MODEL} fallback)`, exactModel: FALLBACK_MODEL }))

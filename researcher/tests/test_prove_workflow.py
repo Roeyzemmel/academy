@@ -18,6 +18,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(os.path.dirname(HERE), "workflows", "prove.js")
 NODE = shutil.which("node")
 
+#: what lost_run.py prints for a Fable run stopped by Fable's own limit
+HIT_LIMIT = {"output": '{"verdict": "usage-limit", "model": "fable", "cause": "You\'ve hit your Fable limit"}'}
+
 HARNESS = r"""
 const fs = require('fs')
 const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^export const meta/m, 'const meta')
@@ -354,7 +357,8 @@ class ProveTests(unittest.TestCase):
         self.assertEqual(labels.count("attack"), 1)
         self.assertIn(self.UNKNOWN_ATTACK, next(c for c in calls if c["label"] == "attack")["prompt"])
         # a lost unknown-state attack run launches nothing further, as a lost one always did
-        res, labels, _ = self.run_wf(dict(self.COMPLETE, state=[s], attack=[None], **{"attack (opus fallback)": [None]}))
+        res, labels, _ = self.run_wf(dict(self.COMPLETE, state=[s], attack=[None], **{"cause of attack": [HIT_LIMIT],
+                                                                                              "attack (opus fallback)": [None]}))
         self.assertEqual(res["outcome"], "lost")
         self.assertNotIn("attempt", labels)
 
@@ -447,7 +451,8 @@ class ProveTests(unittest.TestCase):
         self.assertIn("Read proofs/<id>/attack.md first.", next(c for c in calls if c["label"] == "attempt")["prompt"])
 
     def test_a_lost_attempt_falls_back_to_opus_and_the_ticket_says_so(self):
-        res, labels, calls = self.run_wf(dict(self.COMPLETE, attempt=[None], **{"attempt (opus fallback)": ["done"]}))
+        res, labels, calls = self.run_wf(dict(self.COMPLETE, attempt=[None], **{"cause of attempt": [HIT_LIMIT],
+                                                                                "attempt (opus fallback)": ["done"]}))
         self.assertEqual(res["outcome"], "verify-filed")
         self.assertEqual(res["model_fallbacks"], ["attempt: fable -> opus"])
         self.assertIn("model fallback: attempt: fable -> opus", calls[-1]["prompt"])
@@ -1181,7 +1186,8 @@ class FalsifierOnFailureTests(unittest.TestCase):
 
     def test_a_lost_prover_run_files_nothing(self):
         res, labels, _c = self.run_wf({"state": [state(**self.NONE)], "attempt path": [{"path": "proofs/GEO-3/attempt-2.md"}],
-                                       "attempt": [None], "attempt (opus fallback)": [None]})
+                                       "attempt": [None], "cause of attempt": [HIT_LIMIT],
+                                       "attempt (opus fallback)": [None]})
         self.assertEqual(res["outcome"], "lost")
         self.assertNotIn("file falsifier", labels)
 

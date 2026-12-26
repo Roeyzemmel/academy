@@ -18,6 +18,9 @@ import review_launch_guard as guard  # noqa: E402
 
 NODE = shutil.which("node")
 
+#: what lost_run.py prints for a Fable run stopped by Fable's own limit
+HIT_LIMIT = {"output": '{"verdict": "usage-limit", "model": "fable", "cause": "You\'ve hit your Fable limit"}'}
+
 HARNESS = r"""
 const fs = require('fs')
 const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^export const meta/m, 'const meta')
@@ -115,7 +118,8 @@ class RefereeTests(unittest.TestCase):
 
 @unittest.skipUnless(NODE, "node is not installed")
 class RefereeMaxTierTests(unittest.TestCase):
-    """T-1682: the referee launches on the workspace's max tier; a lost run falls back to opus once."""
+    """T-1682: the referee launches on the workspace's max tier; a run lost on Fable's limit falls
+    back to opus once."""
     BASE = {"start": [{"ok": True, "detail": "", "instance": "author@t", "acted_as": "expert@t"}], "pdf": [PDF],
             "find packet": [{"packet": "P-0500", "blocking": 2, "copy": "c"}], "deliver": [MOVE]}
 
@@ -125,7 +129,7 @@ class RefereeMaxTierTests(unittest.TestCase):
         self.assertEqual(next(c for c in calls if c["label"] == "referee")["model"], "fable")
         # a map value that is no alias: one clerk stage resolves it
         res, labels, calls, err = run("referee.js", dict(self.BASE, referee=["r"], **{"model expert:referee": [{"output": "opus"}]}),
-                                      {"ticket": "T-0700", "models": {"expert:referee": "claude-opus-5-5"}})
+                                      {"ticket": "T-0700", "models": {"expert:referee": "claude-opus-5-6"}})
         self.assertIsNone(err, err)
         self.assertEqual(labels, ["start", "pdf", "model expert:referee", "referee", "find packet", "deliver"])
         self.assertEqual(next(c for c in calls if c["label"] == "referee")["model"], "opus")
@@ -137,7 +141,8 @@ class RefereeMaxTierTests(unittest.TestCase):
         self.assertEqual(next(c for c in calls if c["label"] == "referee")["model"], "fable")
 
     def test_a_lost_run_falls_back_and_the_ticket_says_so(self):
-        res, labels, calls, err = run("referee.js", dict(self.BASE, referee=[None], **{"referee (opus fallback)": ["r"]}),
+        res, labels, calls, err = run("referee.js", dict(self.BASE, referee=[None], **{
+                                          "cause of referee": [HIT_LIMIT], "referee (opus fallback)": ["r"]}),
                                       {"ticket": "T-0700"})
         self.assertIsNone(err, err)
         self.assertEqual(res["outcome"], "refereed")

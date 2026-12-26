@@ -381,14 +381,15 @@ class TableTests(unittest.TestCase):
         self.assertEqual([x["effective"] for x in r["runs"]], ["CONFIRMED", "PLAUSIBLE"])
 
     def test_older_opus_and_haiku_are_fallbacks(self):
-        for m in ("claude-opus-4-1", "claude-haiku-4-5", "opus-5-50", ""):
+        for m in ("claude-opus-4-1", "claude-opus-4-8", "claude-opus-5", "claude-haiku-4-5", "opus-5-50", ""):
             with self.subTest(model=m):
                 self.assertFalse(dt.should_launch_b(rec("CONFIRMED", model=m)))
 
-    # --- Opus 5.5 is an equal primary (the default grading.primaryModels) ----------
+    # --- Opus 5.5 and 5.6 are equal primaries (the default grading.primaryModels) ----------
 
-    def test_opus_55_confirmed_counts(self):
-        for m in ("claude-opus-5-5", "claude-opus-5-5[1m]", "Opus 5.5", "opus-5.5"):
+    def test_opus_confirmed_counts(self):
+        for m in ("claude-opus-5-5", "claude-opus-5-5[1m]", "Opus 5.5", "opus-5.5",
+                  "claude-opus-5-6", "claude-opus-5-6[1m]", "Opus 5.6", "opus-5.6"):
             with self.subTest(model=m):
                 a = rec("CONFIRMED", model=m)
                 self.assertTrue(dt.should_launch_b(a))
@@ -406,9 +407,35 @@ class TableTests(unittest.TestCase):
         ok, why = ex.mcp_module("claims").check_grounds("proved", r["grounds"], "abc123")
         self.assertTrue(ok, why)
 
-    def test_fable_and_opus_55_mix(self):
-        r = dt.decide(rec("CONFIRMED", model="claude-opus-5-5"), rec("CONFIRMED", run="B"))
-        self.assertEqual(r["outcome"], "confirmed")
+    def test_fable_and_opus_mix(self):
+        for m in ("claude-opus-5-5", "claude-opus-5-6"):
+            r = dt.decide(rec("CONFIRMED", model=m), rec("CONFIRMED", run="B"))
+            self.assertEqual(r["outcome"], "confirmed")
+        r = dt.decide(rec("CONFIRMED", model="claude-opus-5-5"),
+                      rec("CONFIRMED", run="B", model="claude-opus-5-6"))
+        self.assertEqual(r["proposed_status"], "proved")
+
+    def test_reviews_on_record_count_whichever_model_max_is(self):
+        """2026-12-26: max moves between Opus and Fable in workspace.json; a pair recorded
+        on either keeps its outcome (nothing proved loses its standing)."""
+        with open(os.environ["ACADEMY_WORKSPACE"], encoding="utf-8") as fh:
+            ws = json.load(fh)
+        old = os.environ["ACADEMY_WORKSPACE"]
+        try:
+            for top in ("claude-fable-5-2", "claude-opus-5-6", "opus"):
+                for floor in ("large", "max", "none"):
+                    ws["models"], ws["grading"] = {"tiers": {"max": top}}, {"minTier": floor}
+                    path = os.path.join(_WS["dir"].name, "ws-max.json")
+                    with open(path, "w", encoding="utf-8") as fh:
+                        json.dump(ws, fh)
+                    os.environ["ACADEMY_WORKSPACE"] = path
+                    for a in ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5-6"):
+                        r = dt.decide(rec("CONFIRMED", model=a), rec("CONFIRMED", run="B", model=a))
+                        self.assertEqual(r["proposed_status"], "proved", (top, floor, a))
+                    r = dt.decide(rec("CONFIRMED", model="opus"))
+                    self.assertEqual(r["outcome"], "degraded")
+        finally:
+            os.environ["ACADEMY_WORKSPACE"] = old
 
     def test_primary_option_narrows_the_set(self):
         a = rec("CONFIRMED", model="claude-opus-5-5")
@@ -419,20 +446,20 @@ class TableTests(unittest.TestCase):
     def test_model_label(self):
         cases = {"claude-fable-5-1": "fable", "claude-opus-5-5": "opus-5.5",
                  "claude-opus-5-5[1m]": "opus-5.5", "Opus 5.5": "opus-5.5",
-                 "opus": "opus", "claude-opus-4-1": "opus",
+                 "claude-opus-5-6": "opus-5.6", "opus": "opus", "claude-opus-4-1": "opus-4.1",
                  "claude-sonnet-4-5": "sonnet", "": ""}
         for name, want in cases.items():
             with self.subTest(name=name):
                 self.assertEqual(dt.model_label(name), want)
-        self.assertEqual(dt.PRIMARY_MODELS, ("fable", "opus-5.5"))
+        self.assertEqual(dt.PRIMARY_MODELS, ("fable", "opus-5.5", "opus-5.6"))
 
     def test_primaries_from_workspace_config(self):
         a = rec("CONFIRMED", model="claude-opus-5-5")
-        self.assertEqual(dt.configured_primaries(), ("fable", "opus-5.5"))   # the default
+        self.assertEqual(dt.configured_primaries(), ("fable", "opus-5.5", "opus-5.6"))   # the default
         with open(os.environ["ACADEMY_WORKSPACE"], encoding="utf-8") as fh:
             ws = json.load(fh)
         path = os.path.join(_WS["dir"].name, "ws-fable-only.json")
-        # T-0350: minTier none, else the tier floor (large -> Opus 5.5) adds Opus 5.5
+        # T-0350: minTier none, else the tier floor (large -> opus) adds the Opus primaries
         ws["grading"] = {"primaryModels": ["fable"], "minTier": "none"}
         with open(path, "w", encoding="utf-8") as fh:
             json.dump(ws, fh)
@@ -452,7 +479,7 @@ class TableTests(unittest.TestCase):
         self.assertIsNone(r["proposed_status"])
 
     def test_fallback_b(self):
-        # a bare "opus" names no version: not provably Opus 5.5, so a fallback
+        # a bare "opus" names no version: not provably a primary, so a fallback
         r = dt.decide(rec("CONFIRMED"), rec("CONFIRMED", run="B", model="opus"))
         self.assertEqual(r["outcome"], "degraded")
 

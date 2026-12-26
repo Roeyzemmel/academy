@@ -48,8 +48,8 @@ class TestWorkspaceKeys(Tmp):
         ws = self.workspace()
         self.assertEqual(ws["human"]["name"], "human")
         self.assertIsNone(ws["human"]["login"])
-        self.assertEqual(ws["grading"]["primaryModels"], ["fable", "opus-5.5"])
-        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5"))
+        self.assertEqual(ws["grading"]["primaryModels"], ["fable", "opus-5.5", "opus-5.6"])
+        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5", "opus-5.6"))
         self.assertEqual(ac.human_name(ws), "the human")
         self.assertIsNone(ac.human_login(ws))
 
@@ -69,8 +69,8 @@ class TestWorkspaceKeys(Tmp):
         self.assertEqual(ac.human_name(ws), "Ada")
         self.assertEqual(ac.human_login(ws), "ada-l")
         # T-0350: named primaries add to the tier floor's (grading.minTier, default
-        # large -> Opus 5.5); minTier none keeps the named list alone
-        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5"))
+        # large -> opus, the named Opus versions); minTier none keeps the named list alone
+        self.assertEqual(ac.primary_models(ws), ("fable", "opus-5.5", "opus-5.6"))
         ws = self.workspace(grading={"primaryModels": ["fable"], "minTier": "none"})
         self.assertEqual(ac.primary_models(ws), ("fable",))
         with self.assertRaises(ac.ConfigError):

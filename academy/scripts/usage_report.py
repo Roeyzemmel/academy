@@ -111,7 +111,7 @@ BLOAT_MIN_TURNS = 20
 
 
 def model_family(model):
-    """'claude-opus-5-5' -> 'opus'; unknown -> the name itself (or '?')."""
+    """'claude-opus-5-6' -> 'opus'; unknown -> the name itself (or '?')."""
     m = (model or "").lower()
     for fam in MODEL_RANK:
         if fam in m:

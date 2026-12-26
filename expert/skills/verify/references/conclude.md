@@ -106,10 +106,12 @@ returns, the `land_verdict` hook has written `<pass dir>/A.md`. Then
 - Otherwise conclude on A alone (`single-negative`, `degraded`, `disproved`,
   `incomplete`) and say in the record that B was **skipped by design**, not lost.
 
-**A lost run.** A usage, rate or session limit: launch nothing further, record which
-run was lost in the ticket thread, stop (`budget.md` rule 4). Any other stall or an
-empty result: relaunch once from the same brief; the record says the kept run is the
-relaunch. A second failure: conclude on what you have — the protocol needs two.
+**A lost run** (the workflow decides it in code). A run that returned nothing: launch
+nothing further, record which run was lost, with the cause the notes give, in the ticket
+thread, stop (`budget.md` rule 4). The one exception is the workflow's own: a run on Fable
+that hit Fable's usage limit was relaunched once on `opus`, and the notes say so. A run that
+reported but did not land is relaunched once from the same brief; the record says the kept
+run is the relaunch. A second failure: conclude on what you have — the protocol needs two.
 
 **A fallback.** Pass no `model` override while the agent's own model is available. If
 it is genuinely unavailable, relaunch with the agent's frontmatter `fallback`, and name

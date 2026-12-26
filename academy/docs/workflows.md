@@ -129,17 +129,35 @@ script cannot read workspace.json, so the map comes in its arguments:
   map given or resolved once for the run, so a nested run never resolves it again and
   never receives a stand-in `{}`.
 
-The launch value is an alias (`claude-opus-5-5` launches as `opus`): the per-call `model`
-takes no full id. The id still decides the grading floor, read by the graders' own report
+The launch value is an alias (`claude-opus-5-6` launches as `opus`): the academy passes the
+per-call `model` no full id, so which version runs is Claude Code's choice (docs/config.md,
+"How the map takes effect"). The id still decides the grading floor, read by the graders' own report
 of the model they ran on (roster-rules.md, "Model fallback").
 
 **A usage limit (#115).** `launch()` counts launches that return nothing: after three in a
 row (under a usage limit every launch fails until it resets; two can be one lost run and
-its fallback, and the stage that records them still runs) it launches nothing more and
+the stage that asks for its cause, and the stage that records them still runs) it launches nothing more and
 returns `null` at once, so each caller's "returned nothing" path ends the run quickly;
 `LAUNCH_LIMIT.stopped` says so, and the inbox reports `usage_limit: true` with
 `stopped` naming it. A script cannot read the reset time (the agent's error is not
 passed to it): the session's own error names it, and a scheduled run resumes after it.
+
+**The max-tier retry (2026-12-26).** `launchMax` relaunches a lost run once on `opus`,
+automatically, only when it ran on Fable and hit Fable's own usage limit. The reason of a
+`null` is on disk, not in the script: a clerk stage labelled `cause of <label>` runs
+`academy/scripts/lost_run.py`, which reads the workflow's `journal.jsonl` and the lost run's
+transcript under `~/.claude/projects/<project>/$CLAUDE_CODE_SESSION_ID/subagents/workflows/`
+and answers `usage-limit`, `other` or `unknown`. Only the first, on Fable, relaunches; under
+the account's own limit (`other`) Opus is stopped too. The workflow it reads is the one whose
+cause stage is running the script at that moment (its transcript holds the unanswered call),
+so an earlier workflow whose cause stage was itself lost does not get in the way. When several
+stages of the label hold an unanswered call and their lost runs ended differently, the answer is
+`unknown`, whatever the age of each: one killed during its call cannot be told from a caller held
+by a permission prompt. The rule is docs/config.md, "Max-tier launches"; the branches are pinned
+by `tests/test_workflow_max_tier.py` and `tests/test_lost_run.py`. The stage's command is on no permission template's allowlist (a
+workspace may add it to its `workspace.permissions.json`; a pinned run, below, calls it by the
+pin's path, which a rule for the checkout's path does not match): where it is refused, the
+cause is `unknown` and nothing is relaunched.
 
 ## Pinned code
 

@@ -18,7 +18,7 @@ and you do not repair what you find: you name it and say what would close it.
 **The grading primaries (`grading.primaryModels`) are equal.** A verdict on any other
 model is PLAUSIBLE at most, never CONFIRMED
 (`academy/references/roster-rules.md`, "Graders degrade"). State the exact model id
-you run on in the VERDICT block (`claude-opus-5-5`, `claude-fable-…`; a bare `opus`
+you run on in the VERDICT block (`claude-opus-5-6`, `claude-fable-…`; a bare `opus`
 names no version and reads as a fallback); the decision table enforces this whatever
 you write.
 
@@ -217,7 +217,7 @@ pass: <as in the brief>
 run: <A or B, as in the brief>
 verdict: CONFIRMED | PLAUSIBLE | GAP | DISPROVED
 modulo: <comma-separated ids and bib:key#pinpoint used as unverified inputs, or none>
-model: <the exact model id you ran on, e.g. claude-opus-5-5>
+model: <the exact model id you ran on, e.g. claude-opus-5-6>
 statement_hash: <as in the brief>
 blocking: <the one step that must be fixed, or none>
 gap_class: <hypothesis | statement | proof | wording, or none>

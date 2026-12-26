@@ -4,13 +4,14 @@ Expected values come from the specification, not from the code's output:
 
 - the human's rule quoted in T-0350 (2026-10-12): tiers ``base``, ``medium``,
   ``large``, ``max``; this workspace base = haiku, medium = sonnet (``connect`` read as
-  Sonnet), large = max = Opus 5.5; the assignment is workspace dependent;
+  Sonnet), large = max = Opus; the assignment is workspace dependent. 2026-12-26: base,
+  medium and large are unversioned aliases, max alone names a version (Opus 5.6 now);
 - docs/config.md, "``models``: agent tiers" and the ``grading`` row (minTier floor,
-  default ``large``; named primaryModels, default ``["fable"]``, added to the floor's;
-  a tier whose model names no version grants nothing; ``minTier: none`` switches the
-  floor off; the list of agents per tier);
+  default ``large``; named primaryModels, default ``["fable", "opus-5.5", "opus-5.6"]``,
+  added to the floor's; the alias ``opus`` stands for the named Opus versions;
+  ``minTier: none`` switches the floor off; the list of agents per tier);
 - academy/references/roster-rules.md, "Model fallback" / "Graders degrade" (the labels
-  ``fable``, ``opus-5.5``, else the family; a verdict on Sonnet, Haiku or an older Opus
+  ``fable``, ``opus-<major>.<minor>``, else the family; a verdict on Sonnet, Haiku or an older Opus
   is degraded).
 
 Hand computations are written in each test's docstring.
@@ -37,9 +38,11 @@ import usage_report  # noqa: E402
 
 #: the ticket's literal map for this workspace (aliases, as the human worded it)
 LITERAL = {"base": "haiku", "medium": "sonnet", "large": "opus", "max": "opus"}
-#: the same map with Opus 5.5 named by its id
-VERSIONED = {"base": "haiku", "medium": "sonnet", "large": "claude-opus-5-5",
-             "max": "claude-opus-5-5"}
+#: the academy default: max alone names a version
+VERSIONED = {"base": "haiku", "medium": "sonnet", "large": "opus",
+             "max": "claude-opus-5-6"}
+#: the named primaries of a workspace that configures none
+PRIMARIES = {"fable", "opus-5.5", "opus-5.6"}
 
 #: docs/config.md: "base for the clerical agents (clerk, paper-liaison, claim-keeper,
 #: lit-request, review-clerk, inbox-clerk, usage-analyst), max for the graders and the prover (rigor-reviewer,
@@ -97,8 +100,8 @@ class TestTheHumansRule(Tmp):
         ws = self.load(models={"tiers": dict(LITERAL)})
         self.assertEqual(ac.model_tiers(ws), LITERAL)
 
-    def test_the_default_is_this_workspace_with_opus_5_5_named(self):
-        """The academy default equals the rule with Opus 5.5 named by id."""
+    def test_the_default_names_a_version_for_max_alone(self):
+        """The academy default equals the rule with max's Opus named by id."""
         self.assertEqual(ac.model_tiers(self.load()), VERSIONED)
 
     def test_workspace_dependent(self):
@@ -167,15 +170,14 @@ class TestGradingPrimaries(Tmp):
         return ac.primary_models(self.load(**extra))
 
     def test_nothing_configured_keeps_todays_primaries(self):
-        """No models, no grading: Fable (named default) and Opus 5.5 (the default map's
-        large and max) - the list before T-0350."""
-        self.assertEqual(set(self.prim()), {"fable", "opus-5.5"})
+        """No models, no grading: the named default, Fable and the two Opus versions."""
+        self.assertEqual(set(self.prim()), PRIMARIES)
 
     def test_floor_max_and_floor_base_with_the_default_map(self):
-        """Default map: max -> opus-5.5; from base, haiku and sonnet are bare aliases
-        (no version) and add nothing. Both give {fable, opus-5.5}."""
-        self.assertEqual(set(self.prim(grading={"minTier": "max"})), {"fable", "opus-5.5"})
-        self.assertEqual(set(self.prim(grading={"minTier": "base"})), {"fable", "opus-5.5"})
+        """Default map: max -> opus-5.6; from base, haiku and sonnet are bare aliases
+        (no version) and add nothing. Both give the named default."""
+        self.assertEqual(set(self.prim(grading={"minTier": "max"})), PRIMARIES)
+        self.assertEqual(set(self.prim(grading={"minTier": "base"})), PRIMARIES)
 
     def test_a_versioned_sonnet_below_the_floor_grants_nothing(self):
         """medium = claude-sonnet-4-5 is below the floor large: not a primary."""
@@ -183,19 +185,21 @@ class TestGradingPrimaries(Tmp):
         self.assertNotIn("sonnet", p)
 
     def test_a_sonnet_large_tier_does_not_make_sonnet_a_grader(self):
-        """large = claude-sonnet-4-5 (max stays Opus 5.5): the label 'sonnet' is a bare
-        family, and roster-rules says a verdict on Sonnet is degraded; so only Fable and
-        Opus 5.5 count."""
+        """large = claude-sonnet-4-5 (max stays Opus): the label 'sonnet' is a bare
+        family, and roster-rules says a verdict on Sonnet is degraded; so only the named
+        primaries count."""
         p = self.prim(models={"tiers": {"large": "claude-sonnet-4-5"}})
-        self.assertEqual(set(p), {"fable", "opus-5.5"})
+        self.assertEqual(set(p), PRIMARIES)
 
     def test_fable_at_max_is_not_listed_twice(self):
         p = self.prim(models={"tiers": {"max": "fable"}})
-        self.assertEqual(sorted(p), ["fable", "opus-5.5"])
+        self.assertEqual(sorted(p), sorted(PRIMARIES))
 
     def test_none_switches_the_floor_off(self):
-        """minTier none: the named list alone; default named list is ['fable']."""
-        self.assertEqual(self.prim(grading={"minTier": "none"}), ("fable",))
+        """minTier none: the named list alone, the default one or the workspace's."""
+        self.assertEqual(set(self.prim(grading={"minTier": "none"})), PRIMARIES)
+        self.assertEqual(self.prim(grading={"minTier": "none",
+                                            "primaryModels": ["fable"]}), ("fable",))
         self.assertEqual(self.prim(grading={"minTier": "none",
                                             "primaryModels": ["opus-5.5"]}), ("opus-5.5",))
 
@@ -204,37 +208,38 @@ class TestGradingPrimaries(Tmp):
             self.load(grading={"minTier": "none", "primaryModels": []})
 
     def test_an_empty_named_list_still_has_the_floor(self):
-        """primaryModels [] (refused before T-0350) now means 'no named primaries': the
-        floor's Opus 5.5 alone."""
-        self.assertEqual(self.prim(grading={"primaryModels": []}), ("opus-5.5",))
+        """primaryModels [] (refused before T-0350) means 'no named primaries': the
+        floor's alone (the alias ``opus`` of large: the Opus versions the academy names)."""
+        self.assertEqual(self.prim(grading={"primaryModels": []}), ("opus-5.5", "opus-5.6"))
 
-    def test_the_literal_map_drops_opus_5_5_from_the_primaries(self):
-        """Pins the documented behaviour (docs/config.md: a bare 'opus' names no version
-        and gives no grading authority) on the ticket's literal map: the primaries are
-        Fable alone, so a grader run recorded as claude-opus-5-5 is NOT a primary in such
-        a workspace. Finding 1 of the review: load_workspace and the bootstrap accept
-        this map silently; only models.py check warns."""
+    def test_the_literal_map_keeps_the_primaries(self):
+        """The human's words (2026-12-26) leave large unversioned: a map of aliases is
+        valid and silent, a grader run recorded as claude-opus-5-5 or -5-6 is a primary in
+        it, and one recorded as a bare 'opus' is not (it names no version)."""
         ws = self.load(models={"tiers": dict(LITERAL)})
-        self.assertEqual(ac.primary_models(ws), ("fable",))
-        self.assertNotIn(ac.model_label("claude-opus-5-5"), ac.primary_models(ws))
+        self.assertEqual(set(ac.primary_models(ws)), PRIMARIES)
+        self.assertEqual(ac.model_warnings(ws), [])
+        self.assertIn(ac.model_label("claude-opus-5-5"), ac.primary_models(ws))
+        self.assertNotIn(ac.model_label("opus"), ac.primary_models(ws))
 
     def test_primary_models_of_an_unloaded_workspace_dict_has_the_floor(self):
         """Finding 3: docs/config.md says named primaryModels are added to the floor's.
         load_workspace applies that; ac.primary_models on a workspace dict not passed
         through load_workspace returns the named list alone, so the same configuration
-        gives two answers. Expected (spec): ('fable', 'opus-5.5') for both."""
+        gives two answers. Expected (spec): the same for both."""
         raw = {"grading": {"primaryModels": ["fable"]}}
         loaded = self.load(grading={"primaryModels": ["fable"]})
-        self.assertEqual(ac.primary_models(loaded), ("fable", "opus-5.5"))
-        self.assertEqual(ac.primary_models(raw), ("fable", "opus-5.5"))
+        self.assertEqual(ac.primary_models(loaded), ("fable", "opus-5.5", "opus-5.6"))
+        self.assertEqual(ac.primary_models(raw), ("fable", "opus-5.5", "opus-5.6"))
 
 
 class TestModelLabel(unittest.TestCase):
-    #: roster-rules.md: fable, opus-5.5, else the family; '' when empty
+    #: roster-rules.md: fable, opus-<major>.<minor>, else the family; '' when empty
     CASES = [("claude-opus-5-5", "opus-5.5"), ("claude-opus-5-5[1m]", "opus-5.5"),
              ("Opus 5.5", "opus-5.5"), ("opus-5.5", "opus-5.5"), ("opus_5_5", "opus-5.5"),
-             ("claude-opus-5-5-20261001", "opus-5.5"), ("claude-opus-5-50", "opus"),
-             ("opus", "opus"), ("  OPUS ", "opus"), ("claude-opus-4-1", "opus"),
+             ("claude-opus-5-5-20261001", "opus-5.5"), ("claude-opus-5-50", "opus-5.50"),
+             ("opus", "opus"), ("  OPUS ", "opus"), ("claude-opus-4-1", "opus-4.1"),
+             ("claude-opus-5-6", "opus-5.6"), ("Opus 5.6", "opus-5.6"), ("claude-opus-5", "opus"),
              ("claude-sonnet-4-5", "sonnet"), ("claude-haiku-4-5", "haiku"),
              ("claude-fable-5-1", "fable"), ("Fable", "fable"), ("", ""), (None, ""),
              ("gpt-4", "gpt-4")]
@@ -312,10 +317,10 @@ class TestUsageAgainstTier(Tmp):
         dec = usage_report.declared_models(REPO, ws)
         return usage_report.aggregate(self.sess(agent, model), {}, dec)["flags"]
 
-    def test_a_grader_on_opus_5_5_is_as_declared(self):
-        """rigor-reviewer is tier max = Opus 5.5 here: a run on claude-opus-5-5 is not
+    def test_a_grader_on_opus_is_as_declared(self):
+        """rigor-reviewer is tier max = Opus here: a run on claude-opus-5-6 is not
         heavier; a run on Fable is (fable > opus) and the flag names the tier max."""
-        self.assertEqual(self.flags("expert:rigor-reviewer", "claude-opus-5-5"), [])
+        self.assertEqual(self.flags("expert:rigor-reviewer", "claude-opus-5-6"), [])
         f = self.flags("expert:rigor-reviewer", "claude-fable-5-1")
         self.assertEqual([(x["kind"], x["tier"]) for x in f],
                          [("heavier-than-declared", "max")])
@@ -331,24 +336,25 @@ class TestUsageAgainstTier(Tmp):
 
 
 class TestSessionStartWarns(Tmp):
-    def test_a_versionless_floor_is_reported_at_session_start(self):
+    def test_a_floor_with_no_authority_is_reported_at_session_start(self):
         """Finding 1 (fixed in 9fd3d53): session_start.workspace_problems names each floor
-        tier whose model has no version (literal map: large and max), and nothing with the
-        default map. The instance row agrees with the config, so these are the only
+        tier whose model gives no grading authority (an older Opus at large and max), and
+        nothing with the default map or the literal one (aliases, 2026-12-26). The instance row agrees with the config, so these are the only
         problems."""
         import session_start
         home = os.path.join(self.tmp, "a")
         cfg = {"instance": "expert@a", "_home": home, "role": "expert", "domains": ["d"],
                "ns": None}
-        ws = self.load(models={"tiers": dict(LITERAL)})
+        ws = self.load(models={"tiers": {"large": "claude-opus-4-8", "max": "claude-opus-4-8"}})
         ws["instances"]["expert@a"].setdefault("ns", None)
         probs = session_start.workspace_problems(cfg, ws)
         self.assertEqual(len(probs), 2, probs)
         self.assertTrue(any("tier large" in p for p in probs))
         self.assertTrue(any("tier max" in p for p in probs))
-        ws = self.load()
-        ws["instances"]["expert@a"].setdefault("ns", None)
-        self.assertEqual(session_start.workspace_problems(cfg, ws), [])
+        for extra in ({}, {"models": {"tiers": dict(LITERAL)}}):
+            ws = self.load(**extra)
+            ws["instances"]["expert@a"].setdefault("ns", None)
+            self.assertEqual(session_start.workspace_problems(cfg, ws), [])
 
 
 class TestResolverCli(Tmp):
@@ -356,17 +362,18 @@ class TestResolverCli(Tmp):
         return subprocess.run([sys.executable, os.path.join(SCRIPTS, "models.py")] + list(args),
                               capture_output=True, text=True, timeout=60)
 
-    def test_check_warns_on_the_literal_map_and_passes(self):
-        """models.py check: exit 0 on the shipped agent files; on the literal map it
-        warns that tiers large and max give no grading authority."""
-        res = self.run_models("check", "--workspace",
-                              self.ws_file(models={"tiers": dict(LITERAL)}))
+    def test_check_warns_on_an_older_opus_and_passes(self):
+        """models.py check: exit 0 on the shipped agent files; with an older Opus
+        at large and max it warns that they give no grading authority."""
+        old = {"large": "claude-opus-4-8", "max": "claude-opus-4-8"}
+        res = self.run_models("check", "--workspace", self.ws_file(models={"tiers": old}))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("WARNING: tier large", res.stdout)
         self.assertIn("WARNING: tier max", res.stdout)
-        res = self.run_models("check", "--workspace", self.ws_file())
-        self.assertEqual(res.returncode, 0)
-        self.assertNotIn("WARNING", res.stdout)
+        for extra in ({}, {"models": {"tiers": dict(LITERAL)}}):
+            res = self.run_models("check", "--workspace", self.ws_file(**extra))
+            self.assertEqual(res.returncode, 0)
+            self.assertNotIn("WARNING", res.stdout)
 
     def test_launch_value(self):
         ws = self.ws_file(models={"tiers": {"medium": "claude-opus-5-5"}})

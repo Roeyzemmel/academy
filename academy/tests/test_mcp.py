@@ -1016,7 +1016,7 @@ class TestOtherTools(McpTestBase):
         err, cfg = s.call("config_get")
         self.assertIsNone(cfg["config"])
         # T-0350: the workspace's tier map and this role's agents resolved through it
-        self.assertEqual(cfg["models"]["tiers"]["large"], "claude-opus-5-5")
+        self.assertEqual(cfg["models"]["tiers"]["large"], "opus")
         mw = cfg["models"]["agents"]["author:math-writer"]
         self.assertEqual((mw["tier"], mw["launch"], mw["override"]), ("large", "opus", False))
         self.assertIn("academy:concierge", cfg["models"]["agents"])
