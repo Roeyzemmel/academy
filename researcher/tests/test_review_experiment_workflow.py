@@ -26,6 +26,7 @@ PLUGIN = os.path.dirname(HERE)
 SCRIPT = os.path.join(PLUGIN, "workflows", "review-experiment.js")
 NODE = shutil.which("node")
 SUBJ = "lab:ew-check"
+HOME = "/h/notebook"        # the home the pass is given, and the one the table says it read (#184)
 
 #: what lost_run.py prints for a Fable run stopped by Fable's own limit
 HIT_LIMIT = {"output": '{"verdict": "usage-limit", "model": "fable", "cause": "You\'ve hit your Fable limit"}'}
@@ -54,7 +55,7 @@ body(Object.assign({ nested: true, models: { 'expert:rigor-reviewer': 'fable', '
 def dec(state, verdicts=(), grounds=None, problems=(), status=None, repro=""):
     return {"state": state, "next": "", "verdicts": list(verdicts), "proposed_status": status,
             "grounds": grounds, "grounds_problems": list(problems), "reasons": [],
-            "reproduction": repro}
+            "reproduction": repro, "home": HOME, "instance": "", "landed": [], "uncounted": []}
 
 
 def prep(state="need-A", **kw):
@@ -67,12 +68,13 @@ def prep(state="need-A", **kw):
 GROUNDS = {"basis": "computation", "commit": "abc123", "outcome": "supports",
            "verdicts": [{"verdict": "SOUND", "run_id": "a"}, {"verdict": "SOUND", "run_id": "b"}]}
 OK = {"ok": True, "detail": "done"}
+NOT_LANDED = {"home": HOME, "found": []}      # reviews.py landed: no new file in any home
 
 
 @unittest.skipUnless(NODE, "node is not installed")
 class GateTests(unittest.TestCase):
     def run_wf(self, plan, **args):
-        a = {"subject": SUBJ, "ticket": "T-0003"}
+        a = {"subject": SUBJ, "ticket": "T-0003", "home": HOME}
         a.update(args)
         plan = dict(plan, __args=a)
         d = tempfile.mkdtemp(prefix="acad-rewf-")
@@ -164,10 +166,10 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("claim-keeper status", self.labels(calls))
 
     def test_an_unlanded_run_is_relaunched_once_and_a_lost_run_stops(self):
-        res, calls = self.run_wf({"prepare": [prep()], "run A": ["a"], "run A (relaunch)": ["a"],
+        res, calls = self.run_wf({"prepare": [prep()], "run A": ["a"], "run A (relaunch)": ["a"], "landed A": [NOT_LANDED],
                                   "decide": [dec("need-A"), dec("not-cleared", ["GAP"])],
                                   "claim-keeper evidence": ["rows"], "close": [OK]})
-        self.assertEqual(self.labels(calls)[:5], ["prepare", "run A", "decide",
+        self.assertEqual(self.labels(calls)[:6], ["prepare", "run A", "decide", "landed A",
                                                   "run A (relaunch)", "decide"])
         self.assertIn("the kept run is the relaunch", " ".join(res["notes"]))
         # lost on Fable's usage limit: one relaunch on opus; lost again: the pass stops
@@ -189,7 +191,7 @@ class GateTests(unittest.TestCase):
         self.assertIn("no Verdict line", res["reason"])
         # a copy that was there at prepare is an earlier run's: relaunched as before
         old = dict(prep(), unparsed_before=["2026-11-19-ag-1.md"])
-        res, calls = self.run_wf({"prepare": [old], "run A": ["a"], "run A (relaunch)": ["a"],
+        res, calls = self.run_wf({"prepare": [old], "run A": ["a"], "run A (relaunch)": ["a"], "landed A": [NOT_LANDED],
                                   "decide": [stuck, dec("not-cleared", ["GAP"])],
                                   "claim-keeper evidence": ["rows"], "close": [OK]})
         self.assertIn("run A (relaunch)", self.labels(calls))
@@ -281,7 +283,7 @@ class GateTests(unittest.TestCase):
 
     def test_malformed_args_are_refused(self):
         for args in ({"subject": "ew-check"}, {"mode": "settle-audit"}):
-            plan = dict({}, __args=dict({"subject": SUBJ}, **args))
+            plan = dict({}, __args=dict({"subject": SUBJ, "home": HOME}, **args))
             d = tempfile.mkdtemp(prefix="acad-rewf-")
             self.addCleanup(shutil.rmtree, d, True)
             h = os.path.join(d, "h.js")

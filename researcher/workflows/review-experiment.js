@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-review-experiment',
   description: 'Experiment review of one lab claim: experiment-reviewer A, B only when reviews.py decide says need-B, claim-keeper only on a clean clear; settle modes add the candidates plan and decision',
-  whenToUse: 'Every review-experiment ticket, /researcher:review-experiment and /researcher:settle, from the Researcher home. args: {subject: "lab:<id>", ticket?, report?: "P-NNNN", result?, mode?: "review"|"settle-audit"|"settle-review"|"settle-conclude", candidates?: <file>, verdicts?: [...], checklist?: <path>}',
+  whenToUse: 'Every review-experiment ticket, /researcher:review-experiment and /researcher:settle. args: {subject: "lab:<id>", home: "<the Researcher home the ticket is addressed to>", instance: "researcher@<x>", ticket? (settles home and instance when they are not given), report?: "P-NNNN", result?, mode?: "review"|"settle-audit"|"settle-review"|"settle-conclude", candidates?: <file>, verdicts?: [...], checklist?: <path>}',
   phases: [
     { title: 'Prepare', detail: 'take the ticket, where the pair stands' },
     { title: 'Review', detail: 'run A; run B only on need-B' },
@@ -18,6 +18,12 @@ export const meta = {
 // after the audit cleared, and their tickets are returned for the main session to file
 // (main is the liaison toward the Scientist and the Expert; the clerk files nothing).
 // Runs are landed by the land_review hook, which fires for workflow agents.
+// The home (#184, #174): a workspace has several Researchers, and the table read in another
+// one's home says need-A whatever landed. So the pass decides in one home, args.home (else the
+// home of the ticket's receiver, by script; else it does not start), every command carries it
+// as --home, and every reading of the table says which home it read: another one is read once
+// more, then the pass stops. A run is relaunched only after reviews.py landed found no new file
+// of it in any Researcher home.
 
 const A = args || {}
 
@@ -117,7 +123,7 @@ const TICKET = { type: 'object', properties: { found: { type: 'boolean' }, to: {
 const FILED1 = { type: 'object', properties: { ticket: { type: 'string' }, refusal: { type: 'string' } }, required: ['ticket', 'refusal'] }
 // a ticket filed by the lead, then read back by the clerk: the right receiver role, kind and refs
 async function fileChecked(label, ask, role, kind, mustRef) {
-  const f = await launch(ask + ' File exactly this one ticket (tickets_create) and return its id, or the refusal verbatim.',
+  const f = await launch(ask + actAs() + ' File exactly this one ticket (tickets_create) and return its id, or the refusal verbatim.',
     { label, phase: 'Record', agentType: LEAD, schema: FILED1, effort: 'low' })
   if (!f || !f.ticket) { notes.push(`${label}: not filed (${f ? f.refusal : 'no answer'})`); return null }
   const t = await clerk('get', [`tickets_get ${f.ticket} and return found, to, kind, status and refs.`], TICKET, `get ${f.ticket}`, 'Record')
@@ -142,10 +148,21 @@ const DECIDE = {
     grounds_problems: { type: 'array', items: { type: 'string' } },
     reasons: { type: 'array', items: { type: 'string' } },
     reproduction: { type: 'string', description: 'a reproduction request a landed run made (another profile), or empty' },
+    home: { type: 'string', description: 'the home decide --json printed, verbatim: where it looked' },
+    instance: { type: 'string', description: 'the instance decide --json printed' },
+    landed: { type: 'array', items: { type: 'string' }, description: 'the landed run ids decide --json printed, verbatim' },
+    uncounted: { type: 'array', items: { type: 'string' }, description: 'the uncounted list decide --json printed, verbatim' },
     unparsed: { type: 'array', items: { type: 'string' }, description: 'files under the audits folder\'s _unparsed/ landed today whose subject is this subject (a report the hook could not parse), each with its problems; else empty' },
   },
-  required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction'],
+  required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction', 'home', 'landed'],
 }
+const LANDED = { type: 'object', properties: {
+  home: { type: 'string', description: 'the home it printed, verbatim' },
+  found: { type: 'array', description: 'the found list it printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
+    path: { type: 'string' }, run_id: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, verdict: { type: 'string' }, here: { type: 'boolean' } },
+    required: ['path', 'here'] } } }, required: ['home', 'found'] }
+const WHERE = { type: 'object', properties: { home: { type: 'string', description: 'the home it printed, or empty when it printed an error' },
+  instance: { type: 'string', description: 'the instance it printed, or empty' }, error: { type: 'string', description: 'its error line, or empty' } }, required: ['home', 'instance'] }
 const PREP = {
   type: 'object',
   properties: {
@@ -155,6 +172,7 @@ const PREP = {
     result: { type: 'string', description: 'the result file, or empty' },
     has_candidates: { type: 'boolean', description: 'the report lists candidate counterexamples' },
     decide: DECIDE,
+    ticket_to: { type: 'string', description: 'the instance the ticket is addressed to (its to field), or empty without a ticket' },
     unparsed_before: { type: 'array', items: { type: 'string' }, description: 'the file names under the audits folder\'s _unparsed/ whose subject is this subject, as they are now (before any run of this pass)' },
   },
   required: ['ok', 'report', 'result', 'has_candidates', 'decide'],
@@ -188,10 +206,18 @@ const PACKET = { type: 'object', properties: { ok: { type: 'boolean' }, packet: 
 
 const ROOT = A.root ? A.root.replace(/[\\/]+$/, '') : null
 const AR = ROOT || '<academy repo>'
-const SCRIPTS = `Scripts: reviews.py is \`py ${AR}/researcher/scripts/reviews.py\`, settle.py is \`py ${AR}/researcher/scripts/settle.py\`, from the Researcher home (python3 where there is no py)` +
+const slashes = p => String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+let HOME = slashes(A.home)           // the one home this pass reads and writes; settled before any stage that needs it
+let INSTANCE = String(A.instance || '').trim()
+const reviewsPy = () => `py ${AR}/researcher/scripts/reviews.py --home "${HOME}"`
+const settlePy = () => `py ${AR}/researcher/scripts/settle.py --home "${HOME}"`
+const actAs = () => INSTANCE ? ` You act for ${INSTANCE} (home ${HOME}): give it as instance on every board and claims call.` : ` The Researcher home is ${HOME}.`
+const scripts = () => (HOME ? `Home: ${HOME}.` + (INSTANCE ? ` Instance: ${INSTANCE} (give it as instance on every board call).` : '') + '\n' +
+  `Scripts: reviews.py is \`${reviewsPy()}\`, settle.py is \`${settlePy()}\` (python3 where there is no py). ` +
+  'Run each command with that --home, as written, wherever you are: never from or for another Researcher home' : 'python3 where there is no py') +
   (ROOT ? '.\n' : '; <academy repo> is academy.root of the MCP tool workspace_get (academy.scripts.researcher is the scripts folder).\n')
 const STAGE = (name, lines) =>
-  `WORKFLOW STAGE ${name} of the academy-review-experiment workflow. Subject: ${A.subject}.\n` + SCRIPTS +
+  `WORKFLOW STAGE ${name} of the academy-review-experiment workflow. Subject: ${A.subject}.\n` + scripts() +
   lines.filter(Boolean).join('\n')
 const clerk = (name, lines, schema, a, b) =>   // (name, lines, schema, phase) or (name, lines, schema, label, phase)
   launch(STAGE(name, lines), { label: b ? a : name, phase: b || a, agentType: CLERK, schema, effort: 'low' })
@@ -314,20 +340,58 @@ const fallbackLine = () => MODEL_FALLBACKS.length ? `; model fallback: ${MODEL_F
 const notes = []
 const out = { subject: A.subject, mode: MODE, notes, runs: [], to_file: [], launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
 
-// ---- Prepare -----------------------------------------------------------------
+// ---- Home -----------------------------------------------------------------------
+// given, else the home of the instance the ticket (or args.instance) names; never a guess
 phase('Prepare')
+if (!HOME) {
+  const from = (A.ticket ? ` --ticket ${A.ticket}` : '') + (INSTANCE ? ` --instance ${INSTANCE}` : '')
+  const why = 'no args.home: give the Researcher home the ticket is addressed to (home and instance)'
+  const w = from ? await clerk('home', [`Run \`py ${AR}/researcher/scripts/reviews.py home${from}\` once and return the home and the instance it prints; ` +
+    'an error: both empty, and its line in error. Look for no home yourself.'], WHERE, 'Prepare') : null
+  if (!w || !slashes(w.home)) {
+    const reason = !from ? why + '; there is no ticket or instance to read it from' : `${why}; ${w ? w.error || 'no reason given' : 'the home stage returned nothing'}`
+    log('not started: ' + reason)
+    return Object.assign(out, { outcome: 'not-started', reason })
+  }
+  HOME = slashes(w.home)
+  INSTANCE = INSTANCE || w.instance
+}
+Object.assign(out, { home: HOME, instance: INSTANCE })
+
+// ---- The table, read in HOME ----------------------------------------------------------
+const sameHome = x => {              // Windows paths compare without case
+  const n = p => { const q = slashes(p); return /^[a-z]:\//i.test(q) ? q.toLowerCase() : q }
+  return !!(x && x.home) && n(x.home) === n(HOME)
+}
+const DECIDE_CMD = () => `\`${reviewsPy()} decide ${A.subject} --json\``
+const unread = x => `the table was read in ${(x && x.home) || 'a home it did not name'}, not in ${HOME}`
+// null: a lost stage; a reading of another home is asked for once more, then returned as it is
+async function readTable(extra, label) {
+  const lines = [`Run ${DECIDE_CMD()} and return it parsed, home and landed included.`, extra, 'Write nothing.']
+  const r = await clerk('decide', lines, DECIDE, label || 'decide', 'Review')
+  if (!r || sameHome(r)) return r
+  notes.push(`${unread(r)}: read once more`)
+  return clerk('decide', [`A first reading said its home was ${r.home || '(none)'}; the home is ${HOME}.`].concat(lines), DECIDE, 'decide (again)', 'Review')
+}
+
+// ---- Prepare -----------------------------------------------------------------
 const LATER = MODE === 'settle-conclude' || MODE === 'settle-review'   // the audit is already done
 const prep = await clerk(LATER ? 'decide' : 'prepare', [
   A.ticket ? `ticket: ${A.ticket}` : 'ticket: none',
   A.report ? `report: ${A.report}` : '',
+  A.ticket ? `Return in ticket_to the instance ${A.ticket} is addressed to (tickets_get).` + (INSTANCE ? ` If that is not ${INSTANCE}, move nothing: ok false, saying so.` : '') : '',
   LATER
-    ? 'Return reviews.py decide <subject> --json parsed, as prepare would (ok true, has_candidates true).'
-    : 'Take the ticket (open -> accepted -> in-progress), find the report packet and the result, say whether the report lists candidate counterexamples, list in unparsed_before the files under the audits folder\'s _unparsed/ whose subject is this subject, and return reviews.py decide <subject> --json parsed.',
+    ? `Return ${DECIDE_CMD()} parsed, as prepare would (ok true, has_candidates true).`
+    : `Take the ticket (open -> accepted -> in-progress), find the report packet and the result, say whether the report lists candidate counterexamples, list in unparsed_before the files under the audits folder\'s _unparsed/ whose subject is this subject, and return ${DECIDE_CMD()} parsed.`,
 ], PREP, 'Prepare')
 if (!prep || !prep.ok) {
   log('not started: ' + (prep ? prep.stop_reason || 'no reason given' : 'prepare returned nothing'))
   return Object.assign(out, { outcome: 'not-started', reason: prep ? prep.stop_reason || 'no reason given' : 'prepare lost' })
 }
+INSTANCE = INSTANCE || (sameHome(prep.decide) && prep.decide.instance) || ''
+out.instance = INSTANCE
+if (A.ticket && prep.ticket_to && INSTANCE && prep.ticket_to !== INSTANCE)
+  return Object.assign(out, { outcome: 'not-started', reason: `${A.ticket} is addressed to ${prep.ticket_to}, and this pass was given the home of ${INSTANCE} (${HOME})` })
 if (MODE === 'review' && prep.has_candidates) {
   notes.push('the report lists candidate counterexamples: run this workflow in settle-audit mode instead (/researcher:settle)')
   return Object.assign(out, { outcome: 'needs-settle' })
@@ -335,11 +399,20 @@ if (MODE === 'review' && prep.has_candidates) {
 const report = A.report || prep.report || ''
 const result = A.result || prep.result || ''
 let d = prep.decide
+if (!sameHome(d)) {
+  notes.push(`${unread(d)}: read once more`)
+  d = await readTable('')
+  if (!sameHome(d)) return Object.assign(out, { outcome: 'not-started', reason: d ? unread(d) : 'the decide stage returned nothing' })
+}
+
+if (d.state === 'need-A' && (d.landed || []).length)
+  notes.push(`${HOME} has no run A of ${A.subject}, but runs of it have landed (${d.landed.join(', ')}): another Researcher reviewed it, or a run landed in the wrong home (reviews.py landed names the files)`)
 
 // ---- Review: the table says which run; one relaunch for a run that did not land ----
 phase('Review')
 if (!LATER) {
   const tried = {}
+  const known = new Set()            // the ids of the runs landed before the one just made
   while (d && (d.state === 'need-A' || d.state === 'need-B')) {
     const run = d.state === 'need-A' ? 'A' : 'B'
     tried[run] = (tried[run] || 0) + 1
@@ -348,22 +421,48 @@ if (!LATER) {
       label: `run ${run}${tried[run] > 1 ? ' (relaunch)' : ''}`, phase: 'Review', agentType: REVIEWER }, { agentType: CLERK, phase: 'Review', notes })
     if (text === null) { notes.push(`run ${run} lost (no result: a limit or an API error); nothing further launched`); out.runs.push({ run, lost: true }); break }
     const before = d.state
-    d = await clerk('decide', ['Return reviews.py decide <subject> --json parsed. If the state is still ' + before +
-      ', also list in unparsed the files under the audits folder\'s _unparsed/ whose subject is this subject, each as "<file name>: <its problems>". Write nothing.'], DECIDE, 'Review')
+    ;(d.landed || []).forEach(x => known.add(String(x)))
+    // after A the table can say anything but need-A, after B neither need-A nor need-B
+    const moved = x => run === 'A' ? x.state !== 'need-A' : !['need-A', 'need-B'].includes(x.state)
+    const stop = (outcome, reason, row) => {
+      notes.push(`run ${run}: ${reason}; not relaunched`)
+      out.runs.push(Object.assign({ run }, row))
+      return Object.assign(out, { outcome, reason: `run ${run}: ${reason}` })
+    }
+    d = await readTable('If the state is still ' + before +
+      ', also list in unparsed the files under the audits folder\'s _unparsed/ whose subject is this subject, each as "<file name>: <its problems>".')
     if (!d) { notes.push('the decide stage returned nothing'); break }
-    if (d.state === before) {
+    if (!sameHome(d)) return stop('unread', unread(d), { landed: null })
+    if (!moved(d)) {
       // #93: a run that reported but did not land is not relaunched blind: the hook kept
       // it unparsed (the reviewer restated nothing), or it found no home to land in
       // only this pass's: a copy listed at prepare is an earlier run's (no clock in a workflow script)
-      const known = new Set((prep.unparsed_before || []).map(f => String(f).split(/[\\/]/).pop()))
-      d.unparsed = (d.unparsed || []).filter(u => !known.has(String(u).split(':')[0].split(/[\\/]/).pop()))
+      const old = new Set((prep.unparsed_before || []).map(f => String(f).split(/[\\/]/).pop()))
+      d.unparsed = (d.unparsed || []).filter(u => !old.has(String(u).split(':')[0].split(/[\\/]/).pop()))
       if (d.unparsed.length) {
         notes.push(`run ${run} did not land: its report was kept unparsed (${d.unparsed.join('; ')}); not relaunched`)
         out.runs.push({ run, landed: false, unparsed: d.unparsed })
         return Object.assign(out, { outcome: 'unlanded', reason: `run ${run}'s report could not be parsed: ${d.unparsed.join('; ')}` })
       }
-      notes.push(`run ${run} attempt ${tried[run]} did not land a review record (no unparsed copy: the land_review hook found no Researcher home, or did not run; its systemMessage says which)`)
-      continue
+      // #174: the file of the run just made is looked for by its id (new since the run was
+      // launched), in every Researcher home, before another blind run is paid for
+      const ids = [...known].filter(x => /^[\w.@+-]+$/.test(x))
+      const l = await clerk('landed', [`Run \`${reviewsPy()} landed ${A.subject} --run ${run}${ids.length ? ' --known ' + ids.join(' ') : ''} --json\` once and return its home and its found list. Write nothing.`],
+        LANDED, `landed ${run}`, 'Review')
+      if (!l || !sameHome(l)) return stop('unread', `whether it landed is not known (${l ? `the landed stage looked for ${l.home || 'no home'}` : 'the landed stage returned nothing'})`, { landed: null })
+      const here = l.found.find(f => f.here), there = l.found.find(f => !f.here)
+      if (here) {
+        notes.push(`run ${run} landed (${here.path}), but the table said ${d.state}: read once more`)
+        d = await readTable(`${here.path} is a landed run ${run} of this subject.`, 'decide (landed)')
+        if (!d || !sameHome(d) || !moved(d)) return stop('unread', `it landed at ${here.path}, and the table still reads ${d ? d.state : 'nothing'}`, { landed: true, file: here.path })
+      } else if (there) {
+        return stop('landed-elsewhere', `it landed at ${there.path}, in the home of ${there.instance || there.home}, not in ${HOME}`, { landed: true, file: there.path })
+      } else if (d.state !== before) {
+        return stop('unread', `the table went from ${before} back to ${d.state}`, { landed: false })
+      } else {
+        notes.push(`run ${run} attempt ${tried[run]} did not land a review record (no new file in any Researcher home, no unparsed copy: the land_review hook found no Researcher home, or did not run; its systemMessage says which)`)
+        continue
+      }
     }
     if (tried[run] > 1) notes.push(`run ${run}: the kept run is the relaunch`)
     out.runs.push({ run, landed: true })
@@ -372,6 +471,8 @@ if (!LATER) {
 }
 out.state = d ? d.state : 'unknown'
 out.decide = d
+const uncounted = (d && d.uncounted) || []
+if (uncounted.length) notes.push(`landed runs of this round the table does not count: ${uncounted.join('; ')}`)
 log(`audit ${out.state}`)
 
 // ---- Record --------------------------------------------------------------------
@@ -382,14 +483,14 @@ if (d && !['need-A', 'need-B'].includes(d.state) && !LATER) {
     out.keeper = await launch(
       `Set the status of ${A.subject} to ${d.proposed_status} with claims_set_status, grounds exactly as given ` +
       `(from reviews.py decide; the server re-checks them):\n${JSON.stringify(d.grounds)}\n` +
-      `Ticket: ${A.ticket || 'none'}. Report what was set, or the refusal verbatim.`,
+      `Ticket: ${A.ticket || 'none'}. Report what was set, or the refusal verbatim.` + actAs(),
       { label: 'claim-keeper status', phase: 'Record', agentType: KEEPER })
   } else if (out.runs.some(r => r.landed) || (d.verdicts || []).length) {
     out.keeper = await launch(
       `Attach the landed experiment-review verdicts of ${A.subject} as evidence rows (claims_attach_evidence); ` +
       `change no status. The pair stands at ${d.state}` +
       ((d.grounds_problems || []).length ? `, cleared but with grounds problems: ${d.grounds_problems.join('; ')}` : '') +
-      `. Report the rows attached.`,
+      `. Report the rows attached.` + actAs(),
       { label: 'claim-keeper evidence', phase: 'Record', agentType: KEEPER })
   }
   if (d.reproduction) {
@@ -400,7 +501,8 @@ if (d && !['need-A', 'need-B'].includes(d.state) && !LATER) {
   if (d.state === 'unresolved' || d.reproduction) {
     const pk = await clerk('packet', [
       `The human must decide: the pair is ${d.state}${d.reproduction ? ' and a run asked for reproduction' : ''}.`,
-      `Reasons: ${JSON.stringify(d.reasons || [])}. Verdicts: ${JSON.stringify(d.verdicts || [])}.`,
+      `Reasons: ${JSON.stringify(d.reasons || [])}. Verdicts: ${JSON.stringify(d.verdicts || [])}.` +
+        (uncounted.length ? ` Landed, not counted by the table: ${JSON.stringify(uncounted)}.` : ''),
       'File one experiment-review packet with these facts and one decision (how to proceed); return ok and its id (packet).',
     ], PACKET, 'Record')
     if (pk && pk.ok && /^P-\d{4,}$/.test(String(pk.packet || '').trim())) out.packet = String(pk.packet).trim()
@@ -411,7 +513,7 @@ if (d && !['need-A', 'need-B'].includes(d.state) && !LATER) {
 if (MODE === 'settle-audit' && !['need-A', 'need-B'].includes(out.state)) {
   const plan = await clerk('settle-plan', [
     `candidates file: ${A.candidates}`, report ? `report: ${report}` : '',
-    'Write or check the candidates file from the report (settle/SKILL.md step 1), then return settle.py plan <subject> --candidates <file> --json parsed.',
+    'Write or check the candidates file from the report (settle/SKILL.md step 1), then return ' + `\`${settlePy()} plan ${A.subject} --candidates "${A.candidates}" --json\`` + ' parsed.',
   ], PLAN, 'Record')
   out.plan = plan
   if (plan && CLEARED.includes(out.state)) {
@@ -459,7 +561,7 @@ if (MODE === 'settle-conclude') {
   const s = await clerk('settle-decide', [
     `candidates file: ${A.candidates}`,
     `verdicts to copy in (from the Expert packets): ${JSON.stringify(A.verdicts || [])}`,
-    'Copy the verdicts into the candidates file, then settle.py decide <subject> --candidates <file> --json and settle.py record <subject> --candidates <file>; return the decision parsed and the record path.',
+    `Copy the verdicts into the candidates file, then run \`${settlePy()} decide ${A.subject} --candidates "${A.candidates}" --json\` and \`${settlePy()} record ${A.subject} --candidates "${A.candidates}"\`; return the decision parsed and the record path.`,
   ], SETTLED, 'Record')
   out.settle = s
   for (const name of (s && CLEARED.includes(out.state) ? s.recordable : [])) {
@@ -468,7 +570,7 @@ if (MODE === 'settle-conclude') {
     out.to_keeper.push(await launch(
       `The candidate ${name} is a recordable refutation (settle.py decide: two CONFIRMED verdicts and a cleared audit; record ${s.record}). ` +
       `Set the status of the claim it refutes (refuted, or refuted-as-stated with the repaired statement the record names), ` +
-      `with proof grounds from its two CONFIRMED verdicts: ${JSON.stringify(row)}. Report what was set, or the refusal verbatim.`,
+      `with proof grounds from its two CONFIRMED verdicts: ${JSON.stringify(row)}. Report what was set, or the refusal verbatim.` + actAs(),
       { label: `claim-keeper ${name}`, phase: 'Record', agentType: KEEPER }))
   }
 }
@@ -478,10 +580,10 @@ const waiting = ['need-A', 'need-B'].includes(out.state) || out.to_file.length |
   MODE === 'settle-audit' || MODE === 'settle-review' || !!out.reproduction_ticket   // tickets are out
 if (A.ticket && !waiting) {
   const v = (d && d.verdicts || []).join(', ') || 'none'
-  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${fallbackLine()}".`], DONE, 'Record')
+  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${uncounted.length ? '; landed, not counted: ' + uncounted.join(', ') : ''}${fallbackLine()}".`], DONE, 'Record')
   out.ticket_closed = !!(res && res.ok)
 }
 out.outcome = out.state
-if (!A.nested) out.ship = await ship({ role: 'researcher', ticket: A.ticket || '', done: !!out.ticket_closed, topic: 'review-' + A.subject,
+if (!A.nested) out.ship = await ship({ role: 'researcher', ticket: A.ticket || '', done: !!out.ticket_closed, instance: INSTANCE, topic: 'review-' + A.subject,
   only: '<home submodule> board', agentType: CLERK, phase: 'Record', notes })
 return out
