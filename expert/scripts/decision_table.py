@@ -1441,25 +1441,43 @@ def _canon_rec(rec, canon):
     return out
 
 
-def _canon_chain(rec, canon, depth=0):
+def _canon_pair(rec_a, rec_b, canon, primary=None):
+    """The items' modulo lists of a pair the amend table decides, in canonical spelling too:
+    it adds them to the runs' own (``_read_by_items``), where another spelling would be a
+    second input. A blind pair is left as it is: ``decide_items`` reads its items."""
+    if not _amend_pair(rec_a, rec_b, primary):
+        return rec_a, rec_b
+    out = []
+    for rec in (rec_a, rec_b):
+        if rec and rec.get("items"):
+            rec = dict(rec, items={
+                k: dict(v, modulo=normalise_modulo(v.get("modulo"), rec.get("subject"), canon))
+                for k, v in rec["items"].items()})
+            rec["_item_inputs"] = [m for v in rec["items"].values() for m in v["modulo"]]
+        out.append(rec)
+    return tuple(out)
+
+
+def _canon_chain(rec, canon, depth=0, primary=None):
     """``_canon_rec`` on ``rec`` and on every record of its reword chain (``_base``)."""
     out = _canon_rec(rec, canon)
     if out and out.get("_base") and depth < MAX_CHAIN:
         ba, bb, notes = out["_base"]
         out = dict(out)
-        out["_base"] = (_canon_chain(ba, canon, depth + 1),
-                        _canon_chain(bb, canon, depth + 1), notes)
+        out["_base"] = _canon_pair(_canon_chain(ba, canon, depth + 1, primary),
+                                   _canon_chain(bb, canon, depth + 1, primary),
+                                   canon, primary) + (notes,)
     return out
 
 
 def _all_inputs(recs, depth=0):
-    """Every modulo / suggested input of ``recs`` and of their reword chains (canonical,
-    in first-seen order)."""
+    """Every modulo / suggested input of ``recs`` (their items' too, for the amend table:
+    ``_canon_pair``) and of their reword chains (canonical, in first-seen order)."""
     out = []
     for r in recs:
         if not r:
             continue
-        for k in LIST_FIELDS:
+        for k in LIST_FIELDS + ("_item_inputs",):
             for m in r.get(k) or ():
                 if m not in out:
                     out.append(m)
@@ -1519,8 +1537,10 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     dep_notes = []
     rec_a = _check_deps(rec_a, exists, dep_notes)
     rec_b = _check_deps(rec_b, exists, dep_notes)
+    rec_a, rec_b = _canon_pair(rec_a, rec_b, canon, primary)
     if base:
-        base = tuple(_canon_chain(r, canon) for r in base)
+        base = tuple(_canon_chain(r, canon, primary=primary) for r in base)
+        base = _canon_pair(*(base + (None, None))[:2], canon, primary) + base[2:]
     est_info = {}
     if established_of is not None:
         subj = (rec_a or {}).get("subject") or ""

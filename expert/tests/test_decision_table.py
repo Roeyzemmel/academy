@@ -2639,7 +2639,6 @@ class AmendReviewTests(unittest.TestCase):
         r = dt.decide(rwrec(), base=(a, rec("CONFIRMED", run="B")))
         self.assertEqual(r["outcome"], "invalid-base", r["summary"])
 
-    @unittest.expectedFailure
     def test_an_items_modulo_in_another_spelling_is_the_same_input(self):
         """T-2782's records: the items name ``Theorem 2.1``, the canonical modulo line
         ``Theorem2.1``; one input, listed once, and established when the card is."""
@@ -2710,3 +2709,27 @@ class AmendReviewTests(unittest.TestCase):
         self.assertEqual([(i["run"], i["kind"], i["text"]) for i in r["file_items"]],
                          [("A", "add-dependency", "paper:lem:x2")])
         self.assertIn("new pass", r["summary"])
+
+    def test_an_item_only_input_is_looked_up_as_established(self):
+        a = with_items(arec(), "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        known = {"bib:EMM15#Theorem2.1", "paper:lem:x2"}
+        r = dt.decide(a, amrec(), established_of=lambda items, _s: {
+            i: {"status": "proved"} for i in items if i in known})
+        self.assertEqual((r["outcome"], r["pending_inputs"]), ("confirmed", []), r)
+
+    def test_a_structured_amend_base_of_a_reword_is_read_in_one_spelling(self):
+        m = "bib:EMM15#Theorem 2.1"
+        a = with_items(arec(modulo=m), "C1 CONFIRMED modulo " + m)
+        b = with_items(amrec(modulo=m), "C1 CONFIRMED modulo " + m)
+        r = dt.decide(rwrec(modulo=m + ", paper:lem:x2"), base=(a, b),
+                      established_of=lambda items, _s: {
+            i: {"status": "proved"} for i in items if i in ("bib:EMM15#Theorem2.1",
+                                                            "paper:lem:x2")})
+        self.assertEqual((r["outcome"], r["pending_inputs"]), ("confirmed", []), r)
+
+    def test_the_items_of_a_blind_pair_keep_their_spelling(self):
+        """Only the amend table adds the items' inputs to the run's own."""
+        m = "bib:EMM15#Theorem 2.1"
+        a, b = (with_items(rec("CONFIRMED", modulo=m, run=x), "C1 CONFIRMED modulo " + m)
+                for x in "AB")
+        self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved-modulo", m]})
