@@ -678,6 +678,43 @@ class AmendAfterATests(unittest.TestCase):
             self.assertIn("paper:cor:completion-topology", r["reason"])
             self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r["notes"])
 
+    @unittest.expectedFailure
+    def test_a_resumed_blind_b_is_not_called_an_amend_run(self):
+        """Review of 29f61e2: a structured pass of before #182 resumed with its blind B
+        landed. Nothing was amended, so neither the notes nor the concluder may say so."""
+        prep = dict(PREP, amendment=self.NO_AM,
+                    landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+        out, labels, calls = self.run_wf({
+            "prepare": prep, "table A": self.A_SUG,
+            "table B": tab("CONFIRMED", "invalid-amend", run="B"),
+            "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+        self.assertEqual(labels, ["prepare", "table A", "table B", "conclude"])
+        self.assertNotIn("the producer added", " ".join(out["result"]["notes"]))
+        self.assertNotIn("reviewed the proof amended", calls[-1]["prompt"])
+
+    def test_dep_key_and_canon_input_agree_on_pinpoint_items(self):
+        """#168: verify.js depKey and decision_table.canon_input, one shared list and every
+        pairing of its parts (bib inputs, where canon_input touches the pinpoint only)."""
+        import itertools
+        import decision_table as dt
+        parts = ["Prop", "Prop.", "Thm ", "item", "\u00a7", "1.40", " ", "  ", ".", "-",
+                 "--", "\u2013", "(a)", "(iii)", "(1)", "(ab)", "(a\u2032)", "for", "x"]
+        items = ["bib:K#" + "".join(p) for p in itertools.product(parts, repeat=3)]
+        items += ["bib:K#Prop. 1.40 (a)-(c)", "bib:K#Theorem 2.6 (1)\u2013(3)",
+                  "bib:K#\u00a71.3 Exercise 23", "bib:K#Prop-1.40 (a) \u2013 (c)",
+                  "paper:lem:x2#item 2 (b)", "bib:K#Thm 2.6 (T-1144)"]
+        with open(SCRIPT, encoding="utf-8") as fh:
+            src = fh.read()
+        code = src[src.index("const PIN_GLUE"):src.index("const REPAIR_DONE")] + (
+            "const L = JSON.parse(require('fs').readFileSync(0, 'utf8'))\n"
+            "process.stdout.write(JSON.stringify(L.map(depKey)))\n")
+        p = subprocess.run([NODE, "-e", code], input=json.dumps(items), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        want = [dt.canon_input(i, "", lambda _q: None) for i in items]
+        self.assertEqual([(i, w, j) for i, w, j in zip(items, want, json.loads(p.stdout))
+                          if w != j][:5], [])
+
     def test_the_prepare_stage_is_asked_for_the_amendment(self):
         _o, _l, calls = self.run_wf({"prepare": PREP, "run A": "r",
                                      "table A": tab("GAP", "single-negative"), "conclude": DONE})

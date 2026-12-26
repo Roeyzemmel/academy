@@ -519,6 +519,30 @@ class TestFind(StaleHomes):
                                   "- outcome: `confirmed`\n", items="")
         self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
 
+    # review of 29f61e2: the recorded word must not revive a pass that is invalid. Open
+    # findings while ``expectedFailure``.
+
+    @unittest.expectedFailure
+    def test_another_passs_confirmed_in_decision_md_does_not_revive_an_invalid_pass(self):
+        """decision.md cites earlier passes as "(outcome `confirmed`, ...)" (T-2610)."""
+        self.claim("prop:foo")
+        self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", self.hash_of("prop:foo"),
+                                  "Earlier: pass 2026-10-01-T-0002 (outcome `confirmed`).\n\n"
+                                  "- outcome: `invalid-amend`\n")
+        self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
+
+    @unittest.expectedFailure
+    def test_an_invalid_amend_pass_with_runs_on_two_statements_is_not_positive(self):
+        """The amend table stops before the pair checks, so invalid-amend says nothing of
+        hashes or run ids; main's per-item table gave invalid-pair here."""
+        self.claim("prop:foo")
+        extra = "add_dependency: [paper:lem:bar]\nitems: C1 CONFIRMED\n"
+        self.run_record("prop:foo", "2026-11-01-T-0001", "A", "0123456789abcdef", extra=extra)
+        d = self.run_record("prop:foo", "2026-11-01-T-0001", "B", self.hash_of("prop:foo"),
+                            extra="items: C1 CONFIRMED\n")
+        write(d / "decision.md", "- outcome: `confirmed`\n")
+        self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
+
     def test_proved_without_a_positive_pass_is_reported(self):
         self.claim("prop:foo")
         self.blind_pass("prop:foo", "2026-11-01-T-0001", self.hash_of("prop:foo"),

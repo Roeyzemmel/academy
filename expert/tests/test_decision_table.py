@@ -2596,3 +2596,61 @@ class ItemPinpointTests(unittest.TestCase):
         self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (T-1144)"), "bib:Ha02#Thm2.6 (T-1144)")
         self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (first clause)"),
                          "bib:Ha02#Thm2.6 (first clause)")
+
+
+class AmendReviewTests(unittest.TestCase):
+    """Review of 29f61e2, independent cases. Expected values from conclude.md: a run that
+    suggested a dependency, followed by a blind B, gives no status; an input counts once,
+    in canonical spelling. The ``expectedFailure`` ones are open findings: the fix removes
+    the decorator."""
+
+    def test_no_whole_verdict_pairing_confirms_a_blind_b_after_a_suggestion(self):
+        """Every consistent structured A (CONFIRMED, suggesting) against every blind B."""
+        words = ("CONFIRMED", "PLAUSIBLE", "GAP", "DISPROVED")
+        a = with_items(arec(), ALL3)
+        for w in words:
+            for items in (ALL3.replace("CONFIRMED", w), None):
+                b = rec(w, run="B")
+                if items:
+                    b = with_items(b, items)
+                for reg in (items_of, None):
+                    with self.subTest(b=w, items=items, registry=bool(reg)):
+                        r = dt.decide(a, b, items_of=reg)
+                        self.assertIsNone(r["proposed_status"], r)
+                        self.assertFalse(r.get("proposed_items"), r)
+                        self.assertFalse(r["launch_b"], r)
+
+    @unittest.expectedFailure
+    def test_a_suggestion_of_a_run_with_a_gap_item_is_not_dropped(self):
+        """A says CONFIRMED over a DISPROVED item and suggests; B (no items line, T-2291)
+        is blind. main: invalid-amend. 29f61e2: confirmed, propose proved."""
+        a = with_items(arec(), "C1 CONFIRMED; C2 DISPROVED")
+        r = dt.decide(a, rec("CONFIRMED", run="B"))
+        self.assertIsNone(r["proposed_status"], r["summary"])
+
+    @unittest.expectedFailure
+    def test_b_suggesting_over_a_gap_item_does_not_confirm(self):
+        """The same on B's side. main: new-pass-after-amendment. 29f61e2: proved."""
+        b = with_items(rec("CONFIRMED", run="B"), "C1 CONFIRMED; C2 GAP")
+        b["add_dependency"] = ["paper:lem:x2"]
+        r = dt.decide(rec("CONFIRMED"), b)
+        self.assertIsNone(r["proposed_status"], r["summary"])
+
+    @unittest.expectedFailure
+    def test_a_reword_over_a_base_with_a_gap_item_and_a_suggestion_is_refused(self):
+        """main: invalid-base. 29f61e2: the base is read on its whole lines: proved."""
+        a = with_items(arec(), "C1 CONFIRMED; C2 GAP")
+        r = dt.decide(rwrec(), base=(a, rec("CONFIRMED", run="B")))
+        self.assertEqual(r["outcome"], "invalid-base", r["summary"])
+
+    @unittest.expectedFailure
+    def test_an_items_modulo_in_another_spelling_is_the_same_input(self):
+        """T-2782's records: the items name ``Theorem 2.1``, the canonical modulo line
+        ``Theorem2.1``; one input, listed once, and established when the card is."""
+        a = with_items(arec(modulo="bib:EMM15#Theorem 2.1"),
+                       "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        b = amrec(modulo="bib:EMM15#Theorem 2.1")
+        r = dt.decide(a, b, established=["bib:EMM15#Theorem 2.1", "paper:lem:x2"])
+        self.assertEqual((r["outcome"], r["modulo"]),
+                         ("confirmed", ["bib:EMM15#Theorem2.1", "paper:lem:x2"]), r["summary"])
+
