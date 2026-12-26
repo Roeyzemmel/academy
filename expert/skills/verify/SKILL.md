@@ -78,6 +78,11 @@ report says the pass ran by hand.
   proof, told the suggestion only, and A + B are the two verdicts (proved-modulo the added
   dependencies until established) — but only once that repair ended delivered or closed,
   the attempt is not the one A reviewed, and each dependency is declared with its pinpoint.
+- **`table-anomaly`**: the table on A said `awaiting-b` and still named an
+  `add_dependency`, which contradict each other (#182). B was not launched and nothing was
+  concluded; the pass stays open. Run `decision_table.py <pass>/A.md --json` yourself: when
+  it says `awaiting-amendment`, the stage misreported it, and a rerun of the ticket resumes
+  the pass; when it says `awaiting-b` with a suggestion, it is a bug of the table.
 - **`new-pass-after-amendment`** (in the table): a blind B, not A, suggested a dependency.
   No status; the dependency goes to the producer as a repair, and a new pass follows it.
 - **`reword-gap`** (reword mode, #147): run R is GAP. No status, no blind pass; R's blocking

@@ -652,6 +652,20 @@ class AmendAfterATests(unittest.TestCase):
         self.assertEqual(labels, ["prepare", "run A", "table A", "conclude"])
         self.assertTrue(any("ANOMALY" in n for n in out["result"]["notes"]), out["result"]["notes"])
 
+    def test_awaiting_b_with_a_suggestion_stops_instead_of_launching_b_blind(self):
+        """#182 (T-2692), #171, #169, #165: a table that says awaiting-b, launch_b, and still
+        reports an add_dependency contradicts itself: no blind B, no conclusion."""
+        t = dict(tab("CONFIRMED", "awaiting-b", True), add_dependency=["paper:cor:completion-topology"])
+        am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
+        for prep in (dict(PREP, amendment=am), dict(PREP, amendment=am, landed=self.LANDED_A)):
+            out, labels, _ = self.run_wf({"prepare": prep, "run A": "r", "table A": t})
+            self.assertEqual(labels[-1], "table A")
+            r = out["result"]
+            self.assertEqual(r["outcome"], "table-anomaly")
+            self.assertEqual(r["add_dependency"], ["paper:cor:completion-topology"])
+            self.assertIn("paper:cor:completion-topology", r["reason"])
+            self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r["notes"])
+
     def test_the_prepare_stage_is_asked_for_the_amendment(self):
         _o, _l, calls = self.run_wf({"prepare": PREP, "run A": "r",
                                      "table A": tab("GAP", "single-negative"), "conclude": DONE})

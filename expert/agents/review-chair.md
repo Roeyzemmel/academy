@@ -55,7 +55,8 @@ structured result the stage asks for.
   verbatim (#176: a paper statement's tex proof, as `attempt.json`); write nothing else in
   the pass folder.
 - **table**: after one run returned. Report whether `<run>.md` landed, the verdict, and
-  `decision_table.py <pass_dir>/<run>.md --json`'s `outcome`, `launch_b` and `add_dependency` (an amend run B: `decision_table.py A.md B.md`); re-hash the
+  `decision_table.py <pass_dir>/<run>.md --json`'s `outcome`, `launch_b` and `add_dependency` (the
+  table's field, empty when it has none, never the run file's; an amend run B: `decision_table.py A.md B.md`); re-hash the
   statement exactly as at prepare (`reviews.py hash --claim <id>`, the registry
   engine's text, never a copied extract). Write nothing.
 - **falsifier**: on a GAP verdict (run A, or run B after a CONFIRMED A) when the claim

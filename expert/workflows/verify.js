@@ -491,7 +491,7 @@ const table = (run) => launch(STAGE('table', [
   (run === 'B'
     ? `\`decision_table.py "<pass_dir>/A.md" "<pass_dir>/B.md" --json\` (run B is tabled against A: ${amending ? 'an amend run, mode amend' : 'the blind pair'})`
     : `\`decision_table.py "<pass_dir>/${run}.md" --json\` (no B argument)`) +
-  ` and report its outcome, launch_b, add_dependency (empty when none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash of the run file's own frontmatter (run_hash); re-hash the statement as it stands now ` +
+  ` and report its outcome, launch_b, add_dependency (the table's own field, never the run file's; empty when it has none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash of the run file's own frontmatter (run_hash); re-hash the statement as it stands now ` +
   `exactly as the prepare stage hashed it, through the registry engine (\`reviews.py hash --claim ${A.claim}\`; never \`hash\` on a copied extract). Write nothing.`,
 ].join('\n')), { label: `table ${run}`, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
 
@@ -728,6 +728,16 @@ if (MODE === 'reword') {
   // is the table's awaiting-amendment with the suggestion it reports
   amending = !a.lost && a.outcome === 'awaiting-amendment' && suggested.length > 0
   if (!a.lost && a.outcome === 'awaiting-amendment' && !suggested.length) notes.push('ANOMALY: the table on A says awaiting-amendment but reports no add_dependency: not an amend pass')
+  // #182: awaiting-b and a suggestion contradict each other (the table routes a suggestion to
+  // awaiting-amendment, and reports none it ignored): never a blind B on the unamended proof
+  if (!a.lost && a.outcome === 'awaiting-b' && suggested.length) {
+    const why = `the table on A says awaiting-b but reports add_dependency ${suggested.join(', ')}: a suggested dependency is awaiting-amendment, and a blind B on the unamended proof would not be the second verdict`
+    notes.push('ANOMALY: ' + why)
+    log(`A: ${a.verdict} -> stopped: ${why}`)
+    return { claim: A.claim, outcome: 'table-anomaly', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes, add_dependency: suggested,
+      reason: `${why}. B not launched; the pass ${prep.pass} stays open: check \`decision_table.py "${prep.pass_dir}/A.md" --json\`, then rerun the ticket (A is kept)`,
+      launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
+  }
   if (a.lost) {
     // nothing to add
   } else if (!a.launch_b && !amending) {

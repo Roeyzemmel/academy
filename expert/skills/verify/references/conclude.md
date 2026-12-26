@@ -102,7 +102,8 @@ returns, the `land_verdict` hook has written `<pass dir>/A.md`. Then
   `run: B`, telling it nothing of A (a counterexample already on record stops it: section
   1a). No falsifier is waited for.
 - `awaiting-amendment` (A CONFIRMED with `add_dependency`): the amendment (section 1b);
-  B runs in amend mode.
+  B runs in amend mode. `awaiting-b` never comes with an `add_dependency` in the table's
+  output: if it does, stop, launch no B (#182; the workflow returns `table-anomaly`).
 - Otherwise conclude on A alone (`single-negative`, `degraded`, `disproved`,
   `incomplete`) and say in the record that B was **skipped by design**, not lost.
 
