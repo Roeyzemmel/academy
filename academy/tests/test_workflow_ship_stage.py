@@ -73,9 +73,10 @@ class SameBlockEverywhere(unittest.TestCase):
 
     def test_the_inbox_calls_every_child_nested(self):
         text = (REPO / "academy/workflows/inbox.js").read_text(encoding="utf-8")
-        calls = re.findall(r"await workflow\(\{ scriptPath: NESTED\[[^\]]+\] \}, (?:Object\.assign\()?\{([^}]*)", text)
+        calls = re.findall(r"await workflow\(\{ scriptPath: NESTED\[[^\]]+\] \}, (.{0,20})", text)
         self.assertTrue(calls)
-        self.assertEqual([c for c in calls if "nested: true" not in c], [])
+        self.assertEqual([c for c in calls if not c.startswith("await nestArgs(i, ")], [])
+        self.assertRegex(text, r"const nestArgs = .*nested: true, .*home: i\.home, instance: i\.name")
 
 
 T = "T-0904"

@@ -325,7 +325,7 @@ class InboxNestedTests(unittest.TestCase):
                                               "check T-3": [{"exit": 0, "status": "delivered", "detail": ""}]}, {"root": "/a"})
         self.assertIsNone(err, err)
         self.assertEqual(next(c for c in calls if c["label"] == "workflow cite.js")["args"],
-                         {"nested": True, "root": "/a", "ticket": "T-3", "models": MAXMAP})   # the harness's map, passed on
+                         {"nested": True, "root": "/a", "ticket": "T-3", "home": "/h", "instance": "expert@t", "models": MAXMAP})   # the harness's map, passed on
         res, labels, calls, err = run(INBOX, {"list": [self._one("researcher:explore", "question", ["flat:DIR-2"])],
                                               "workflow explore.js": [{"outcome": "moved", "anomalies": []}],
                                               "check T-3": [{"exit": 0, "status": "delivered", "detail": ""}]}, {"root": "/a"})
@@ -343,7 +343,8 @@ class InboxNestedTests(unittest.TestCase):
                                          {"root": "/a", "models": {"expert:referee": "fable"}})
             self.assertIsNone(err, err)
             self.assertEqual(next(c for c in calls if c["label"] == "workflow " + wf)["args"],
-                             {"nested": True, "root": "/a", "ticket": "T-3", "models": {"expert:referee": "fable"}})
+                             dict({"nested": True, "root": "/a", "ticket": "T-3", "home": "/h", "models": {"expert:referee": "fable"}},
+                                  **({"instance": "expert@t"} if wf == "domain.js" else {})))   # referee.js's instance is an Author
             self.assertIsNone(res["for_main"])
 
 if __name__ == "__main__":
