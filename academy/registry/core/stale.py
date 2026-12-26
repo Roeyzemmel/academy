@@ -21,7 +21,10 @@ under the library's ``reviews/<ns>/<id-slug>/`` that is closed by a ``decision.m
   record (``S.json``, or the JSON block of ``S.md``) checked and applied by
   ``settle_deps.py`` (``confirmed-settled``), else, with no such record (the passes
   settled before it existed, T-1461), the outcome ``decision.md`` records
-  (``confirmed`` / ``confirmed-modulo``);
+  (``confirmed`` / ``confirmed-modulo``). When the table gives ``invalid-amend`` for a
+  blind B after a structured run A that suggested a dependency, which it confirmed per
+  item until #182, the outcome ``decision.md`` records decides too
+  (:func:`tabled_per_item`);
 * a reword pass: ``decide`` on its latest ``R`` record (``mode: reword``) with its base
   pass's records; when the table gives ``invalid-base`` because the base was settled,
   the reword pass stands if its base pass is positive by the rule above, run R is
@@ -280,6 +283,16 @@ def settled(d, table):
     return _outcome(sd.apply(rec, table)).startswith("confirmed")
 
 
+def tabled_per_item(d, a, b):
+    """Whether an ``invalid-amend`` pass is one the table of its day confirmed (#182):
+    until then a structured run A (``items:``) that suggested a dependency was decided per
+    item, B ran blind, and the pair came out confirmed. The statuses resting on those
+    passes were set (some on the human's word), so decision.md's recorded outcome keeps
+    them reviewed; the pass is still no reword base (:func:`reword_base_refusal`)."""
+    return bool(a.get("items")) and a.get("verdict") == b.get("verdict") == "CONFIRMED" \
+        and str(b.get("mode") or "") != "amend" and recorded_confirmed(d)
+
+
 def read_pass(d):
     """What the pass folder ``d`` says: ``{"pass", "decided", "abandoned", "hashes",
     "outcome"}`` (``hashes``: the statement hashes of its latest records; ``outcome``: the
@@ -333,7 +346,8 @@ def _positive(d):
             return None
         res = dt.decide(a, b)
         if not (_outcome(res).startswith("confirmed") or
-                _outcome(res) == "settle-dependencies" and settled(d, res)):
+                _outcome(res) == "settle-dependencies" and settled(d, res) or
+                _outcome(res) == "invalid-amend" and tabled_per_item(d, a, b)):
             return None
     except Exception:               # noqa: BLE001 -- an unreadable pass is not positive
         return None

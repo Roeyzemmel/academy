@@ -132,7 +132,10 @@ awaiting B -> `awaiting-b` (`launch_b`: A CONFIRMED on at least one item launche
 which reviews every item); otherwise `per-item`: no whole status, and
 `proposed_items` gives the status of each item that has one. So a GAP on one item holds
 only that item: its repair is filed from `file_items` (each names its `item`), and the
-other items are proposed as decided. A run without `items:` on a structured record:
+other items are proposed as decided. A suggested dependency is not decided per item (#182):
+once A, CONFIRMED as a whole, names an `add_dependency`, the amend table (section 1b)
+decides on the whole statement, each run read no stronger than its weakest item and modulo
+its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. A run without `items:` on a structured record:
 the table decides on the whole statement and says so (`items_note`).
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
@@ -299,8 +302,10 @@ amendment is asked for.
   B CONFIRMED gives `confirmed-modulo` on the union of both modulo lists and the added
   dependencies (`confirmed`, propose proved, when every one is established), grounds
   naming both runs (`mode: amend`); B GAP is a `disagreement` (no status; B's blocking
-  step is filed); a B on another pass, hash, statement or set of dependencies, or a B
-  whose A suggested nothing, is `invalid-amend` (no status). A blind B (no amend mode,
+  step is filed); a B on another pass, hash, statement or set of dependencies, a blind B
+  on the unamended proof after an A that suggested one, or an amend B
+  whose A suggested nothing, is `invalid-amend` (no status), with or without `items:`
+  (section 1-items). A blind B (no amend mode,
   A suggested nothing) that is CONFIRMED with its own `add_dependency` is
   `new-pass-after-amendment`: no status; file the `add-dependency` item to the producer as
   a repair (no marker: it files its own verify ticket), and say that run B, not A,

@@ -2444,3 +2444,118 @@ class ItemTests(unittest.TestCase):
         r = dt.decide(irec("GAP", it, blocking="x"), irec("CONFIRMED", it, run="B"))
         self.assertEqual(r["outcome"], "per-item")
         self.assertNotIn("item_hash", r["items"]["C1"]["grounds"])
+
+
+ALL3 = "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED"
+
+
+def with_items(r, items, hyps="H1"):
+    """The run record ``r`` with an ``items:`` line (#127)."""
+    r["items"], r["item_problems"] = dt.parse_items(items)
+    r["hypotheses_used"] = [h.strip() for h in hyps.split(",") if h.strip()]
+    return r
+
+
+class AmendItemsTests(unittest.TestCase):
+    """#182, #171, #169, #165: on a structured record (runs with ``items:``) the per-item
+    table overwrote the amend table's outcome, so a CONFIRMED A that suggested a dependency
+    came out ``awaiting-b`` (B launched blind), and that blind pair ``confirmed``."""
+
+    def sug(self, items=ALL3, **kw):
+        return with_items(arec(**kw), items)
+
+    def test_a_structured_a_with_a_suggestion_awaits_the_amendment(self):
+        # T-2692 (s1:GEO-130): C1-C3 CONFIRMED, add_dependency paper:cor:completion-topology
+        a = self.sug(add="paper:cor:completion-topology", subject="s1:GEO-130")
+        for reg in (items_of, None):
+            r = dt.decide(a, items_of=reg)
+            self.assertEqual((r["outcome"], r["launch_b"]), ("awaiting-amendment", False), r)
+            self.assertEqual(r["add_dependency"], ["paper:cor:completion-topology"])
+            self.assertEqual([i["kind"] for i in r["file_items"]], ["add-dependency"])
+            self.assertIn("whole statement", r["items_note"])
+        # T-1900 (paper:rmk:dihedral-unfolding): the items modulo an input
+        it = "C1 CONFIRMED modulo paper:lem:y; C2 CONFIRMED modulo paper:lem:y"
+        r = dt.decide(self.sug(it, modulo="paper:lem:y"), established=["paper:lem:y"])
+        self.assertEqual((r["outcome"], r["launch_b"]), ("awaiting-amendment", False), r)
+
+    def test_a_blind_b_after_a_structured_a_with_a_suggestion_confirms_nothing(self):
+        # T-2451, T-2494: B CONFIRMED on every item, blind, was tabled confirmed / proved
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        r = dt.decide(self.sug(), b, items_of=items_of)
+        self.assertEqual(r["outcome"], "invalid-amend", r)
+        self.assertIsNone(r["proposed_status"])
+        self.assertNotIn("proposed_items", r)
+        self.assertIsNone(r["grounds"])
+        # T-2291: B gave no items line; the A-only table and the pair table now agree
+        r = dt.decide(self.sug(), rec("CONFIRMED", run="B"), items_of=items_of)
+        self.assertEqual(r["outcome"], "invalid-amend", r)
+
+    def test_a_blind_structured_b_that_suggests_needs_a_new_pass(self):
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        b["add_dependency"] = ["paper:lem:x2"]
+        r = dt.decide(with_items(rec("CONFIRMED"), ALL3), b, items_of=items_of)
+        self.assertEqual(r["outcome"], "new-pass-after-amendment", r)
+        self.assertIsNone(r["proposed_status"])
+        self.assertNotIn("proposed_items", r)
+
+    def test_a_structured_amend_pair_is_decided_on_the_whole_statement(self):
+        r = dt.decide(self.sug(), with_items(amrec(), ALL3), items_of=items_of)
+        self.assertEqual((r["outcome"], r["modulo"]), ("confirmed-modulo", ["paper:lem:x2"]), r)
+        r = dt.decide(self.sug(), with_items(amrec(), ALL3), established=["paper:lem:x2"],
+                      items_of=items_of)
+        self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed", "proved"), r)
+
+    def test_the_whole_verdict_is_read_no_stronger_than_the_items(self):
+        """The amend table decides on the whole verdict, which is the weakest of the items'
+        and modulo their union (rigor-reviewer, "A structured statement")."""
+        # an item's modulo the whole line left out is still an input
+        it = "C1 CONFIRMED; C2 CONFIRMED modulo paper:lem:y; C3 CONFIRMED"
+        r = dt.decide(self.sug(it), with_items(amrec(), ALL3), established=["paper:lem:x2"])
+        self.assertEqual((r["outcome"], r["pending_inputs"]),
+                         ("confirmed-modulo", ["paper:lem:y"]), r)
+        # B says CONFIRMED over a GAP item
+        r = dt.decide(self.sug(), with_items(amrec(), "C1 CONFIRMED; C2 GAP; C3 CONFIRMED"))
+        self.assertEqual(r["outcome"], "disagreement", r)
+        self.assertTrue(any("item C2" in x for x in r["anomalies"]), r["anomalies"])
+        # A says CONFIRMED over a GAP item: per item as before, the suggestion named as ignored
+        r = dt.decide(self.sug("C1 CONFIRMED; C2 GAP; C3 CONFIRMED"), items_of=items_of)
+        self.assertEqual((r["outcome"], r["launch_b"]), ("awaiting-b", True), r)
+        self.assertFalse(r.get("add_dependency"))
+        self.assertTrue(any("ignored" in x for x in r["anomalies"]), r["anomalies"])
+
+    def test_a_suggestion_that_is_no_result_makes_every_item_gap(self):
+        """The run counts as GAP (#121): on a structured record its items do too, else B is
+        launched on a proof that rests on a lemma still to be proved."""
+        r = dt.decide(self.sug(add="the lemma that the lift is continuous"), items_of=items_of)
+        self.assertEqual((r["outcome"], r["launch_b"]), ("single-negative", False), r)
+
+    def test_a_reword_on_a_structured_amend_base(self):
+        # #149 on a structured record: the base decided as its own table decides it
+        a, b = self.sug(), with_items(amrec(modulo="paper:lem:x2"), ALL3)
+        own = dt.decide(a, b, items_of=items_of)
+        r = dt.decide(rwrec(), base=(a, b), items_of=items_of)
+        self.assertEqual((r["outcome"], r["base_outcome"], r["modulo"]),
+                         ("confirmed-modulo", own["outcome"], own["modulo"]), r)
+        # a base whose blind B cannot count is invalid by both
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        r = dt.decide(rwrec(), base=(a, b), items_of=items_of)
+        self.assertEqual((r["outcome"], r["base_outcome"]), ("invalid-base", "invalid-amend"), r)
+
+    def test_the_cli_on_landed_structured_records(self):
+        import shutil
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        body = ("---\nsubject: s1:GEO-130\npass: 2026-12-24-T-2692\nrun: %s\nrun_id: rv-%s\n"
+                "verdict: CONFIRMED\nmodulo: []\n%smodel: " + rec("CONFIRMED")["model"] +
+                "\nstatement_hash: 0fb08476e105ee53\nitems: " + ALL3 +
+                "\nhypotheses_used: H1\n---\n\nr\n")
+        a, b = os.path.join(d, "A.md"), os.path.join(d, "B.md")
+        with open(a, "w", encoding="utf-8") as fh:
+            fh.write(body % ("A", "A", "add_dependency: [bib:Ha02#Prop1.31]\n"))
+        with open(b, "w", encoding="utf-8") as fh:
+            fh.write(body % ("B", "B", ""))
+        code, out, err = fixtures.run_script("decision_table.py", None, [a, "--json"])
+        self.assertEqual((code, out["outcome"], out["launch_b"]),
+                         (0, "awaiting-amendment", False), err)
+        code, out, err = fixtures.run_script("decision_table.py", None, [a, b, "--json"])
+        self.assertEqual((out["outcome"], out["proposed_status"]), ("invalid-amend", None), out)

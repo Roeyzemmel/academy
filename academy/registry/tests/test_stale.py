@@ -483,6 +483,42 @@ class TestFind(StaleHomes):
         self.assertEqual(self.found(), [])
         self.assertEqual(self.unreviewed(), [])
 
+    def suggested_then_blind(self, label, pass_, h, decision, items="items: C1 CONFIRMED\n"):
+        """#182: a structured A CONFIRMED with add_dependency, then a blind B."""
+        self.run_record(label, pass_, "A", h,
+                        extra="add_dependency: [paper:lem:bar]\n" + items)
+        d = self.run_record(label, pass_, "B", h, extra=items)
+        write(d / "decision.md", decision)
+        return d
+
+    def test_a_pass_tabled_confirmed_before_182_stays_reviewed_and_is_held(self):
+        """The per-item table confirmed such a pass until #182 and statuses rest on it: the
+        repaired table's invalid-amend does not un-review the claim, but the pass is no
+        reword base."""
+        self.claim("prop:foo")
+        h = self.hash_of("prop:foo")
+        d = self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", h,
+                                      "- outcome: `confirmed`\n")
+        recs = stale.latest_records(d)
+        self.assertEqual(stale.decision_table().decide(recs["A"][1], recs["B"][1])["outcome"],
+                         "invalid-amend")
+        self.assertEqual((self.found(), self.unreviewed()), ([], []))
+        self.reword_text("prop:foo", "Every $x$ is very fine.")
+        items = self.found()
+        self.assertEqual([i["pass"] for i in items], ["2026-11-01-T-0001"])
+        self.assertIn("invalid-amend", items[0]["hold"])
+
+    def test_an_invalid_amend_pass_not_recorded_confirmed_is_not_positive(self):
+        self.claim("prop:foo")
+        h = self.hash_of("prop:foo")
+        self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", h,
+                                  "- outcome: `invalid-amend`\n")
+        self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
+        # without items the table never confirmed it: decision.md's word counts for nothing
+        self.suggested_then_blind("prop:foo", "2026-11-01-T-0001", h,
+                                  "- outcome: `confirmed`\n", items="")
+        self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:prop:foo"])
+
     def test_proved_without_a_positive_pass_is_reported(self):
         self.claim("prop:foo")
         self.blind_pass("prop:foo", "2026-11-01-T-0001", self.hash_of("prop:foo"),

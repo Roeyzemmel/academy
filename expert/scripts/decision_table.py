@@ -80,7 +80,9 @@ confirmed-modulo -> ``confirmed-modulo`` with the union; an item awaiting B ->
 ``awaiting-b``; else ``per-item``, with ``items`` and ``proposed_items``). Each item's
 grounds carry ``item`` and ``item_hash``. A run without ``items:`` on a structured
 record falls back to the whole-statement decision, with ``items_note``. A run A that is
-CONFIRMED on at least one item launches B (``should_launch_b``).
+CONFIRMED on at least one item launches B (``should_launch_b``). A suggested dependency
+(``add_dependency`` of a run CONFIRMED as a whole) is not decided per item (#182): the
+amend table decides, on the whole statement (``_amend_decides``, ``_read_by_items``).
 
 A **stepped proof** (#127, phase 3c; the human's decisions D5 (B) and D8 (b) of 2026-12-02)
 has a ``steps.json`` in its pass folder, written by the verify workflow at the pass's
@@ -966,6 +968,9 @@ def _check_deps(rec, exists, notes):
     if str(rec.get("verdict") or "").upper().startswith("CONFIRMED"):
         out["verdict_as_written"] = rec.get("verdict")
         out["verdict"] = "GAP"
+        # the run is GAP, so are its items (#127): else B is launched for them
+        out["items"] = {k: dict(v, verdict="GAP") if v.get("verdict") == "CONFIRMED" else v
+                        for k, v in (rec.get("items") or {}).items()}
         out["blocking"] = ("the proof relies on %s, which is not an existing result: it "
                            "remains to be proved" % "; ".join(bad))
     return out
@@ -1520,7 +1525,13 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     if est_info:
         res["established_inputs"] = [dict(est_info[k], input=k) for k in sorted(est_info)]
     res["anomalies"] = dep_notes + list(res.get("anomalies") or [])
-    if not is_reword(rec_a) and not (is_amend(rec_a) or is_amend(rec_b)):
+    if _amend_decides(res, rec_a, rec_b, primary):
+        # #182: the amend table's outcome stands. Deciding it again per item, on entries that
+        # carry no add_dependency, launched B blind on the unamended proof
+        if any((x or {}).get("items") for x in (rec_a, rec_b)):
+            res["items_note"] = ("a dependency is suggested: decided on the whole statement "
+                                 "(the amend table), not per item")
+    elif not is_reword(rec_a):
         res = decide_items(res, rec_a, rec_b, established, primary, producer_role,
                            kind_of, links_of, exists, canon, tags_of, items_of)
     if step_info is not None:
@@ -2050,7 +2061,42 @@ def _amend_pair(rec_a, rec_b, primary=None):
 def _suggests(rec, primary=None):
     """A readable CONFIRMED (on a primary) that suggests dependencies to add."""
     return bool(rec) and not rec["problems"] and bool(rec.get("add_dependency")) \
-        and effective(rec, primary)[0] == "CONFIRMED"
+        and effective(_read_by_items(rec)[0], primary)[0] == "CONFIRMED"
+
+
+def _amend_decides(res, rec_a, rec_b, primary=None):
+    """Whether ``res`` is the amend table's and stands as it is (#182): an amend run in the
+    pair, or a CONFIRMED run A with a dependency suggested. A structured run A that is not
+    CONFIRMED as a whole (#127: one item GAP) launched B for its other items, which stay
+    decided per item."""
+    if res.get("mode") != "amend":
+        return False
+    return is_amend(rec_a) or is_amend(rec_b) or \
+        effective(_read_by_items(rec_a)[0], primary)[0] == "CONFIRMED"
+
+
+def _read_by_items(rec):
+    """``(rec, note)``: a structured run (#127) as the amend table reads it, on the whole
+    statement: its verdict no stronger than the weakest of its items', its modulo holding
+    theirs (what a run's whole lines must say: rigor-reviewer, "A structured statement").
+    ``rec`` itself, and no note, when they agree or there are no items."""
+    items = (rec or {}).get("items") or {}
+    if not items or rec.get("problems"):
+        return rec, ""
+    out, notes = dict(rec), []
+    key, word = _weakest((k, v["verdict"]) for k, v in items.items())
+    if WORD_RANK[word] < WORD_RANK.get(rec["verdict"], 3):
+        out["verdict"] = word
+        notes.append("it says %s but item %s is %s: read as %s"
+                     % (rec["verdict"], key, word, word))
+    more = []
+    for v in items.values():
+        more += [m for m in v.get("modulo") or () if m not in more + list(rec["modulo"])]
+    if more:
+        out["modulo"] = list(rec["modulo"]) + more
+        notes.append("its items are modulo %s, which its modulo line leaves out: added"
+                     % ", ".join(more))
+    return out, "run %s: %s" % (rec.get("run") or "?", "; ".join(notes)) if notes else ""
 
 
 def _route_items(res, rec_a, rec_b, producer_role):
@@ -2815,7 +2861,8 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
     with ``add_dependency`` X; ``rec_b`` run B in amend mode (``mode: amend``,
     ``base_pass`` A's pass, ``base_hash`` A's statement hash, ``amended_with`` X), the
     informed review of the proof amended with X. The two count as the two agreeing
-    verdicts, and X enters the modulo list until it is established.
+    verdicts, and X enters the modulo list until it is established. A structured run (#127)
+    is decided on its whole verdict, read by its items (``_read_by_items``), never per item.
 
     | Run A | Run B | Outcome |
     |---|---|---|
@@ -2834,6 +2881,9 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
                 "add_dependency": list((rec_a or {}).get("add_dependency") or []),
                 "added_dependencies": []})
     established = set(established or ())
+    given = (rec_a, rec_b)
+    (rec_a, note_a), (rec_b, note_b) = _read_by_items(rec_a), _read_by_items(rec_b)
+    res["anomalies"].extend(n for n in (note_a, note_b) if n)
     if rec_a is None or rec_a["problems"]:
         res["outcome"] = "incomplete"
         res["summary"] = "run A has no readable verdict: nothing to conclude"
@@ -2842,9 +2892,9 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
         return res
     prod_role = producer_role_for(rec_a.get("subject"), producer_role)
     recs = [rec_a] + ([rec_b] if rec_b is not None else [])
-    for r in recs:
+    for r, own in zip(recs, given):
         eff, note = effective(r, primary) if not r["problems"] else ("", "")
-        r["_eff"] = eff
+        r["_eff"] = own["_eff"] = eff      # the caller's record too: a reword's grounds read it
         if note:
             res["anomalies"].append(note)
         row = {k: r.get(k) for k in ("run", "run_id", "verdict", "model", "modulo",
