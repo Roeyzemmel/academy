@@ -247,8 +247,10 @@ def primary_models(ws=None):
 # ----------------------------------------------------------------------------
 
 #: ``opus-<major>-<minor>``, two digits at most each: a date (``opus-4-20250514``) or a
-#: context size (``opus-5-1m``) after a major alone is no minor version
-RE_OPUS_VERSION = re.compile(r"opus-?([0-9]{1,2})-([0-9]{1,2})(?![0-9a-z])")
+#: context size (``opus-5-1m``) after a major alone is no minor version. Or the alias with its
+#: id alone in brackets, up to ``)``, ``,`` or ``;``: ``opus-(claude-opus-5-5)``
+RE_OPUS_VERSION = re.compile(r"opus(?:-?\(claude-opus(?=-[0-9-]+(?:@[0-9]+)?(?:\[[0-9a-z]+\])?[),;]))?"
+                             r"-?([0-9]{1,2})-([0-9]{1,2})(?![0-9a-z])")
 RE_MODEL_ID = re.compile(r"^claude-[a-z0-9][a-z0-9.-]*(\[[a-z0-9]+\])?$")
 
 
@@ -260,7 +262,8 @@ def model_label(name):
     ``Opus 5.6`` and ``opus-5.6`` all read as ``opus-5.6``; a bare ``opus`` (or a major
     alone, ``claude-opus-5``) names no version and reads as ``opus``. When the text names
     several families, the first is the model and the rest a remark (``claude-sonnet-5-6
-    (Fable unavailable)`` is ``sonnet``). (The one copy: researcher ``_researcher.py`` and
+    (Fable unavailable)`` is ``sonnet``); likewise only the first ``opus`` gives the version
+    (``opus (not opus-5.6)`` is ``opus``). (The one copy: researcher ``_researcher.py`` and
     expert ``decision_table.py`` call it.)"""
     n = str(name or "").strip().lower()
     if not n:
@@ -270,7 +273,7 @@ def model_label(name):
     if not named:
         return n
     fam = min(named, key=k.index)
-    m = RE_OPUS_VERSION.search(k) if fam == "opus" else None
+    m = RE_OPUS_VERSION.match(k, k.index("opus")) if fam == "opus" else None
     return "opus-%d.%d" % (int(m.group(1)), int(m.group(2))) if m else fam
 
 

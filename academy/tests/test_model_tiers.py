@@ -209,6 +209,23 @@ class TestGradingFloor(Tmp):
                            ("opus (claude-opus-5-5)", "opus-5.5")):
             self.assertEqual(ac.model_label(name), want, name)
 
+    def test_an_opus_version_in_a_remark_is_not_the_runs(self):
+        """Review of 5d0603f: the version is read at the first "opus" only, so a primary named
+        in a remark lends an unversioned or older Opus no authority."""
+        for name in ("opus (not opus-5.6)", "claude-opus-4-20250514 (claude-opus-5-5 unavailable)",
+                     "claude-opus-4 (not claude-opus-5-6)", "claude-opus-5 (opus-5.5 refused)",
+                     "opus; Opus 5.5 was unavailable", "claude-3-opus-20240229 (opus-5-5 unavailable)",
+                     "claude-3-opus, not claude-opus-5-5", "opus (claude-opus-5-5 unavailable)",
+                     "opus (claude-opus-4-20250514)"):
+            self.assertEqual(ac.model_label(name), "opus", name)
+            self.assertNotIn(ac.model_label(name), ac.primary_models(self.workspace()), name)
+        self.assertEqual(ac.model_label("claude-opus-4-8 (fallback from claude-opus-5-6)"), "opus-4.8")
+
+    def test_the_alias_with_its_id_in_brackets_names_the_version(self):
+        for name in ("opus (claude-opus-5-5)", "opus(claude-opus-5-5)", "Opus (claude-opus-5-5[1m])",
+                     "opus (claude-opus-5-5-20261001)", "opus (claude-opus-5-5, a fallback-model run)"):
+            self.assertEqual(ac.model_label(name), "opus-5.5", name)
+
     def test_model_label(self):
         for name, want in (("claude-opus-5-5[1m]", "opus-5.5"), ("Opus 5.5", "opus-5.5"),
                            ("claude-opus-5-6", "opus-5.6"), ("claude-opus-5-6[1m]", "opus-5.6"),

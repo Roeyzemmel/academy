@@ -150,9 +150,11 @@ transcript under `~/.claude/projects/<project>/$CLAUDE_CODE_SESSION_ID/subagents
 and answers `usage-limit`, `other` or `unknown`. Only the first, on Fable, relaunches; under
 the account's own limit (`other`) Opus is stopped too. The workflow it reads is the one whose
 cause stage is running the script at that moment (its transcript holds the unanswered call),
-so an earlier workflow whose cause stage was itself lost does not get in the way. The rule is docs/config.md, "Max-tier
-launches"; the branches are pinned by `tests/test_workflow_max_tier.py` and
-`tests/test_lost_run.py`. The stage's command is on no permission template's allowlist (a
+so an earlier workflow whose cause stage was itself lost does not get in the way. When several
+stages of the label hold an unanswered call and their lost runs ended differently, the answer is
+`unknown`, whatever the age of each: one killed during its call cannot be told from a caller held
+by a permission prompt. The rule is docs/config.md, "Max-tier launches"; the branches are pinned
+by `tests/test_workflow_max_tier.py` and `tests/test_lost_run.py`. The stage's command is on no permission template's allowlist (a
 workspace may add it to its `workspace.permissions.json`; a pinned run, below, calls it by the
 pin's path, which a rule for the checkout's path does not match): where it is refused, the
 cause is `unknown` and nothing is relaunched.

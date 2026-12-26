@@ -216,15 +216,31 @@ class WhichRun(Case):
                                ("cause of run A", rows, {"agent": "x:clerk"})], wf="wf_before")
                 self.assertEqual(self.why()["verdict"], "usage-limit")
 
-    def test_a_stage_killed_during_the_call_is_dropped_once_it_is_old(self):
-        """The session died while the script ran: the call stays open for ever."""
+    def aged(self, folder, wf, seconds):
+        """The cause stage of ``wf`` last wrote ``seconds`` ago."""
+        path = os.path.join(folder, "agent-%s01.jsonl" % wf)
+        then = os.path.getmtime(path) - seconds
+        os.utime(path, (then, then))
+
+    def test_a_stage_killed_during_the_call_still_counts_however_old(self):
+        """The session died while the script ran: the call stays open for ever. Nothing on
+        record tells it from a caller held by a permission prompt, so it is not dropped."""
         self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.STAGE], wf="wf_now")
         d = self.workflow([("run A", [turn(), INTERRUPTED], {}), self.STAGE], wf="wf_before")
-        self.assertEqual(self.why()["verdict"], "unknown")                 # maybe still running
-        path = os.path.join(d, "agent-wf_before01.jsonl")
-        old = os.path.getmtime(path) - lost_run.LIVE_SECONDS - 1
-        os.utime(path, (old, old))
-        self.assertEqual(self.why()["verdict"], "usage-limit")
+        self.assertEqual(self.why()["verdict"], "unknown")
+        self.aged(d, "wf_before", 10 * 86400)
+        self.assertEqual(self.why()["verdict"], "unknown")
+
+    def test_a_caller_held_for_hours_never_gets_another_workflows_loss(self):
+        """Review of 5d0603f: the caller waited over an hour for its permission prompt (its own
+        run was skipped by the user) while a second workflow began to ask about a Fable
+        limit. The age of a stage decides nothing: they disagree, so unknown."""
+        d = self.workflow([("run A", [turn(), INTERRUPTED], {}), self.STAGE], wf="wf_me")
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.STAGE], wf="wf_other")
+        self.aged(d, "wf_me", 3660)
+        r = self.why()
+        self.assertEqual((r["verdict"], r["model"]), ("unknown", None))
+        self.assertIn("2 workflows", r["cause"])
 
     def test_the_only_stage_asking_is_the_caller_however_long_it_waited(self):
         """A permission prompt can hold the call for hours."""

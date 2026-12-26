@@ -28,9 +28,12 @@ under ``~/.claude/projects`` (``$CLAUDE_CONFIG_DIR/projects``) holds
 whose own ``cause of <label>`` stage is running this script now (the caller,
 ``STAGE_PREFIX``): its transcript holds the call, not answered yet. So a parallel workflow's
 run of the same label is not read, nor one of a workflow whose cause stage was itself lost
-(the journal's ``started`` row then stays without a result for ever). The run is the last one of that label started
-before that stage, of that agent type, with no result. ``--journal`` names a journal instead
-(by hand, for a finished workflow: the last run of the label).
+(the journal's ``started`` row then stays without a result for ever). When several stages of
+the label are asking, however long ago one began (a stage killed during its call and a caller
+held by a permission prompt look the same), their runs must have ended the same way; else
+``unknown``. The run is the last one of that label started before that stage, of that agent
+type, with no result. ``--journal`` names a journal instead (by hand, for a finished workflow:
+the last run of the label).
 
 **The signal** is the entry's structure, never its words alone: ``isApiErrorMessage``, the
 ``<synthetic>`` model, ``error: rate_limit``; then the words before the first middle dot say
@@ -55,9 +58,6 @@ FAMILIES = ("fable", "opus", "sonnet", "haiku")
 RE_SESSION = re.compile(r"^[A-Za-z0-9_-]+$")
 RE_LIMIT = re.compile(r"\b(?:hit|reached|exceeded)\b.*\blimit\b", re.I)
 INTERRUPTED = "[Request interrupted by user"
-#: a stage whose call has been open this long is taken as killed during it, when another one
-#: is asking too (alone, it is the caller, held by a permission prompt)
-LIVE_SECONDS = 3600
 
 
 def family(name):
@@ -131,25 +131,22 @@ def journals(session, projects):
 
 
 def lost_agent(journal, label, stage=True):
-    """``(asked, agent id)`` of one journal. ``asked``: when its ``cause of <label>`` stage
-    made the call it is waiting on (its transcript's mtime), None when no such stage is
-    running this script (0 with ``stage`` off). The agent: the last run of ``label`` started
-    before that stage, None when there is none or it returned."""
+    """``(asked, agent id)`` of one journal. ``asked``: whether its ``cause of <label>`` stage
+    is running this script (always with ``stage`` off). The agent: the last run of ``label``
+    started before that stage, None when there is none or it returned."""
     rows = rows_of(journal)
     done = {r.get("agentId") for r in rows if r.get("type") == "result"}
     started = [r for r in rows if r.get("type") == "started"]
-    asked = 0
     if stage:
         asks = [i for i, r in enumerate(started) if r.get("label") == STAGE_PREFIX + label]
         if not asks or started[asks[-1]].get("agentId") in done:
-            return None, None
+            return False, None
         path = os.path.join(os.path.dirname(journal), "agent-%s.jsonl" % started[asks[-1]].get("agentId"))
         if not is_calling(path):
-            return None, None
-        asked = os.path.getmtime(path)
+            return False, None
         started = started[:asks[-1]]
     runs = [r.get("agentId") for r in started if r.get("label") == label]
-    return asked, (runs[-1] if runs and runs[-1] not in done else None)
+    return True, (runs[-1] if runs and runs[-1] not in done else None)
 
 
 def judge(folder, aid, agent):
@@ -195,9 +192,7 @@ def _once(label, agent, session, projects, journal):
         if not session:
             return unknown("no session id ($CLAUDE_CODE_SESSION_ID)")
         found = [(j,) + lost_agent(j, label) for j in journals(session, projects)]
-        found = [f for f in found if f[1] is not None]
-        newest = max([asked for _j, asked, _aid in found], default=0)
-        asking = [(j, aid) for j, asked, aid in found if newest - asked <= LIVE_SECONDS]
+        asking = [(j, aid) for j, asked, aid in found if asked]
         if not asking:
             return unknown("no workflow of this session is asking about %r" % label)
     got = [judge(os.path.dirname(j), aid, agent) if aid else

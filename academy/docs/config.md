@@ -168,9 +168,9 @@ per-workspace map, and the choice:
   run in the workflow's journal and reads the last entry of its transcript. It answers
   `usage-limit` (Claude Code's error entry says "You've hit your Fable limit"), `other` (the
   account's 5-hour or weekly limit, which stops Opus too; another API error; a skip by the
-  user) or `unknown` (nothing on record). `other`, `unknown`, an answer that is no verdict,
-  and a run on any other model are not relaunched: the run is the non-result it was, and the
-  notes say the cause. A run the map puts on `opus` spends no stage. A run on its agent
+  user) or `unknown` (nothing on record, or several workflows asking about the label whose
+  runs ended differently). `other`, `unknown`, an answer that is no verdict, and a run on any
+  other model are not relaunched: the run is the non-result it was, and the notes say the cause. A run the map puts on `opus` spends no stage. A run on its agent
   file's model (the map leaves the agent out) is judged by the model on record. The
   relaunch's prompt starts by telling the agent to check what the lost run already did; if
   it returns nothing too, nothing more is launched. The fallback is noted in the run's
