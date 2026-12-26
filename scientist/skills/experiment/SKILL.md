@@ -12,7 +12,7 @@ description: 'Take a mathematical claim from words to a queued, provenance-stamp
 One leg per call of the Workflow tool, `scriptPath: ${CLAUDE_PLUGIN_ROOT}/workflows/experiment.js`
 (2026-10-31; docs/workflows.md). The human gates are the human's, and the script makes them
 unskippable. Every call's args are
-`args: {models: <the JSON object that py "${CLAUDE_PLUGIN_ROOT}/../academy/scripts/models.py" launches prints>, root: "<the absolute path of ${CLAUDE_PLUGIN_ROOT}/..>", ...}`
+`args: {models: <the JSON object that py "${CLAUDE_PLUGIN_ROOT}/../academy/scripts/models.py" launches prints>, root: "<the absolute path of ${CLAUDE_PLUGIN_ROOT}/..>", home: "<the lab home>", ...}`
 followed by the leg's keys below: `models` is the agents whose tier the workspace maps away
 from their file (docs/workflows.md, "Models"), `root` the academy repo, so the stage prompts
 name the scripts' paths. Between the legs this session asks with `AskUserQuestion`:

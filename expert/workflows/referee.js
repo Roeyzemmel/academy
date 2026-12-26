@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-referee',
   description: 'Whole-paper referee report for one Author instance: the PDF checked fresh (built if stale, never while LaTeX Workshop holds the lock), one cold referee run with a brief built in code, the packet landed by the hook, the ticket delivered',
-  whenToUse: '/expert:referee and every referee ticket (also nested from the inbox), from the library home. args: {instance?: "author@<x>", ticket?: "T-NNNN", focus?: "<what the human wants looked at hardest, only if they said>"}',
+  whenToUse: '/expert:referee and every referee ticket (also nested from the inbox), from the library home. args: {instance?: "author@<x>", ticket?: "T-NNNN", home?: "<the library home>", focus?: "<what the human wants looked at hardest, only if they said>"}',
   phases: [
     { title: 'Prepare', detail: 'the ticket, the Author instance, a fresh PDF' },
     { title: 'Referee', detail: 'one cold referee run; the land_referee hook files the packet' },
@@ -238,6 +238,7 @@ if (T) {
   actedAs = s.acted_as
 }
 const pdf = await clerk('pdf', [
+  A.home ? `Library: ${A.home}.` : '',
   instance ? `Author instance: ${instance}.` : 'Author instance: the only Author instance in workspace.json (say which; if there are several, return ok false naming them).',
   'Read its .claude/academy.json (config_get): author.main, author.build (dir, cmd, lock) and paths.tex. The PDF is <build.dir>/<main stem>.pdf in the Author home.',
   'If it is missing or older than the newest .tex under paths.tex: if author.build.lock exists, wait for it to go (check every 15 s, at most two minutes); if it stays, return ok false ' +

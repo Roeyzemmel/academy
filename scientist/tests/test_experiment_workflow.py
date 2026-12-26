@@ -60,6 +60,27 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(res["for_main"]["next"]["mode"], "build")
         self.assertIn("HEADER ONLY", next(c for c in calls if c["label"] == "design")["prompt"])
 
+    def test_the_lab_home_given_is_on_every_command(self):
+        """#184: with two labs, or a session in another one, the clerk is not left to find it."""
+        for args, label, want in (
+                ({"mode": "design", "ticket": "T-1"}, "lab home", 'lab.py home --home "/h/lab2"'),
+                ({"mode": "build", "stem": "s", "header": "h"}, "check", 'lab.py cmd --home "/h/lab2" check experiments/s.py --strict'),
+                ({"mode": "queue", "stem": "s"}, "queue", 'lab.py cmd --home "/h/lab2" queue -Add'),
+                ({"mode": "report", "stem": "s"}, "report check", 'report.py check experiments/s.py --home "/h/lab2"'),
+                ({"mode": "file", "stem": "s"}, "file", 'report.py file experiments/s.py --home "/h/lab2"')):
+            plan = {"lab home": [HOME], "design": [DESIGN], "build": [{"script": "s", "lab_claim": "lab:s"}], "check": [OK],
+                    "committed?": [{"committed": True, "commit": "c", "dirty": []}], "queue": [{"ok": True, "job": "j", "command": "c"}],
+                    "report draft": [{"report": "r", "result_line": "l"}], "report check": [OK],
+                    "render": [{"ok": True, "rendered": "x", "errors": []}], "file": [{"packet": "P-1", "review_ticket": "T-9", "researcher": "r"}]}
+            for home in ("/h/lab2", None):
+                with self.subTest(mode=args["mode"], home=home):
+                    _, _, calls, err = self.run_wf(json.loads(json.dumps(plan)), **dict(args, **({"home": home} if home else {})))
+                    self.assertIsNone(err, err)
+                    p = next(c for c in calls if c["label"] == label)["prompt"]
+                    (self.assertIn if home else self.assertNotIn)(want, p)
+                    if not home:
+                        self.assertNotIn("--home", p)
+
     def test_an_argument_instead_of_a_header_goes_to_the_human(self):
         """#88: the argument is the human's call (accept, prove instead, run anyway),
         never a leg left unfinished with the ticket in-progress."""

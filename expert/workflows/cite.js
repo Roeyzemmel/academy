@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-cite',
   description: 'Add or verify one citation: one librarian run (entry, card with a verbatim quote, index row), the card validated by script with one retry, then the packet and the ticket; or resume a ticket parked on the human with what the human read (from_human)',
-  whenToUse: '/expert:cite and every cite ticket (also nested from the inbox), from the library home; /expert:cite --from-human. args: {ticket?: "T-NNNN", ref?: "<DOI | arXiv id | bib key | title>", pinpoint?, relying?: "<sentence or claim id>", bib?: "<author instance>:references.bib", from_human?: {file?: "<path inside the workspace>", text?: "<the statement, as the human gave it>"} (with ticket)}',
+  whenToUse: '/expert:cite and every cite ticket (also nested from the inbox), from the library home; /expert:cite --from-human. args: {ticket?: "T-NNNN", ref?: "<DOI | arXiv id | bib key | title>", pinpoint?, relying?: "<sentence or claim id>", bib?: "<author instance>:references.bib", from_human?: {file?: "<path inside the workspace>", text?: "<the statement, as the human gave it>"} (with ticket), home?: "<the library home>" (the Expert the ticket is addressed to; else the scripts take the one in workspace.json)}',
   phases: [
     { title: 'Start', detail: 'take the ticket and read the ask' },
     { title: 'Cite', detail: 'one librarian run (once more if it returns nothing); the card validated, one retry' },
@@ -169,7 +169,12 @@ const LIB = 'expert:librarian'
 const T = A.ticket || ''
 const ROOT = A.root ? A.root.replace(/[\\/]+$/, '') : null
 const AR = ROOT || '<academy repo>'
+// #184: the home the caller works the ticket for, on every command; not given, the scripts take
+// the workspace's Expert (never the clerk's cwd)
+const LIBRARY = A.home ? String(A.home).replace(/\\/g, '/').replace(/\/+$/, '') : ''
+const HM = LIBRARY ? ` --home "${LIBRARY}"` : ''
 const SCRIPTS = `Scripts: cards.py is \`py ${AR}/expert/scripts/cards.py\`, from the library home (python3 where there is no py)` +
+  (LIBRARY ? `; the library home is ${LIBRARY}: give every cards.py and handback.py command${HM} after its subcommand` : '') +
   (ROOT ? '.\n' : '; <academy repo> is academy.root of the MCP tool workspace_get (academy.scripts.expert is the scripts folder).\n')
 // #94: a stage that throws (a run that ended without its structured output: 2026-11-20, T-1614,
 // "subagent completed without calling StructuredOutput") is a lost stage, never the end of the
@@ -338,7 +343,7 @@ if (FH && FH.text) {
     (again ? `A first try recorded nothing: ${again}.\n` : '') +
     `1. With the Write tool, write the text between the two marker lines below to ${tf} in the library home, byte for byte: ` +
     'no reflowing, no correction, no character added or dropped, nothing of the marker lines.\n' +
-    `2. Run \`${HB} record ${key} --ticket ${T}${pin} --text-file ${tf} --expect ${h} --json; echo $?\` once, from the library home.\n` +
+    `2. Run \`${HB} record ${key} --ticket ${T}${pin} --text-file ${LIBRARY ? q(LIBRARY + '/' + tf) : tf} --expect ${h}${HM} --json; echo $?\` once, from the library home.\n` +
     'Return the exit code the shell printed, and its JSON line verbatim in output. Fix nothing and write nothing else.\n' +
     '----- BEGIN HUMAN TEXT -----\n' + String(FH.text) + '\n----- END HUMAN TEXT -----'
   let r = await safe(recPrompt(''), { label: 'record text', phase: 'Cite', agentType: LIB, schema: REC, effort: 'low' })
@@ -355,7 +360,7 @@ if (FH && FH.text) {
   took(j)
 }
 if (FH && FH.file) {
-  const r = await clerk('record file', [`Run \`${HB} record ${key} --ticket ${T}${pin} --file ${q(FH.file)} --json; echo $?\` once, from the library home. ` +
+  const r = await clerk('record file', [`Run \`${HB} record ${key} --ticket ${T}${pin} --file ${q(FH.file)}${HM} --json; echo $?\` once, from the library home. ` +
     'Return the exit code the shell printed, and its JSON line verbatim in output. Fix nothing.'], REC, 'record file', 'Cite')
   const j = readRec(r)
   if (!(j && j.ok && /^sha256:[0-9a-f]{64}$/.test(String(j.id || ''))))
@@ -415,7 +420,7 @@ if (FH && c.found !== true) {
 // the same card path): on the retry path cards.py dups counts them, and more than one loses the ticket
 if (retried) {
   const d = await clerk('duplicates', [`Run \`cards.py dups ${c.key} ${q(c.pinpoint || ask.pinpoint)}` + (ask.bib ? ` --bib ${q(ask.bib)}` : '') +
-    (ask.ref ? ` --ref ${q(ask.ref)}` : '') + ' --json; echo $?` once, from the library home. Return the exit code the shell printed, ' +
+    (ask.ref ? ` --ref ${q(ask.ref)}` : '') + HM + ' --json; echo $?` once, from the library home. Return the exit code the shell printed, ' +
     'its JSON line verbatim in output, and the counts bib_key, bib_id and cards from it.'], DUPS, 'duplicates', 'Cite')
   if (!d) out.notes.push('the duplicate check returned nothing: look for a second bib entry or card of ' + c.key + ' by hand')
   else {
@@ -440,7 +445,7 @@ if (FH && !isCard(c.card)) return await stillParked(`the librarian found ${ask.p
 // and it must quote only the records this run made (round 2 of the review): a record's digest shows it
 // unchanged, not who wrote it, so an id the record stage did not return fails the card
 const expectRead = FH ? ` --expect-read-from human-supplied --expect-handback ${handback.ids.join(',')}` : ''
-let v = noCard ? null : await clerk('validate', [`Run cards.py validate ${c.card}${expectRead} from the library home and return ok (no error) and every error line.`], CHECK, 'validate', 'Cite')
+let v = noCard ? null : await clerk('validate', [`Run cards.py validate ${c.card}${expectRead}${HM} from the library home and return ok (no error) and every error line.`], CHECK, 'validate', 'Cite')
 if (v && !v.ok) {
   out.notes.push('the card failed validation; sent back to the librarian once: ' + v.errors.join('; '))
   const c2 = await lib(brief + `\n\nYour card ${c.card} fails cards.py validate:\n- ${v.errors.join('\n- ')}\n` +
@@ -448,7 +453,7 @@ if (v && !v.ok) {
     'librarian (fix)')
   if (c2 === null) { out.card = c.card; return await lost(`the librarian fix returned no result: the card ${c.card} fails cards.py validate and is uncommitted`) }
   c = c2
-  v = await clerk('validate', [`Run cards.py validate ${c.card}${expectRead} and return ok and every error line.`], CHECK, 'validate again', 'Cite')
+  v = await clerk('validate', [`Run cards.py validate ${c.card}${expectRead}${HM} and return ok and every error line.`], CHECK, 'validate again', 'Cite')
   if (v && !v.ok) out.notes.push('the card still fails validation after one fix; it must say why: ' + v.errors.join('; '))
 }
 Object.assign(out, { key: c.key, pinpoint: c.pinpoint, card: c.card, verdict: c.verdict, validated: !!(v && v.ok) })

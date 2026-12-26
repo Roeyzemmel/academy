@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-experiment',
   description: 'One computational experiment, from a claim to a filed report, one leg per mode: design (the header, then the human approves), build (test-first, the strict check, then the human commits), queue, report (the draft checked and rendered, then the human looks), file',
-  whenToUse: '/scientist:experiment and every experiment / test / question ticket of the lab (design is also nested from the inbox), from the lab home. args: {mode: "design"|"build"|"queue"|"report"|"file", claim?, ticket?, kind?, force? (design: no argument path), stem?, header?, commit_ok?, job?, env?}',
+  whenToUse: '/scientist:experiment and every experiment / test / question ticket of the lab (design is also nested from the inbox), from the lab home. args: {mode: "design"|"build"|"queue"|"report"|"file", claim?, ticket?, kind?, home?: "<the lab home the ticket is addressed to>", force? (design: no argument path), stem?, header?, commit_ok?, job?, env?}',
   phases: [
     { title: 'Leg', detail: 'the mode\'s own stages' },
     { title: 'Gate', detail: 'what the human must do before the next mode' },
@@ -109,7 +109,12 @@ const EXP = 'scientist:experimenter'
 const T = A.ticket || ''
 const ROOT = A.root ? A.root.replace(/[\\/]+$/, '') : null
 const AR = ROOT || '<academy repo>'
+// #184: the lab the ticket is worked for, on every command; not given, lab.py takes the lab
+// containing the cwd, else the workspace's
+const LAB = A.home ? String(A.home).replace(/\\/g, '/').replace(/\/+$/, '') : ''
+const HM = LAB ? ` --home "${LAB}"` : ''
 const SCRIPTS = `Scripts: lab.py is \`py ${AR}/scientist/scripts/lab.py\`, report.py is \`py ${AR}/scientist/scripts/report.py\`, from the lab home (python3 where there is no py)` +
+  (LAB ? `; the lab home is ${LAB}: give every command${HM} right after its subcommand` : '') +
   (ROOT ? '.\n' : '; <academy repo> is academy.root of the MCP tool workspace_get (academy.scripts.scientist is the scripts folder).\n')
 // #124 (as inbox.js, 0881c94): detail is asked for and never required by HOME, QUEUED and MOVE
 // (the ledger's 'must have required property detail' rows are academy:inbox-clerk's, this
@@ -117,7 +122,7 @@ const SCRIPTS = `Scripts: lab.py is \`py ${AR}/scientist/scripts/lab.py\`, repor
 const withDetail = r => (r && typeof r === 'object' && typeof r.detail !== 'string') ? Object.assign({}, r, { detail: '' }) : r
 const reasonOf = r => r.detail || 'no reason given'
 const clerk = async (stage, lines, schema, label) => {
-  const r = await launch(`WORKFLOW STAGE ${stage} of the academy-experiment workflow (mode ${A.mode}). Run from the lab home (lab.py home names it).\n` + SCRIPTS + lines.filter(Boolean).join('\n'),
+  const r = await launch(`WORKFLOW STAGE ${stage} of the academy-experiment workflow (mode ${A.mode}). Run from the lab home (${LAB || 'lab.py home names it'}).\n` + SCRIPTS + lines.filter(Boolean).join('\n'),
     { label: label || stage, phase: 'Leg', agentType: CLERK, schema, effort: 'low' })
   return schema === HOME || schema === QUEUED || schema === MOVE ? withDetail(r) : r
 }
@@ -181,7 +186,7 @@ const gate = (why, extra) => Object.assign(out, { for_main: Object.assign({ gate
 phase('Leg')
 
 if (A.mode === 'design') {
-  const h = await clerk('lab-home', [T ? `First take ${T} (open -> accepted -> in-progress, acting as its receiver).` : '', 'Run lab.py home and return the lab instance, its home and the policy.run profile.'], HOME, 'lab home')
+  const h = await clerk('lab-home', [T ? `First take ${T} (open -> accepted -> in-progress, acting as its receiver).` : '', `Run lab.py home${HM}` + ' and return the lab instance, its home and the policy.run profile.'], HOME, 'lab home')
   if (!h || !h.ok) return Object.assign(out, { outcome: 'not-started', reason: h ? reasonOf(h) : 'lab.py home returned nothing' })
   const designBrief = `Design one experiment in the lab ${h.home} for ${A.claim || 'the ticket ' + T}${A.kind ? ' (kind ' + A.kind + ')' : ''}. Read the statement from its owner, the pack's examples.md, traps.md and ` +
     'computation/ through domain_get, the nearest existing script and the lab\'s package. ' +
@@ -252,11 +257,11 @@ if (A.mode === 'build') {
     'Package code test-first, the script from the lab\'s template with validate() before run(), the lab claim created (claims_new, status open). Queue nothing, commit nothing.',
     { label: 'build', phase: 'Leg', agentType: EXP, schema: BUILT })
   if (b === null) return Object.assign(out, { outcome: 'lost', reason: 'the experimenter returned nothing' })
-  let c = await clerk('check', [`Run lab.py cmd check experiments/${A.stem}.py --strict (run the command it prints) and return ok and the error lines.`], CHECK, 'check')
+  let c = await clerk('check', [`Run lab.py cmd${HM} check experiments/${A.stem}.py --strict (run the command it prints) and return ok and the error lines.`], CHECK, 'check')
   if (c && !c.ok) {
     out.notes.push('the strict check failed; one fix round: ' + c.errors.join('; '))
     b = await launch(`The strict check of experiments/${A.stem}.py fails:\n- ${c.errors.join('\n- ')}\nFix the script (the header stays as approved).`, { label: 'build (fix)', phase: 'Leg', agentType: EXP, schema: BUILT }) || b
-    c = await clerk('check', [`Run lab.py cmd check experiments/${A.stem}.py --strict again; return ok and the error lines.`], CHECK, 'check again')
+    c = await clerk('check', [`Run lab.py cmd${HM} check experiments/${A.stem}.py --strict again; return ok and the error lines.`], CHECK, 'check again')
   }
   Object.assign(out, { script: b.script, lab_claim: b.lab_claim, checked: !!(c && c.ok) })
   if (!out.checked) return Object.assign(out, { outcome: 'check-failed', reason: (c ? c.errors : []).join('; ') })
@@ -270,7 +275,7 @@ if (A.mode === 'queue') {
   if (!A.stem) throw new Error('queue needs args.stem')
   const cm = await clerk('committed', [`Is experiments/${A.stem}.py committed and unchanged since (git status --porcelain of the path empty, git log -1 of the path)? Return committed, the commit, and the dirty paths.`], COMMITTED, 'committed?')
   if (!cm || !cm.committed) return gate('the script is not committed: the human commits it first (the queue runs the committed script)', { dirty: cm ? cm.dirty : [] })
-  const q = await clerk('queue', [`File the run on the policy.run profile: lab.py cmd queue -Add experiments/${A.stem}.py -Label <the lab claim in its header> -Note "<one line>"` +
+  const q = await clerk('queue', [`File the run on the policy.run profile: lab.py cmd${HM} queue -Add experiments/${A.stem}.py -Label <the lab claim in its header> -Note "<one line>"` +
     (A.env ? ` (profile ${A.env})` : '') + '; run the command it prints; return the job id, the command, and any refusal.'], QUEUED, 'queue')
   if (!q || !q.ok) return Object.assign(out, { outcome: 'not-queued', reason: q ? reasonOf(q) : 'no answer' })
   return Object.assign(out, { outcome: 'queued', job: q.job, command: q.command, notes: ['watch it with /scientist:queue'] })
@@ -278,7 +283,7 @@ if (A.mode === 'queue') {
 
 if (A.mode === 'report') {
   if (!A.stem) throw new Error('report needs args.stem')
-  const opts = (A.env ? ` --env ${A.env}` : '') + (A.job ? ` --job ${A.job}` : '')
+  const opts = (A.env ? ` --env ${A.env}` : '') + (A.job ? ` --job ${A.job}` : '') + HM
   let dr = await launch(`The result of experiments/${A.stem}.py is back${A.job ? ' (job ' + A.job + ')' : ''}. Fill the header's Result: ("no counterexample below bound B over class C", never "true"), ` +
     `and write the report draft reports/${A.stem}.md with ## Conclusion (Establishes: supports / refutes / inconclusive, Does not establish:, Proposed status:, Next step:) and ## Validation ` +
     '(Reproduced: yes|no). A surprising result is a bug until shown otherwise: say what you checked.', { label: 'report draft', phase: 'Leg', agentType: EXP, schema: DRAFT })
@@ -297,7 +302,7 @@ if (A.mode === 'report') {
 
 // file
 if (!A.stem) throw new Error('file needs args.stem')
-const opts = (A.env ? ` --env ${A.env}` : '') + (A.job ? ` --job ${A.job}` : '') + (T ? ` --ticket ${T}` : '')
+const opts = (A.env ? ` --env ${A.env}` : '') + (A.job ? ` --job ${A.job}` : '') + (T ? ` --ticket ${T}` : '') + HM
 const f = await clerk('report-file', [`Run report.py file experiments/${A.stem}.py${opts}; return the packet id, the review-experiment ticket it filed, the Researcher it went to and why (the script prints it), or the error.`], FILED, 'file')
 if (!f || !f.packet) return Object.assign(out, { outcome: 'not-filed', reason: f ? f.error || 'no reason given' : 'no answer' })
 if (T) {
