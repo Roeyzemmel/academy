@@ -82,7 +82,7 @@ grounds carry ``item`` and ``item_hash``. A run without ``items:`` on a structur
 record falls back to the whole-statement decision, with ``items_note``. A run A that is
 CONFIRMED on at least one item launches B (``should_launch_b``). A suggested dependency
 (``add_dependency`` of a run CONFIRMED as a whole) is not decided per item (#182): the
-amend table decides, on the whole statement (``_amend_decides``, ``_read_by_items``).
+amend table decides, on the whole statement (``decide_amend``, ``_read_by_items``).
 
 A **stepped proof** (#127, phase 3c; the human's decisions D5 (B) and D8 (b) of 2026-12-02)
 has a ``steps.json`` in its pass folder, written by the verify workflow at the pass's
@@ -1519,11 +1519,12 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     dep_notes = []
     rec_a = _check_deps(rec_a, exists, dep_notes)
     rec_b = _check_deps(rec_b, exists, dep_notes)
+    if base:
+        base = tuple(_canon_chain(r, canon) for r in base)
     est_info = {}
     if established_of is not None:
         subj = (rec_a or {}).get("subject") or ""
-        chain = tuple(_canon_chain(r, canon) for r in base) if base else ()
-        cands = _all_inputs([rec_a, rec_b] + list(chain))
+        cands = _all_inputs([rec_a, rec_b] + list(base or ()))
         try:
             est_info = dict(established_of(cands, subj) or {})
         except Exception:        # noqa: BLE001 -- the registry read is best effort
@@ -1540,7 +1541,7 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     if est_info:
         res["established_inputs"] = [dict(est_info[k], input=k) for k in sorted(est_info)]
     res["anomalies"] = dep_notes + list(res.get("anomalies") or [])
-    if _amend_decides(res, rec_a, rec_b, primary):
+    if res.get("mode") == "amend":
         # #182: the amend table's outcome stands. Deciding it again per item, on entries that
         # carry no add_dependency, launched B blind on the unamended proof
         if any((x or {}).get("items") for x in (rec_a, rec_b)):
@@ -2036,8 +2037,6 @@ def attach_steps(res, info, path=""):
 
 def _decide_canon(rec_a, rec_b, established, primary, producer_role, kind_of, base,
                   base_notes, canon, links_of=None, exists=None, tags_of=None):
-    if base:
-        base = tuple(_canon_chain(r, canon) for r in base)
     subj = (rec_a or {}).get("subject") or ""
     established = normalise_modulo(established, subj, canon)
     if is_reword(rec_a):
@@ -2074,20 +2073,11 @@ def _amend_pair(rec_a, rec_b, primary=None):
 
 
 def _suggests(rec, primary=None):
-    """A readable CONFIRMED (on a primary) that suggests dependencies to add."""
+    """A readable CONFIRMED (on a primary) that suggests dependencies to add: the verdict as
+    written, so that a run whose items are weaker (``_read_by_items``) still goes to the
+    amend table, which reads it by them, and never to the blind one, which does not."""
     return bool(rec) and not rec["problems"] and bool(rec.get("add_dependency")) \
-        and effective(_read_by_items(rec)[0], primary)[0] == "CONFIRMED"
-
-
-def _amend_decides(res, rec_a, rec_b, primary=None):
-    """Whether ``res`` is the amend table's and stands as it is (#182): an amend run in the
-    pair, or a CONFIRMED run A with a dependency suggested. A structured run A that is not
-    CONFIRMED as a whole (#127: one item GAP) launched B for its other items, which stay
-    decided per item."""
-    if res.get("mode") != "amend":
-        return False
-    return is_amend(rec_a) or is_amend(rec_b) or \
-        effective(_read_by_items(rec_a)[0], primary)[0] == "CONFIRMED"
+        and effective(rec, primary)[0] == "CONFIRMED"
 
 
 def _read_by_items(rec):
@@ -2885,7 +2875,9 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
     | CONFIRMED + X | amend, CONFIRMED, amended_with X, modulo Y | ``confirmed-modulo`` on A's modulo, Y and X (propose proved-modulo); ``confirmed`` (proved) when every one is established |
     | CONFIRMED + X | amend, GAP | ``disagreement``: no status; file B's blocking step |
     | CONFIRMED + X | amend, DISPROVED | ``disproved``: no status; the counterexample goes to the human |
-    | CONFIRMED, no X | blind (not amend), CONFIRMED + add_dependency Z | ``new-pass-after-amendment``: no status; Z to the producer (``add-dependency`` item, as A's suggestion), then a new pass |
+    | CONFIRMED + X, an item weaker (W) | not yet run | W's own outcome (``single-negative``, ``disproved``, ``degraded``), X ignored; no B |
+    | CONFIRMED or GAP (#127: some items), no X | blind (not amend), CONFIRMED + add_dependency Z | ``new-pass-after-amendment``: no status, whole or per item; Z to the producer (``add-dependency`` item, as A's suggestion), A's GAP for repair, then a new pass |
+    | CONFIRMED + X | blind (not amend) | ``invalid-amend``: no status; X to the producer, then a new pass |
     | either PLAUSIBLE (or CONFIRMED off a primary) | | ``degraded`` |
     | no X, or B not amend, or amended_with != X, another pass / hash / statement / subject, a shared run id, or B suggesting further dependencies | | ``invalid-amend``: no status |
     """
@@ -2934,6 +2926,17 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
             return res
         # only reached for a CONFIRMED A (on a primary) that suggests dependencies
         deps = rec_a["add_dependency"]
+        if a != "CONFIRMED":
+            # an item of it is weaker: tabled on that word alone, and no B is launched (a
+            # blind B after a suggestion never counts)
+            own = _decide(dict(rec_a, add_dependency=[]), None, established, primary,
+                          producer_role, kind_of, tags_of=tags_of)
+            res.update({k: own[k] for k in ("outcome", "summary", "file_items",
+                                            "needs_human")}, add_dependency=[])
+            res["anomalies"].append("run %s suggests add_dependency %s on a verdict its items "
+                                    "make %s: ignored (a dependency is suggested only with "
+                                    "CONFIRMED)" % (rec_a.get("run") or "A", ", ".join(deps), a))
+            return res
         res["outcome"] = "awaiting-amendment"
         res["file_items"] = [{"run": rec_a.get("run") or "A", "kind": "add-dependency",
                               "text": ", ".join(deps)}]
@@ -2957,20 +2960,28 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
                           "re-run the PLAUSIBLE run on a primary model (%s)"
                           % ", ".join(_primaries(primary)))
         return res
-    if not is_amend(rec_a) and not is_amend(rec_b) and not rec_a.get("add_dependency") \
-            and rec_b.get("add_dependency") and a == "CONFIRMED" and b == "CONFIRMED":
+    gaps = [{"run": r.get("run"), "kind": "repair",
+             "text": r.get("blocking") or "see run %s's report" % (r.get("run") or "?")}
+            for r in recs if r["_eff"] == "GAP"]
+    if not is_amend(rec_a) and not is_amend(rec_b) and _suggests(given[1], primary) \
+            and not _suggests(given[0], primary):
         # 2026-11-20 review: the blind B (not A) suggests a dependency. Nothing to pair: A
         # reviewed the proof as it stands and B the same proof, so neither saw the amended
-        # one. The producer adds it (as A's suggestion is routed), then a new pass.
+        # one. The producer adds it (as A's suggestion is routed), then a new pass. The same
+        # after an A that is GAP on some items (#127): B says the proof leaves an input out,
+        # so no item gets a status from it; the GAP is repaired too.
         deps = rec_b["add_dependency"]
         res["outcome"] = "new-pass-after-amendment"
         res["add_dependency"] = list(deps)
         res["file_items"] = [{"run": rec_b.get("run") or "B", "kind": "add-dependency",
-                              "text": ", ".join(deps)}]
+                              "text": ", ".join(deps)}] + gaps
         res["summary"] = ("no status change: run B (not run A) is CONFIRMED and suggests "
                           "adding %s; the producer adds it to the proof and to depends_on, "
                           "and a new pass (a fresh blind A) is needed after the repair: "
                           "this pair has no amend run to count" % ", ".join(deps))
+        if gaps:
+            res["summary"] += "; run %s's GAP is filed for repair too" % ", ".join(
+                str(g["run"] or "?") for g in gaps)
         return res
     bad = _amend_problems(rec_a, rec_b)
     if not bad and a != "CONFIRMED":
@@ -2984,6 +2995,16 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
         res["anomalies"].extend(bad)
         res["summary"] = ("no status change: run B is not a valid amend run of run A's "
                           "suggestion")
+        if not is_amend(rec_a) and not is_amend(rec_b):
+            # a blind B landed after A's suggestion (a pass of before #182): the suggestion,
+            # and what either run found, still go to the producer
+            res["file_items"] = ([{"run": rec_a.get("run") or "A", "kind": "add-dependency",
+                                   "text": ", ".join(rec_a["add_dependency"])}]
+                                 if a == "CONFIRMED" else []) + gaps
+            res["summary"] = ("no status change: run B is a blind run on the proof without "
+                              "what run A suggested (%s), not an amend run: the producer adds "
+                              "it, and a new pass is needed after the repair"
+                              % ", ".join(rec_a["add_dependency"]))
         return res
     added = sorted(rec_a["add_dependency"])
     res["added_dependencies"] = added

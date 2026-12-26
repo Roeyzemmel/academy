@@ -137,7 +137,9 @@ only that item: its repair is filed from `file_items` (each names its `item`), a
 other items are proposed as decided. A suggested dependency is not decided per item (#182):
 once A, CONFIRMED as a whole, names an `add_dependency`, the amend table (section 1b)
 decides on the whole statement, each run read no stronger than its weakest item and modulo
-its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. A run without `items:` on a structured record:
+its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. An A whose
+whole verdict says CONFIRMED over a weaker item is tabled on that weaker word alone, its
+suggestion ignored (an anomaly), and launches no B. A run without `items:` on a structured record:
 the table decides on the whole statement and says so (`items_note`).
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
@@ -314,7 +316,8 @@ amendment is asked for.
   whose A suggested nothing, is `invalid-amend` (no status), with or without `items:`
   (section 1-items). A blind B (no amend mode,
   A suggested nothing) that is CONFIRMED with its own `add_dependency` is
-  `new-pass-after-amendment`: no status; file the `add-dependency` item to the producer as
+  `new-pass-after-amendment`: no status, and no item's status either when A was GAP on some
+  items and CONFIRMED on others (A's repair is filed too); file the `add-dependency` item to the producer as
   a repair (no marker: it files its own verify ticket), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
