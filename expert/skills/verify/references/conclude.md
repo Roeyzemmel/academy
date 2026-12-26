@@ -54,7 +54,8 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   with their statement_hash, so the workflow tables them instead of relaunching). Conclude
   another ticket's pass first, or, if it is dead (a
   stalled run, a changed statement), close it with
-  `py $E/reviews.py abandon <id> <pass> --reason "..."` and say so in the thread.
+  `py $E/reviews.py abandon <id> <pass> --reason "..."` and say so in the thread. A rerun
+  of the same ticket then opens a fresh pass, on the same day too (its name ends `-2`, #171).
 - **Report the falsifier on record** (a blind pass; section 1a uses it on a GAP verdict,
   and a counterexample on record stops B). The
   sources are the ones `researcher/workflows/prove.js` accepts (#117): a falsifier that
