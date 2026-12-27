@@ -503,10 +503,37 @@ _RE_ASKS_NEW = re.compile(
     r"|\bobjects/claim/<ID>|\b(?:by|with|via|through)\s+claims_new\b", re.M)
 #: "step 3 uses it as a claim without proof" is said of a step that exists: the verb of use
 #: nearest before "as a claim", with no other verb of asking after it, asks for nothing
-_RE_USED = re.compile(r"(?i)\b(?:us(?:es?|ed|ing)|cit(?:es?|ed|ing)|tak(?:es?|en|ing)|treat(?:s|ed|ing)?|"
-                      r"rel(?:y|ies|ied|ying)|assum(?:es?|ed|ing)|invok(?:es?|ed|ing)|quot(?:es?|ed|ing)|"
-                      r"read(?:s|ing)?|appears?|stands?|counts?)\b"
-                      r"(?:(?!\b(?:and|then|but)\b)[^.;:\n])*$")
+_RE_USED = re.compile(r"(?i)\b(?P<be>(?:is|are|was|were|be|been|being|gets?)\s+(?:\w+ly\s+|only\s+|there\s+)?)?"
+                      r"(?:(?P<part>used|using|cited|citing|taken|taking|treated|treating|assumed|assuming|invoked|"
+                      r"invoking|quoted|quoting|read|reading)|(?P<alone>rel(?:y|ies|ied|ying)|appears?|stands?|counts?)"
+                      r"|uses?|cites?|takes?|treats?|assumes?|invokes?|quotes?|reads)\b"
+                      r"(?P<rest>(?:(?!\b(?:and|then|but)\b)[^.;:\n])*)$")
+#: what may follow a verb and is not its object: adverbs, then nothing or a preposition
+_RE_NO_OBJECT = re.compile(r"(?i)^\s*(?:(?:\w+ly|only|also|twice|once|here|there|later|below|above|again|on|upon)\b\s*)*"
+                           r"(?:$|(?:in|at|for|by|from|to|within|throughout|without|with|during|before|after|under)\b)")
+_RE_RELATIVE = re.compile(r"(?i)\b(?:that|which|whom?|whose|what)\b")
+
+
+def _is_use(before):
+    """Whether "as a claim", with ``before`` ahead of it in its clause, says how a text uses
+    something ("step 3 uses it as a claim", "it is cited there as a claim"). In "State the lemma
+    that GEO-143 uses as a claim" the verb of use only says which lemma, and the claim is asked
+    for: the verb has no object of its own there, or stands in a relative clause without one."""
+    found = None
+    for m in re.finditer(r"\b\w", before):       # the nearest verb, not the first one
+        u = _RE_USED.match(before, m.start())
+        if u and not (found and u.start("rest") == found.start("rest")):    # "is cited" is one
+            found = u
+    if not found:
+        return False
+    if not _RE_NO_OBJECT.match(found.group("rest")):
+        return True
+    if _RE_RELATIVE.search(before[:found.start()]):
+        return False
+    return bool(found.group("alone") and not re.match(r"(?i)rel", found.group("alone"))
+                or found.group("be") and found.group("part"))
+
+
 #: ... unless the words before deny that very thing ("do not register it", "without a new
 #: claim"; a denial of something else, "the theorem not covered by X as a new claim", is none)
 _RE_DENIED = re.compile(
@@ -620,7 +647,7 @@ def asks_new_claim(*texts, parts=True):
             name = "as" if m.group("as") else 0
             before = re.split(r"[.;:\n]", t[:m.start(name)])[-1]
             after = re.split(r"[.;:\n]", t[m.end():])[0]
-            if m.group("as") and _RE_USED.search(before):
+            if m.group("as") and _is_use(before):
                 continue
             if not (_RE_DENIED.search(before) or _RE_MAYBE_BEFORE.search(before)
                     or _RE_MAYBE_AFTER.search(after) or _alternative(before, after)):
@@ -903,18 +930,33 @@ def _find_by_id(root, xid):
     return None
 
 
+def _thread_at(lines):
+    """The index of the ticket's own '## Thread' heading in ``lines``, or None: the **last**
+    one. The board writes the thread after every other section, and indents what an entry
+    continues with, so a heading that an ask or a result holds always stands before it."""
+    return next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == THREAD_HEADING), None)
+
+
+def before_thread(body):
+    """The body above the ticket's own '## Thread' section (all of it without one)."""
+    lines = body.replace("\r\n", "\n").split("\n")
+    i = _thread_at(lines)
+    return body if i is None else "\n".join(lines[:i]) + "\n"
+
+
 def thread_lines(body, raw=False):
-    """The entries of the body's '## Thread' section (the last section of a ticket).
+    """The entries of the body's '## Thread' section (the last section of a ticket;
+    :func:`_thread_at`: a thread written inside the ask is text of the ask).
 
     With ``raw`` the non-blank lines are returned as they are (continuation lines
     included); otherwise a list of ``(date, who, text)`` with continuation lines
     (indented two spaces) joined to their entry by a newline.
     """
     lines = body.replace("\r\n", "\n").split("\n")
-    try:
-        start = lines.index(THREAD_HEADING) + 1
-    except ValueError:
+    at = _thread_at(lines)
+    if at is None:
         return []
+    start = at + 1
     section = []
     for ln in lines[start:]:
         if ln.startswith("## "):
@@ -970,7 +1012,7 @@ def append_thread(body, who, text, date=None):
         base = body.rstrip("\n")
         return (base + "\n\n" if base else "") + THREAD_HEADING + "\n\n" + \
             "\n".join(entry) + "\n"
-    start = lines.index(THREAD_HEADING) + 1
+    start = _thread_at(lines) + 1
     end = len(lines)
     for j in range(start, len(lines)):
         if lines[j].startswith("## "):

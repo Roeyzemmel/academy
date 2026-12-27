@@ -271,7 +271,7 @@ def find_ruling(board, tid, workspace=None, ticket=None):
         return None
     if (insts.get(frm) or {}).get("role") != "expert":
         return None
-    head = body.split(ac.THREAD_HEADING)[0] if ac.THREAD_HEADING in body else body
+    head = ac.before_thread(body)
     text = " ".join(str(meta.get(k) or "") for k in ("title", "ask", "deliverable")) + "\n" + head
     if not RE_ABOUT_INPUTS.search(text):
         return None
@@ -480,7 +480,7 @@ def own_options(meta, body=None):
     out = _lettered((meta or {}).get("ask"))
     if out or not body:
         return out
-    head = body.split(ac.THREAD_HEADING)[0]
+    head = ac.before_thread(body)
     m = re.search(r"^## Ask[ \t]*\n(.*?)(?=^## |\Z)", head, re.M | re.S)
     return _lettered(m.group(1)) if m else {}
 
@@ -717,12 +717,81 @@ def _what(which, letter):
     return "(%s) the %s of both runs' modulo lists" % (letter or LETTER[which], which)
 
 
+#: the human's lines that say nothing about the answer: what :func:`record` and a move of the
+#: ticket write. Any other line of theirs after the answer is a note on it
+_RE_BOOKKEEPING = re.compile(
+    r"keeper follow-up: T-\d{4,}(?: to \S+)? \([^\n]*\)|status [a-z-]+ -> [a-z-]+"
+    r"|set result: Ruling \([^\n]*|set (?:waiting_on|packets|cowork|campaign|agenda|priority|budget): [^\n]*"
+    r"|renumbered \([^\n]*")
+
+
+def human_word(body):
+    """``(decision, note)`` of a ruling's thread, ``(date, text)`` each or None: the human's own
+    last ``human decision:`` line, and the first line with the human's authority after it that
+    is neither one nor bookkeeping. With a note the answer no longer stands by itself."""
+    decision = note = None
+    for d, w, t in ac.thread_lines(body):
+        if w == ac.HUMAN and t.startswith("human decision:"):
+            decision, note = (d, t), None
+        elif decision and not note and ac.is_human_speaker(w) and not _RE_BOOKKEEPING.fullmatch(t.strip()):
+            note = (d, t)
+    return decision, note
+
+
+def _on_the_pass(board, r, ws):
+    """The other decision tickets to the human on ruling ``r``'s pass, ``[(id, body)]``: they
+    name its folder, or are rulings on it."""
+    store, out = ac.as_store(board), []
+    named = set(store.search(r["pass"]))
+    for m in boardlib.list_tickets(board, include_terminal=True):
+        if m.get("kind") != "decision" or m.get("to") != ac.HUMAN or m.get("id") == r["id"]:
+            continue
+        refs = " ".join(str(x) for x in m.get("refs") or ())
+        if not (m["id"] in named or r["pass"] in refs
+                or m.get("parent") and r["pass"].endswith("-" + str(m["parent"]))):
+            continue
+        t = boardlib.get_ticket(board, m["id"])
+        text = "%s\n%s\n%s" % (m.get("ask") or "", refs, ac.before_thread(t[2]))
+        paths = {"reviews/%s/%s/%s" % p for p in RE_PASS_PATH.findall(text)}
+        if r["pass_dir"] in paths or (find_ruling(board, m["id"], ws, t) or {}).get("pass_dir") \
+                == r["pass_dir"]:
+            out.append((m["id"], t[2]))
+    return out
+
+
+def _withdrawn(board, r, body, which, ws):
+    """Why the answer ``which`` of ruling ``r`` is not the human's last word on its pass ('' when
+    it is): a note after it, its follow-up cancelled, or a later decision on another ticket."""
+    clear = "ask the human for a clear answer (a new `human decision:` line)"
+    decision, note = human_word(body)
+    if note:
+        return "the human wrote after the answer: \"%s\"; %s" % (_short(note[1]), clear)
+    fus = [m.group(1) for _d, w, t in ac.thread_lines(body) if w == ac.HUMAN
+           for m in [RE_FOLLOW_UP.match(t)] if m]
+    if fus and (boardlib.get_ticket(board, fus[-1])[1].get("status") == "cancelled"):
+        return "its follow-up %s was cancelled, so the answer was withdrawn; %s" % (fus[-1], clear)
+    for tid, other in _on_the_pass(board, r, ws):
+        d, n = human_word(other)
+        last = n or d
+        if not last or last[0] < decision[0]:
+            continue
+        m = RE_ANSWER_LINE.match(last[1])
+        if m and m.group(2) == which and which in ("union", "intersection"):
+            continue            # the same answer once more
+        return "%s holds %s on the same pass: \"%s\"; %s" % (
+            tid, "a later word of the human" if last[0] > decision[0] else
+            "another word of the human of the same day (which came last cannot be read)",
+            _short(last[1]), "name that ruling if it takes a list, else " + clear)
+    return ""
+
+
 def recorded(tid, workspace=None, board=None):
     """The human's recorded answer to ruling ``tid``: its :func:`find_ruling` dict with
     ``which`` (``union``, ``intersection`` or ``listed``) and ``modulo``, the list the answer
     takes. AcademyError says why there is none: no such ticket, no ruling of an Expert to the
     human, not answered by the human (their own thread line, as :func:`record` writes it),
-    the last answer is no list, or the settler's stop leaves no status. What the claim-keeper
+    the last answer is no list or no longer the human's last word on the pass
+    (:func:`_withdrawn`), or the settler's stop leaves no status. What the claim-keeper
     checks a change on a ruling against (``grounds.ruling``, registry ``core.tabled``)."""
     tid = str(tid or "").strip()
     if not re.match(r"^T-\d{4,}$", tid):
@@ -735,17 +804,19 @@ def recorded(tid, workspace=None, board=None):
     if r is None:
         raise ac.AcademyError("%s is no ruling: an Expert's decision ticket to the human on the "
                               "inputs of a pass with two CONFIRMED runs whose lists differ" % tid)
-    said = [t for _d, w, t in ac.thread_lines(body)
-            if w == ac.HUMAN and t.startswith("human decision:")]
+    said = human_word(body)[0]
     if meta.get("status") in ("rejected", "cancelled"):
         raise ac.AcademyError("%s is %s" % (tid, meta["status"]))
     if not said:
         raise ac.AcademyError("%s is not answered by the human yet" % tid)
-    m = RE_ANSWER_LINE.match(said[-1])
+    m = RE_ANSWER_LINE.match(said[1])
     which = m.group(2) if m else ""
     if which not in ("union", "intersection", "listed"):
         raise ac.AcademyError("the human's last answer on %s takes no modulo list: \"%s\""
-                              % (tid, _short(said[-1])))
+                              % (tid, _short(said[1])))
+    why = _withdrawn(board, r, body, which, ws)
+    if why:
+        raise ac.AcademyError("%s: %s" % (tid, why))
     if r["no_status"]:
         raise ac.AcademyError("%s: the dependency-settler stopped (%s): no list gives a status"
                               % (tid, _stops_text(r)))
@@ -948,6 +1019,14 @@ def _answered(body, letter, which):
                for _d, w, t in ac.thread_lines(body))
 
 
+def _last_word(body, letter, which):
+    """Whether the human's last word on the ruling is this answer: nothing to write again. An
+    answer repeated over another one, or after a note, is written."""
+    decision, note = human_word(body)
+    want = "human decision: (%s) %s" % (letter, which)
+    return bool(decision) and not note and (decision[1] == want or decision[1].startswith(want + " "))
+
+
 def _earlier(body):
     """The last human answer on the ruling, as ``<date> "<line>"``, or None."""
     # the human's own answer only: `human (via ...)` or `human/decisions` is bookkeeping
@@ -997,6 +1076,13 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
     which, letter, own = pick["which"], pick["letter"], pick["option"]
     cls = kind_of(which)
     status = meta.get("status")
+    text = "human decision: (%s) %s" % (letter, which)
+    if own:
+        text += " [the ticket's own (%s): %s]" % (letter, _short(own))
+    elif letter == "-":
+        text += " [not one of the ticket's own options]"
+    if str(comment).strip():
+        text += " -- " + " ".join(str(comment).split())
     fus = follow_ups(board, tid, body)
     answered = _answered(body, letter, which)
     # an earlier accept that differs: another list by letter, or an answer with no letter
@@ -1014,20 +1100,17 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
                 "or rejected); a delivered ruling is not answered again: file the follow-up "
                 "by hand, or ask the Expert for a new ruling" % (
                     tid, letter, which, ", ".join(gone) or "(none found)"))
-        f = _best(match)
+        f, (said, note) = _best(match), human_word(body)
+        if note and _answered("%s\n\n- %s human: %s\n" % (ac.THREAD_HEADING, said[0], said[1]),
+                              letter, which):
+            # the clear answer a note after the first one asks for (:func:`recorded`)
+            boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
         return {"ref": tid, "status": status, "choice": letter,
                 "follow_up": f[0] if f else None, "filed": False}
     if status not in ("open", "accepted", "in-progress"):
         raise ac.AcademyError("%s is %s: a finished ruling is not answered again" % (tid, status))
-    text = "human decision: (%s) %s" % (letter, which)
-    if own:
-        text += " [the ticket's own (%s): %s]" % (letter, _short(own))
-    elif letter == "-":
-        text += " [not one of the ticket's own options]"
-    if str(comment).strip():
-        text += " -- " + " ".join(str(comment).split())
     if which == "decline":
-        if not _answered(body, letter, which):
+        if not _last_word(body, letter, which):
             boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
         reason = " ".join(str(comment).split()) or "declined via /academy:decide"
         boardlib.transition_ticket(board, tid, "rejected" if status == "open" else "cancelled",
@@ -1050,7 +1133,7 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
             "answer stays done%s." % (
                 tid, _earlier(body) or "the keeper acted on the ruling", _acted(differing),
                 letter, which, advice))
-    if not answered:
+    if not _last_word(body, letter, which):
         boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
     filed, new, how, to = False, None, None, ""
     if match:

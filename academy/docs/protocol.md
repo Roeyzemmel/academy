@@ -346,7 +346,8 @@ heading.
 
 - `## Ask`, owned by the sender;
 - `## Result`, owned by the receiver;
-- `## Thread`, always last and append-only.
+- `## Thread`, always last and append-only. The last `## Thread` heading of the body is the
+  ticket's: one inside an ask or a result is text (on GitHub the thread is the marked comments).
 
 ### Thread format
 
@@ -815,8 +816,12 @@ The follow-up's grounds name the ruling (`ruling: T-NNNN`), and the claim-keeper
 applies it, after a disagreement and after a settler stop alike, only when the board holds it
 as the human's: the ticket is an Expert's decision ticket to the human on this claim and on
 the pass of these two runs, its last `human decision:` line is the human's own, and that line
-takes a list ((a), (b), or an option of the ticket that accepts one). The status is
-`proved-modulo` the ruled list. Without it neither list is taken, the union included. A ruling
+takes a list ((a), (b), or an option of the ticket that accepts one). It must still be the
+human's last word on the pass: a later `human decision:` wins, whatever it answers, on this
+ticket or on another decision ticket on the same pass (two different ones of one day on two
+tickets leave none). Any other line of theirs after the answer, or a cancelled follow-up, makes
+it unusable until they answer clearly (`/academy:decide` records the answer once more). The
+status is `proved-modulo` the ruled list. Without it neither list is taken, the union included. A ruling
 is on the pass it names: it does not carry through a later rewording of the statement.
 A ruling whose ask carries its own lettered options is read by them (#125): `record
 --choice <letter>` takes the ticket's own option, classified by keyword (re-run, accept,

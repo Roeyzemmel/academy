@@ -386,7 +386,8 @@ the discharge's rule) counts as if you had listed it, and is reported in
 `--no-registry` in a conclude. A citation you add so (its card is filed under a longer
 pinpoint, `bib:LMW16#§2.1` for "NEW pinpoint, §2.1 ...") goes into the grounds'
 `established`; the claim-keeper counts it only when a card of that key names the pinpoint
-first in its pinpoint field with verdict `match`. For any other, file the `cite` ticket.
+first in its pinpoint field with verdict `match` (a card of its proof, or of a remark after
+it, is not one). For any other, file the `cite` ticket.
 
 **The definition rule** (the human's ruling of 2026-11-20 on #103, replacing T-0148): a
 definition in a CONFIRMED run's modulo list **is an input**, giving `proved-modulo`,

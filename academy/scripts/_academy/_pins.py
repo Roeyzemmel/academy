@@ -93,14 +93,28 @@ def _labelled(text):
     return _WORDS.get(word, word), pin_key("x" + m.group(2).rstrip("."))[1:]
 
 
+#: what may stand before the pinpoint a card is of: nothing else ("Proof of", "Remark after")
+_RE_LEAD = re.compile(r"(?i)[\s(\[]*(?:new(?:\s+pinpoint)?|pinpoint|intro(?:duction)?)?[\s,:(]*")
+#: what follows it on a card of something beside it ("Lemma 6, proof", "Sect. 2 (before 2.1)",
+#: "Section 3, Remark 3.4"); "Lemma 3.1 (p. 4; proof pp. 4-5)" only says where its proof is
+_RE_BESIDE = re.compile(
+    r"(?i)(?:[\s,;:()]|v\d+\b|printed\b|(?:pp?\.\s*)[\d\u2013-]+)*(?:(?:the|its|first|last|final|following|"
+    r"preceding)\s+)*(?:proof\b(?!\s*(?:pp?\.|sec))|sketch\b|remarks?\b|after\b|before\b|paragraph\b|"
+    r"sentence\b|text\b|following\b|preceding\b|discussion\b|example\b|footnote\b)")
+
+
 def names_first(pin, field):
-    """Whether the first pinpoint a card's ``field`` names is ``pin``, whatever stands around
-    it and however its word is abbreviated (``Sect. 3.5 The developing map`` for ``Sect3.5``,
-    ``NEW pinpoint, \u00a72.1`` for ``Section 2.1``). Looser than :func:`card_at`: only for an
-    input that a person or a run says it checked against the card (``grounds.established``)."""
-    want = _labelled(pin)
+    """Whether a card whose ``field`` names more than a pinpoint is the card of ``pin``: its
+    first pinpoint is ``pin``, however the word is abbreviated (``Sect. 3.5 The developing map``
+    for ``Sect3.5``, ``NEW pinpoint, \u00a72.1`` for ``Section 2.1``), and the card is of that
+    result itself, not of its proof or of what stands beside it. Looser than :func:`card_at`:
+    only for an input that a person or a run says it checked against the card
+    (``grounds.established``)."""
+    field = str(field or "")
+    want, m = _labelled(pin), _RE_LABELLED.search(field)
     rest = _RE_LABELLED.sub("", str(pin or ""), count=1).strip(" .")
-    return bool(want) and not rest and want == _labelled(field)
+    return bool(want and m) and not rest and want == _labelled(field) \
+        and bool(_RE_LEAD.fullmatch(field[:m.start()])) and not _RE_BESIDE.match(field[m.end():])
 
 
 def card_at(pin, stem, field=""):
