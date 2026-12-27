@@ -19,7 +19,10 @@ forced with --kind. The bundle (format in render_packets.py) holds the object, i
 dependency closure (depends_on and modulo, transitively, up to --depth), the
 statements that rest on it or bear on it, the library cards and cached source for the
 bib keys involved, proof and experiment reviews, the board's report packets and, for
-an experiment, the result JSON. The explainer adds its prose as ``sections``.
+an experiment, the result JSON. For the page itself it adds each statement's ``proof``
+file, the ``number`` of a paper's statement in its last full build (``numbers_from``), and
+the ``style`` files the page follows. A statement reworded after its last review has the
+status ``proved (stale)``, as in the registry's views. The explainer adds its prose as ``sections``.
 
 Records are read straight from each home's registry directory (``registry.root`` of
 its ``.claude/academy.json``, else ``claims/`` or ``objects/``) with a lenient
@@ -30,6 +33,7 @@ attached. The script writes nothing except --out.
 """
 
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -608,7 +612,8 @@ def _add_graph(bundle, index, rid, depth):
             seen.add(b)
 
 
-def gather(subject, workspace, board=None, kind=None, depth=6, use_cli=False, index=None):
+def gather(subject, workspace, board=None, kind=None, depth=6, use_cli=False, index=None,
+           stale=None):
     """Build the bundle dict for ``subject``. Reads only."""
     index = index if index is not None else load_index(workspace)
     board = board or workspace.get("board")
@@ -699,10 +704,167 @@ def gather(subject, workspace, board=None, kind=None, depth=6, use_cli=False, in
                 macros.update(latex_macros(h.path))
     if macros:
         bundle["macros"] = macros
+    _for_the_page(bundle, index, workspace, rec)
+    mark_stale(bundle, index, stale or _run_stale)
     for s in bundle["statements"]:
         if "source" in s and s["source"] not in bundle["sources"]:
             bundle["sources"].append(s["source"])
     return bundle
+
+
+RE_AUX = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{([^{}]*)\}")
+
+
+#: a record named in prose: ``paper:defn:arithmetic``, ``s1:GEO-139``
+RE_NAMED = re.compile(r"\b([a-z][a-z0-9]*):[A-Za-z][A-Za-z0-9:._-]*")
+
+
+def paper_numbers(home):
+    """({label: number}, where they come from) of a paper home's last full build."""
+    path = os.path.join(home or "", ".build", "main.aux")
+    text = _read(path)
+    if not text:
+        return {}, ""
+    day = datetime.date.fromtimestamp(os.path.getmtime(path)).isoformat()
+    return dict(RE_AUX.findall(text)), "main.aux, built %s" % day
+
+
+def style_sources(workspace, home=None):
+    """The style files a page about ``home``'s subject follows, in reading order: the
+    general guide, then the paper's own file (the home's, else that of the Author homes
+    of the same domain: a notebook has none)."""
+    out = [os.path.join(PLUGIN, "references", "writing-style.md")]
+    own = os.path.join(home.path, ".claude", "rules", "style.md") if home and home.path else ""
+    papers = [own] if own and os.path.isfile(own) else [
+        os.path.join(h.path, ".claude", "rules", "style.md") for h in author_homes(workspace)
+        if h.path and (home is None or not home.domains or set(h.domains) & set(home.domains))]
+    return [p.replace("\\", "/") for p in out + papers if os.path.isfile(p)]
+
+
+def _for_the_page(bundle, index, workspace, rec=None):
+    """What the explainer needs to write a paper about the subject, not only its record:
+    each statement's proof file, the inputs the subject's proof declares, the records its
+    text or proof names, the numbers of the paper's statements (so they can be cited),
+    and the style sources."""
+    home = rec["home"] if rec else None
+    if rec and home.path:
+        proof = _read(os.path.join(home.path, str(rec["meta"].get("proof") or ""))) or ""
+        meta, _body = parse_record(proof)
+        have = {s["id"] for s in bundle["statements"]}
+        for d in _as_list(meta.get("dependencies")):
+            did = re.sub(r"#\S+$", "", _qualify(d, rec["ns"]))
+            if did in have or did.startswith("bib:"):
+                continue
+            have.add(did)
+            if index.get(did):
+                bundle["statements"].append(stmt(index[did], "dependency", 1))
+            else:
+                bundle["notes"].append("%s is named in the proof's dependencies but has no "
+                                       "record" % did)
+        spaces = {r["ns"] for r in index.values()}
+        for m in RE_NAMED.finditer(rec["body"] + "\n" + proof):
+            nid = m.group(0).rstrip(".:-")
+            if m.group(1) in spaces and nid in index and nid not in have:
+                have.add(nid)
+                s = stmt(index[nid], "named", 1)
+                if s.get("modulo"):             # not followed: named, with no status here
+                    s["open_inputs"] = s.pop("modulo")
+                bundle["statements"].append(s)
+    numbers = {}
+    for h in author_homes(workspace):
+        if home and home.domains and h.domains and not set(h.domains) & set(home.domains):
+            continue
+        if not h.path or not os.path.isdir(h.path):
+            bundle["notes"].append("the paper's home (%s) is not here: its statements, their "
+                                   "numbers and its style file were not read" % h.name)
+            continue
+        numbers[h.ns], said = paper_numbers(h.path)
+        if said:
+            bundle["numbers_from"] = said
+        else:
+            bundle["notes"].append("the paper (%s) has no full build here: the numbers of its "
+                                   "statements are not known" % h.name)
+    if not any(h.path and os.path.isdir(h.path) for h in expert_homes(workspace)):
+        bundle["notes"].append("the library is not here: no card and no review was read")
+    for s in bundle["statements"]:
+        r = index.get(s["id"])
+        ns, _, label = str(s["id"]).partition(":")
+        if r and r["meta"].get("proof") and r["home"].path:
+            path = os.path.join(r["home"].path, str(r["meta"]["proof"]))
+            if os.path.isfile(path):
+                s["proof"] = path.replace("\\", "/")
+                s["proof_file"] = str(r["meta"]["proof"])           # as the page shows it
+        if (numbers.get(ns) or {}).get(label):
+            s["number"] = numbers[ns][label]
+    bundle["style"] = style_sources(workspace, home)
+
+
+#: the statuses a later change of the statement puts in question
+POSITIVE = ("proved", "proved-modulo")
+
+
+def _run_stale(home):
+    return subprocess.run([sys.executable, os.path.join(HERE, "registry.py"), "stale", "--json"],
+                          cwd=home, capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", timeout=300)
+
+
+def _grades(rec):
+    """What else of a record a page shows as its standing: its items' statuses and its open
+    inputs, as the frontmatter has them."""
+    return json.dumps([rec["meta"].get(k) for k in ("items", "modulo", "open_inputs")],
+                      default=str, sort_keys=True)
+
+
+def mark_stale(bundle, index, run=_run_stale):
+    """A statement reworded after its last review is not plain ``proved``: the registry's own
+    comparison (``registry.py stale``) of each home, and its word, ``proved (stale)``. A home
+    whose statements could not be compared is named in the notes."""
+    homes = {}
+    for s in bundle["statements"]:
+        r = index.get(s["id"])
+        if r:
+            s["grades"] = _grades(r)            # for changed_since
+        if r and s.get("status") in POSITIVE and r["home"].path:
+            homes.setdefault(r["home"].path, set()).add(r["ns"])
+    stale = {}
+    for home, spaces in sorted(homes.items()):
+        try:
+            p = run(home)
+            items = json.loads(p.stdout)["items"] if p.returncode == 0 else None
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError):
+            items = None
+        if items is None:
+            bundle["notes"].append("whether a proved statement of %s was reworded after its review "
+                                   "could not be checked" % ", ".join(sorted(spaces)))
+            continue
+        stale.update({i["qid"]: i for i in items if i.get("kind") == "stale"})
+    for s in bundle["statements"] + [bundle["object"]]:
+        if s.get("id") in stale and s.get("status") in POSITIVE:
+            s["status"] += " (stale)"
+            s["reworded_since"] = stale[s["id"]].get("pass")
+            if isinstance(s.get("items"), dict):
+                s["items"] = {k: v + " (stale)" if v in POSITIVE else v
+                              for k, v in s["items"].items()}
+
+
+def changed_since(bundle, workspace, ids):
+    """[problem] for each record of ``ids`` whose status, statement, items or open inputs are
+    no longer the ones gathered: the page would show yesterday's word."""
+    index, out = load_index(workspace), []
+    for s in bundle.get("statements") or []:
+        rec = index.get(s.get("id")) if s.get("id") in ids else None
+        if not rec:
+            continue
+        was = str(s.get("status") or "").replace(" (stale)", "")
+        now = str(status_of(rec["meta"]) or "")
+        what = "is %s now, and was gathered as %s" % (now or "without a status", was) \
+            if now != was else "was reworded" if statement_of(rec) != s.get("statement") \
+            else "has other items or open inputs" if s.get("grades", _grades(rec)) != _grades(rec) \
+            else ""
+        if what:
+            out.append("%s %s: gather the bundle again" % (s["id"], what))
+    return out
 
 
 def _scientist(workspace):

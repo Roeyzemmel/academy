@@ -15,21 +15,36 @@ Scripts: `$S` as in `${CLAUDE_PLUGIN_ROOT}/references/scripts.md`. One subject p
    `board`.
 2. **Gather** (read-only): `py $S/gather_deep_dive.py "<subject>" [--kind K] --out
    <board>/.render/$ID.bundle.json`. If its `notes` say the subject was not found,
-   report that and stop.
+   report that and stop. Then `py $S/render_packets.py --deep-dive
+   <board>/.render/$ID.bundle.json --check`: exit 2 means that the bundle itself is refused
+   (a record or an open input with no status), before anything is written for it. No page can
+   repair that: report the refusals and stop, with no `explainer` run. The other `notes` (no
+   paper home, no build, no library) go into the last line for the human.
 3. **Explain.** Dispatch one `explainer` subagent with only: the bundle path, the
-   output path `<board>/deep-dives/$ID.json`, and the human's question if they asked one. It
-   writes only its prose there, `{"sections": [...]}`, plus a status for each citation
-   the page shows (`"statements"`, `bib:` ids only; the bundle names them in
-   `citations_needing_status`). The gathered bundle is not copied: a large one is over
-   the Read limit. It returns a short report. On a
+   output path `<board>/deep-dives/$ID.json`, the human's question or remarks if there are
+   any, and on a re-run the path of the page as it stands (`<board>/deep-dives/$ID.html`),
+   to keep what the human liked. It writes an interactive paper in the format of
+   `${CLAUDE_PLUGIN_ROOT}/references/deep-dive-page.md` and returns a short report. On a
    limit error or an empty result, stop and report (no relaunch).
 4. **Render.** `py $S/render_packets.py --deep-dive <board>/deep-dives/$ID.json --bundle
-   <board>/.render/$ID.bundle.json --out <board>/deep-dives/$ID.html` (the script lays
-   the sections over the gathered bundle). The script refuses (exit 2) a bundle with a
-   statement or a `[[ns:id]]` chip that carries no status; report any non-zero exit
-   as it is and do not publish.
-5. **Check** the explainer's report: if it names a statement presented above its
-   registry status, report that and do not publish.
+   <board>/.render/$ID.bundle.json --out <board>/deep-dives/$ID.html`. Exit 2 is a refusal:
+   a statement with no status, a forward reference, a missing figure (the reference lists
+   them all). `gather the bundle again` is not the writer's: repeat step 2 and render again.
+   Send the refusals, word for word, with any `note:` lines, to one more
+   `explainer` run on the same file. A second refusal is reported as it is; do not publish.
+5. **Look at the page**, before anyone else does.
+   - *In a browser*, when the machine has one (Chromium or Chrome, headless), at 1280 and
+     at 390 pixels: every figure is drawn (none has `data-error`; `--dump-dom` with
+     `--virtual-time-budget=20000` shows it),
+     says what its caption says at both ends of its controls, and nothing runs off the
+     side. Without a browser, say in the last line that the page was not looked at.
+   - *As its reader*: the idea comes before the machinery, each step has its picture, and
+     the argument can be followed without the record. A list of statuses is not a page.
+   - *Against the record*: no statement stands above its registry status, in its label or
+     in the prose; what the explainer reported as not reviewed is marked so.
+
+   A defect goes to the explainer as in step 4, within the same one repair. What is still
+   wrong after it is reported; a statement above its status is never published.
 6. **Publish** `<board>/deep-dives/$ID.html` with the `Artifact` tool, private. If
    `py $S/deep_dive_index.py get $ID` prints a URL, publish to that URL (read it
    first when this conversation has not published it), so a re-run updates the same

@@ -83,7 +83,8 @@ class PageContract(object):
                 self.assertTrue(attrs["src"].startswith("https://cdn.jsdelivr.net/npm/katex@"),
                                 attrs["src"])
             if tag == "link" and attrs.get("rel") == "stylesheet":
-                self.assertTrue(attrs["href"].startswith("https://fonts.googleapis.com/"))
+                self.assertTrue(attrs["href"].startswith("https://fonts.googleapis.com/")
+                                or attrs["href"] == rp.KATEX_CSS, attrs["href"])
             if tag == "img":
                 self.assertTrue(attrs.get("src", "").startswith("data:"))
         self.assertIn("katex.min.js", page)
@@ -345,8 +346,10 @@ class TestDeepDive(unittest.TestCase, PageContract):
         self.assertEqual(gathered["subject"], merged["subject"])
         self.assertIn("In words", rp.render_deep_dive(merged))
         whole = dict(gathered, sections=secs)               # the old form still renders
-        self.assertIs(whole, rp.merge_sections(whole, gp))
         self.assertIs(whole, rp.merge_sections(whole, None))
+        # with a gathered bundle, its statuses are the ones shown (#186), whoever wrote them
+        whole["statements"] = [dict(s, status="proved") for s in gathered["statements"]]
+        self.assertEqual(gathered["statements"], rp.merge_sections(whole, gp)["statements"])
 
     def test_the_explainer_may_give_a_citation_its_status_and_nothing_else(self):
         # 2026-11-13: a claim resting on cited theorems could not render with a

@@ -11,15 +11,22 @@ Usage:
         Render a deep-dive bundle (from gather_deep_dive.py, plus the explainer's
         prose ``sections``) through academy/templates/deep-dive/<kind>.html
         (default out: <board>/deep-dives/<slug of the subject>.html).
-        Refused (exit 2, nothing written) when a statement has no status or a
-        [[ns:id]] chip names an id the bundle gives no status (check_deep_dive).
+        Refused (exit 2, nothing written) when a statement has no status, a
+        [[ns:id]] chip names an id the bundle gives no status, or a page in the paper
+        form has a forward reference, a figure promised and not drawn, ...
+        (check_deep_dive; the paper form is references/deep-dive-page.md, its code
+        deep_dive_page.py). ``note:`` lines on stderr are for the writer; they refuse nothing.
+        A page in the paper form needs ``--bundle GATHERED.json``, and is refused when the
+        registry has changed since that was gathered. ``--check`` writes nothing: on a
+        gathered bundle it says what would be refused whatever the explainer writes.
 
 The pages follow the artifact page contract: no <html>/<head>/<body> of their own
 (the publish skeleton adds them), a <title> first, colour tokens on :root with the
 dark palette under prefers-color-scheme and [data-theme], a body background, a 16px
 gutter and no horizontal page scroll. Mathematics in $...$ / $$...$$ is typeset by
 KaTeX from cdn.jsdelivr.net/npm in MathML output mode, so no KaTeX stylesheet is
-needed (external stylesheets are only allowed from Google Fonts).
+needed. A deep-dive page asks for that stylesheet (KATEX_CSS) and sets its mathematics in
+HTML when it came, since Chromium's MathML draws no blackboard bold and no long overline.
 
 Markdown is rendered by a small stdlib converter (headings, lists, paragraphs,
 quotes, fenced code, simple tables, **bold**, *em*, `code`, links). In prose,
@@ -32,7 +39,9 @@ Bundle format (all keys optional except ``subject``)::
      "subject": "paper:lem:x", "title": "...", "generated": "YYYY-MM-DD",
      "object": {"id", "title", "status", "kind", "statement", "where", ...},
      "statements": [{"id", "title", "status", "statement", "where", "role", "depth"}],
-     "sections": [{"heading": "...", "markdown": "..."}],      # the explainer's prose
+     "sections": [{"heading": "...", "blocks": [...]}],        # the explainer's page
+                 (or the older form {"heading", "markdown"}: prose with no numbering)
+     "title", "lead", "hero", "glossary", "references", "provenance":  # the page's own
      "cards": [{"key", "pinpoint", "path", "text"}],
      "reviews": [{"path", "text"}],
      "reports": [{"packet", "title", "state", "status_proposed", "path", "text"}],
@@ -54,11 +63,14 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
 import academy_common as ac  # noqa: E402
+import deep_dive_page as ddp  # noqa: E402
 
 TEMPLATE_DIR = os.path.join(PLUGIN, "templates", "deep-dive")
 DEEP_DIVE_KINDS = ("concept", "claim", "paper", "experiment", "direction")
 KATEX_VERSION = "0.16.11"
 KATEX_BASE = "https://cdn.jsdelivr.net/npm/katex@%s/dist" % KATEX_VERSION
+#: the stylesheet the published page of 2026-12-26 (#186) loaded, same host and version
+KATEX_CSS = "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css"
 
 # ----------------------------------------------------------------------------
 # Status vocabulary for badges
@@ -112,6 +124,8 @@ class Ctx(object):
         self.statuses = dict(statuses or {})
         self.anchors = set(anchors or ())
         self.titles = dict(titles or {})
+        self.page = None                    # a deep_dive_page.Page: its [[#key]] references
+        self.heading = 0                    # the one level of every heading in a text
 
 
 RE_MATH = re.compile(r"\$\$.+?\$\$|(?<![\\$])\$(?!\s)[^$\n]+?(?<![\s\\])\$", re.S)
@@ -140,6 +154,8 @@ def inline(text, ctx=None):
         return "\x00%d\x00" % (len(stash) - 1)
 
     text = RE_CODE.sub(lambda m: keep('<code>%s</code>' % html.escape(m.group(1))), text)
+    if ctx.page:
+        text = ctx.page.expand(text, keep, lambda t: inline(t, ctx))
     text = RE_CHIP.sub(lambda m: keep(chip(m.group(1), ctx)), text)
     text = RE_MATH.sub(lambda m: keep(html.escape(m.group(0), quote=False)), text)
     text = html.escape(text, quote=False)
@@ -187,7 +203,7 @@ def markdown(text, ctx=None, base_level=3):
             continue
         m = RE_HEAD.match(ln)
         if m:
-            lvl = min(6, base_level + len(m.group(1)) - 1)
+            lvl = ctx.heading or min(6, base_level + len(m.group(1)) - 1)
             out.append("<h%d>%s</h%d>" % (lvl, inline(m.group(2).strip(), ctx), lvl))
             i += 1
             continue
@@ -277,6 +293,8 @@ CSS = r"""
   --st-proved: #18202b; --st-modulo: #475669; --st-sketch: #1f56c4;
   --st-conj: #b3261e; --st-supported: #23784a; --st-open: #69727f;
   --st-refuted: #74399a; --st-cited: #255d80; --st-unknown: #9a5b00; --st-other: #5b6676;
+  --fig-1: #c2410c; --fig-2: #1d5fd1; --fig-3: #23784a;
+  --fig-a: #e9ecf3; --fig-b: #c9cfdc; --fig-c: #a9b2c4;
   --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --serif: "Source Serif 4", "Cambria", Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -290,6 +308,8 @@ CSS = r"""
     --st-proved: #e5e9ef; --st-modulo: #b3c0d0; --st-sketch: #8db2ff;
     --st-conj: #ff8f85; --st-supported: #7fd3a1; --st-open: #a3abb7;
     --st-refuted: #cfa6ec; --st-cited: #86b8d6; --st-unknown: #e4b35a; --st-other: #9aa5b4;
+    --fig-1: #ff8f52; --fig-2: #6ea8ff; --fig-3: #7fd3a1;
+    --fig-a: #232c3a; --fig-b: #3a475b; --fig-c: #556379;
   }
 }
 :root[data-theme="dark"] {
@@ -300,6 +320,8 @@ CSS = r"""
   --st-proved: #e5e9ef; --st-modulo: #b3c0d0; --st-sketch: #8db2ff;
   --st-conj: #ff8f85; --st-supported: #7fd3a1; --st-open: #a3abb7;
   --st-refuted: #cfa6ec; --st-cited: #86b8d6; --st-unknown: #e4b35a; --st-other: #9aa5b4;
+  --fig-1: #ff8f52; --fig-2: #6ea8ff; --fig-3: #7fd3a1;
+  --fig-a: #232c3a; --fig-b: #3a475b; --fig-c: #556379;
 }
 * { box-sizing: border-box; }
 .page, .group, .packet, .decisions, .decision, .stmts, .stmt, .subject, .dd-section, .card,
@@ -415,7 +437,26 @@ details.more[open] > summary { margin-bottom: 8px; }
 """
 
 
-def katex_block(macros=None):
+#: with KATEX_CSS in force (probed, not assumed) use KaTeX's HTML; a comma or a full stop
+#: moves into the last box of its formula, so no line begins with it
+KATEX_HTML_JS = (
+    '    var probe = document.createElement("span");\n'
+    '    probe.className = "katex-mathml"; probe.textContent = "x";\n'
+    '    var box = document.createElement("span"); box.className = "katex"; box.appendChild(probe);\n'
+    '    document.body.appendChild(box);\n'
+    '    if (getComputedStyle(probe).position === "absolute") opts.output = "htmlAndMathml";\n'
+    '    document.body.removeChild(box);\n')
+KATEX_JOIN_JS = (
+    '    Array.prototype.forEach.call(el.querySelectorAll(".katex"), function (k) {\n'
+    '      var n = k.parentNode.nextSibling, b = k.querySelectorAll(".base"), m, s;\n'
+    '      m = b.length && n && n.nodeType === 3 && /^[,.;:?!)]+/.exec(n.data);\n'
+    '      if (!m || k.parentNode.className === "katex-display") return;\n'
+    '      s = document.createElement("span"); s.className = "punct"; s.textContent = m[0];\n'
+    '      b[b.length - 1].appendChild(s); n.data = n.data.slice(m[0].length);\n'
+    '    });\n')
+
+
+def katex_block(macros=None, css=False):
     opts = {
         "delimiters": [{"left": "$$", "right": "$$", "display": True},
                        {"left": "$", "right": "$", "display": False},
@@ -424,20 +465,31 @@ def katex_block(macros=None):
         "output": "mathml", "throwOnError": False, "ignoredClasses": ["nomath"],
         "macros": dict(macros or {}),
     }
+    if css:
+        opts["maxSize"] = 20                # em: no \\rule over the page
     return (
+        ('<link rel="stylesheet" href="%s">\n' % KATEX_CSS if css else "") +
         '<script defer src="%s/katex.min.js"></script>\n'
         '<script defer src="%s/contrib/auto-render.min.js"></script>\n'
         '<script>(function () {\n'
         '  var done = false;\n'
+        '  window.__typeset = function (el) {\n'
+        '    if (!window.renderMathInElement) return;\n'
+        '    var opts = %s;\n'
+        '%s'
+        '    try { renderMathInElement(el, opts); }\n'
+        '    catch (e) { window.__katexError = String(e); }\n'
+        '%s'
+        '  };\n'
         '  function typeset() {\n'
         '    if (done || !window.renderMathInElement) return;\n'
         '    done = true;\n'
-        '    try { renderMathInElement(document.body, %s); }\n'
-        '    catch (e) { window.__katexError = String(e); }\n'
+        '    window.__typeset(document.body);\n'
         '  }\n'
         '  document.addEventListener("DOMContentLoaded", typeset);\n'
         '  window.addEventListener("load", typeset);\n'
-        '})();</script>' % (KATEX_BASE, KATEX_BASE, json.dumps(opts))
+        '})();</script>' % (KATEX_BASE, KATEX_BASE, ddp.script_json(opts),
+                           KATEX_HTML_JS if css else "", KATEX_JOIN_JS if css else "")
     )
 
 
@@ -449,9 +501,9 @@ PREAMBLE = ('<!doctype html>\n<meta charset="utf-8">\n'
             'viewport-fit=cover">\n')
 
 
-def head(title, macros=None):
-    return "%s<title>%s</title>\n%s\n<style>%s</style>\n%s\n" % (
-        PREAMBLE, html.escape(title), FONTS, CSS, katex_block(macros))
+def head(title, macros=None, css=""):
+    return "%s<title>%s</title>\n%s\n<style>%s%s</style>\n%s\n" % (
+        PREAMBLE, html.escape(title), FONTS, CSS, css, katex_block(macros, bool(css)))
 
 
 def legend_html(open_=False):
@@ -801,6 +853,7 @@ ROLE_HEADINGS = {
     "cites": "Our statements citing it",
     "bears_on_subject": "Statements that bear on it",
     "definition": "Definitions",
+    "named": "Named in the record or in its proof",
 }
 
 
@@ -826,10 +879,11 @@ def statement_html(s, ctx):
     return "".join(parts)
 
 
-def _section(heading, inner, cls="dd-section"):
+def _section(heading, inner, cls="dd-section", level=2):
     if not inner:
         return ""
-    return '<section class="%s"><h2>%s</h2>%s</section>' % (cls, html.escape(heading), inner)
+    return '<section class="%s"><h%d>%s</h%d>%s</section>' % (cls, level, html.escape(heading),
+                                                              level, inner)
 
 
 def _text_block(items, ctx, kind):
@@ -878,6 +932,8 @@ def deep_dive_blocks(bundle):
     ctx = Ctx(statuses, titles=titles)
     title = str(bundle.get("title") or obj.get("title") or subject)
     kind = str(bundle.get("kind") or "claim")
+    if ddp.is_page(bundle):
+        ctx.heading = 5                     # the records' texts stand deep in the provenance
     blocks = {
         "title": html.escape(title),
         "title_inline": inline(title, ctx),
@@ -912,18 +968,44 @@ def deep_dive_blocks(bundle):
     blocks["notes"] = ('<div class="prose"><ul>%s</ul></div>' % "".join(
         "<li>%s</li>" % inline(str(n), ctx) for n in notes)) if notes else ""
     blocks["_roles"] = sorted(by_role)
+    if ddp.is_page(bundle):
+        _paper_blocks(blocks, bundle, kind, statuses, titles, ctx)
     return blocks
+
+
+def _paper_blocks(blocks, bundle, kind, statuses, titles, ctx):
+    """The values of the paper form (templates/deep-dive/page.html)."""
+    def asset(name):
+        return _read(os.path.join(TEMPLATE_DIR, name))
+
+    page = ddp.Page(dict(bundle, kind=kind), statuses, titles)
+    pctx = Ctx(statuses, titles=titles)
+    pctx.page, pctx.heading = page, 3
+    blocks["head"] = head(str(bundle.get("title") or blocks["subject_id"]), bundle.get("macros"),
+                          asset("page.css"))
+    blocks.update(page.blocks(lambda t: inline(t, pctx), lambda t: markdown(t, pctx, 3),
+                              asset("figure.js")))
+    blocks["script"] = '<div id="tip" role="tooltip" hidden></div>\n%s\n<script>%s</script>' % (
+        blocks["script"], asset("page.js"))
+    # the paper states the subject itself; its record, verbatim, is provenance
+    blocks["record_subject"] = blocks.pop("subject")
+    # a claim's inputs bring the cards of a dozen sources: show those the page cites
+    cards = list(bundle.get("cards") or [])
+    left = [c for c in cards if kind != "paper" and not page.cites(c.get("key"))]
+    blocks["cards"] = _text_block([c for c in cards if c not in left], ctx, "card") + (
+        "<p>Gathered and not cited here: %s.</p>" % html.escape(", ".join(
+            sorted({str(c.get("key")) for c in left}))) if left else "")
 
 
 RE_PLACEHOLDER = re.compile(r"\{\{\s*([a-z_]+)(?::([a-z_]+))?(?:\|([^}]*))?\s*\}\}")
 
 
-def fill_template(template, blocks):
+def fill_template(template, blocks, level=2):
     """Substitute ``{{name}}``, ``{{name|Heading}}`` and ``{{statements:role|Heading}}``.
 
     With a heading, a non-empty value is wrapped in a titled <section> and an empty
     one disappears. ``{{statements:rest|Heading}}`` collects every role the template
-    did not name explicitly.
+    did not name explicitly. ``level`` is the level of those headings.
     """
     named = set(m.group(2) for m in RE_PLACEHOLDER.finditer(template)
                 if m.group(1) == "statements" and m.group(2) and m.group(2) != "rest")
@@ -937,14 +1019,15 @@ def fill_template(template, blocks):
                     if role not in named:
                         parts.append(_section(ROLE_HEADINGS.get(role, role.replace("_", " ")
                                                                 .capitalize()),
-                                              blocks.get("statements:" + role, "")))
+                                              blocks.get("statements:" + role, ""),
+                                              level=level))
                 return "".join(parts)
             val = blocks.get("statements:%s" % arg, "")
             heading = heading or ROLE_HEADINGS.get(arg, arg)
         else:
             val = blocks.get(name, "")
         if heading is not None and heading != "":
-            return _section(heading, val)
+            return _section(heading, val, level=3 if name == "notes" and level > 3 else level)
         return val
 
     return RE_PLACEHOLDER.sub(sub, template)
@@ -964,43 +1047,62 @@ def _strings(value):
 
 
 def merge_sections(written, gathered_path=None):
-    """The bundle to render: the explainer's file ``written`` as it is when it holds the
-    whole bundle, else the gathered bundle at ``gathered_path`` with the explainer's
-    ``sections`` (and nothing else of ``written``) laid over it.
+    """The bundle to render: the gathered bundle at ``gathered_path`` with the explainer's
+    page (and nothing else of ``written``) laid over it; ``written`` as it is when no
+    gathered bundle is given (the older form, a file holding the whole bundle).
 
     The explainer used to write the gathered bundle back with its sections added; a
     bundle of a large statement is over the Read tool's limit (266 KB, 26k tokens: 3
     failures 2026-11-07), and copying it out by hand could change it. It now writes
-    only ``{"sections": [...]}``, and where it cites sources, ``"statements"``: the status
-    of each citation it shows (``{"id": "bib:KEY#Thm2.1", "status": "cited (card verified,
-    match)", "title": ...}``), read from the bundle's cards. Those are added only for
-    ``bib:`` ids the gathered bundle has no status for: a registry statement's status
-    comes from the registry alone, so an entry for any other id, or for an id the bundle
-    already gives a status, is refused."""
+    only its page: ``sections``, ``deep_dive_page.PAGE_KEYS`` and ``macros`` (the gathered
+    macros win: the paper's notation). Statuses are never the writer's (#186): a
+    ``subject``, an ``object`` or a registry statement of the file is not read. With
+    ``"statements"`` it names the citations it shows (``{"id": "bib:KEY#Thm2.1", "title":
+    ...}``, for ``bib:`` ids the bundle gives no status); the status is what the bundle's
+    card says (``deep_dive_page.cite_status``). A ``status`` in the entry can only lower
+    that; one that is no citation status, or an entry for any other id, is refused."""
     if not isinstance(written, dict):
         raise ac.AcademyError("the deep-dive file must hold a JSON object")
-    if not gathered_path or written.get("subject"):
+    if not isinstance(written.get("sections") or [], list):
+        raise ac.AcademyError("sections must be a list")
+    if not gathered_path:
         return written
     with open(gathered_path, "r", encoding="utf-8") as fh:
         gathered = json.load(fh)
     if not isinstance(gathered, dict):
         raise ac.AcademyError("%s is not a gathered bundle" % gathered_path)
     out = dict(gathered, sections=written.get("sections") or [])
+    out.update((k, written[k]) for k in ddp.PAGE_KEYS if written.get(k))
+    if written.get("macros"):
+        if not isinstance(written["macros"], dict):
+            raise ac.AcademyError("macros must be an object: {\"\\\\name\": \"its TeX\"}")
+        out["macros"] = dict(written["macros"], **(gathered.get("macros") or {}))
     extra = written.get("statements") or []
+    if not isinstance(extra, list):
+        raise ac.AcademyError("statements must be a list of {\"id\": \"bib:KEY#Thm2.1\", ...}")
     if extra:
         have = {str(s.get("id")) for s in (gathered.get("statements") or []) if s.get("status")}
         stmts, bad = list(gathered.get("statements") or []), []
         for s in extra:
             sid = str((s or {}).get("id") or "") if isinstance(s, dict) else ""
-            if not sid.startswith("bib:") or sid in have or not s.get("status"):
+            if written.get("subject") and (not sid.startswith("bib:") or sid in have):
+                continue                    # a whole bundle written back: the gathered one wins
+            if not sid.startswith("bib:") or sid in have or not s.get("status") \
+                    or not ddp.RE_CITED.match(str(s["status"])):
                 bad.append(sid or "(no id)")
                 continue
+            read = ddp.cite_status(sid, gathered.get("cards"))
+            status = str(s["status"])
+            if ddp.cite_rank(status) > ddp.cite_rank(read):
+                status = read
             stmts = [x for x in stmts if str(x.get("id")) != sid]
-            stmts.append(dict(s, role=s.get("role") or "input"))
+            stmts.append({"id": sid, "title": str(s.get("title") or sid), "status": status,
+                          "role": "input"})
         if bad:
             raise ac.AcademyError(
-                "the deep-dive file may add a status only for a citation (a bib: id with a "
-                "status) the gathered bundle gives none; refused: %s" % ", ".join(bad))
+                "the deep-dive file may name only citations (a bib: id with a status such as "
+                "\"cited (card verified, match)\") the gathered bundle gives no status; "
+                "refused: %s" % ", ".join(bad))
         out["statements"] = stmts
     return out
 
@@ -1038,7 +1140,12 @@ def check_deep_dive(bundle, kind=None):
     if obj and not obj.get("status") and kind != "paper" \
             and str(obj.get("id")) not in statuses:
         probs.append("the subject %s has no status" % (obj.get("id") or "(no id)"))
-    scanned = [bundle.get("sections"), bundle.get("notes"), bundle.get("cards"),
+    if not isinstance(bundle.get("sections") or [], list):
+        return ["sections must be a list"]
+    paper = ddp.is_page(bundle)             # its own references are checked by Page
+    if not paper and not all(isinstance(s, dict) for s in bundle.get("sections") or []):
+        return ["each section must be an object with a heading and markdown, or blocks"]
+    scanned = [None if paper else bundle.get("sections"), bundle.get("notes"), bundle.get("cards"),
                bundle.get("reviews"), bundle.get("reports"),
                [{k: v for k, v in s.items() if k in ("title", "statement")}
                 for s in stmts + ([obj] if obj else [])]]
@@ -1051,16 +1158,41 @@ def check_deep_dive(bundle, kind=None):
         if not statuses.get(ref):
             probs.append("[[%s]] is shown without a status (add it to the bundle's "
                          "statements with its registry status)" % ref)
+    if paper:
+        probs += ddp.malformed(bundle) or ddp.Page(dict(bundle, kind=kind), statuses).problems()
     return probs
+
+
+def deep_dive_notes(bundle):
+    """What the writer should look at again (deep_dive_page.Page.notes); refuses nothing."""
+    if not ddp.is_page(bundle) or ddp.malformed(bundle):
+        return []
+    stmts = list(bundle.get("statements") or []) + [bundle.get("object") or {}]
+    return ddp.Page(bundle, {str(s.get("id")): s.get("status") for s in stmts}).notes()
 
 
 def render_deep_dive(bundle, kind=None, template_dir=TEMPLATE_DIR):
     kind = kind or bundle.get("kind") or "claim"
     if kind not in DEEP_DIVE_KINDS:
         raise ac.AcademyError("deep-dive kind must be one of %s" % ", ".join(DEEP_DIVE_KINDS))
-    tpath = os.path.join(template_dir, "%s.html" % kind)
-    template = _read(tpath)
-    return fill_template(template, deep_dive_blocks(dict(bundle, kind=kind)))
+    paper = ddp.is_page(bundle)
+    template = _read(os.path.join(template_dir, "%s.html" % ("page" if paper else kind)))
+    return fill_template(template, deep_dive_blocks(dict(bundle, kind=kind)), 4 if paper else 2)
+
+
+def _page_source_problems(bundle, args, ws):
+    """A page in the paper form takes its statuses from a gathered bundle, and from one that
+    still says what the registry says."""
+    if not args.bundle:
+        return ["a page in the paper form needs --bundle, the gathered bundle: its statuses "
+                "come from there"]
+    if not ws:
+        sys.stderr.write("note: no workspace.json: the bundle's statuses were not compared with "
+                         "the registry's of today\n")
+        return []
+    import gather_deep_dive as gd
+    ids = ddp.Page(bundle, {}).record_ids() | {str((bundle.get("object") or {}).get("id"))}
+    return gd.changed_since(bundle, ws, ids)
 
 
 def deep_dive_slug(subject):
@@ -1079,7 +1211,10 @@ def main(argv=None):
     ap.add_argument("--deep-dive", metavar="BUNDLE", help="render a deep-dive bundle JSON")
     ap.add_argument("--bundle", metavar="GATHERED",
                     help="with --deep-dive: the gathered bundle the file's sections "
-                         "belong to, when the file holds only {\"sections\": [...]}")
+                         "belong to, when the file holds only the explainer's page")
+    ap.add_argument("--check", action="store_true",
+                    help="with --deep-dive: only say what would be refused (exit 2), write "
+                         "nothing; on a gathered bundle, before anything is written for it")
     ap.add_argument("--kind", choices=DEEP_DIVE_KINDS)
     ap.add_argument("--templates", default=TEMPLATE_DIR)
     ap.add_argument("--interactive", action="store_true",
@@ -1099,14 +1234,24 @@ def main(argv=None):
             pass
         board = os.path.abspath(a.board) if a.board else (ws or {}).get("board")
         if a.deep_dive:
-            with open(a.deep_dive, "r", encoding="utf-8") as fh:
-                bundle = json.load(fh)
-            bundle = merge_sections(bundle, a.bundle)
-            problems = check_deep_dive(bundle, a.kind)
+            try:
+                with open(a.deep_dive, "r", encoding="utf-8") as fh:
+                    written = json.load(fh)
+                bundle = merge_sections(written, a.bundle)
+                problems = check_deep_dive(bundle, a.kind)
+            except (ac.AcademyError, ValueError) as e:
+                bundle, problems = {}, ["%s: %s" % (a.deep_dive, e)]
+            if not problems and ddp.is_page(bundle):
+                problems = _page_source_problems(bundle, a, ws)
+            if a.check and not problems:
+                print("nothing to refuse")
+                return 0
             if problems:
-                sys.stderr.write("render_packets: refused, the deep-dive would show "
-                                 "statements without a status:\n- %s\n"
-                                 % "\n- ".join(problems))
+                sys.stderr.write("render_packets: refused, the deep-dive page is not fit to "
+                                 "publish:\n- %s\n" % "\n- ".join(problems))
+            for note in deep_dive_notes(bundle):
+                sys.stderr.write("note: %s\n" % note)
+            if problems:
                 return 2
             page = render_deep_dive(bundle, a.kind, a.templates)
             out = a.out

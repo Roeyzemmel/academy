@@ -55,9 +55,11 @@ to its ticket's thread. From a shell, the same is:
 
 `/academy:deep-dive <subject>` takes `nb:BOUND-2`, `paper:lem:...`, `lab:<name>`,
 `bib:MS91` (or `MS91`), `concept:<term>` or a direction id. A script gathers the input
-(`gather_deep_dive.py`), the read-only explainer writes the prose, and
-`render_packets.py --deep-dive` renders it. The renderer refuses a page on which any
-statement lacks a status. A copy stays at `$ACADEMY_BOARD/deep-dives/`, and a
+(`gather_deep_dive.py`), the read-only explainer writes an interactive paper (main result
+first, an idea and a figure before each step, statuses as small marks, provenance folded at
+the end; `references/deep-dive-page.md`), and `render_packets.py --deep-dive` renders it.
+The renderer refuses a page on which any statement lacks a status, or uses what comes
+later. A copy stays at `$ACADEMY_BOARD/deep-dives/`, and a
 re-run updates the same page. Known gap (2026-09-28): a claim whose dependencies include
 a notebook's definition object is refused, because definitions carry no status; see
 `board/human/SUMMARY.md`.
