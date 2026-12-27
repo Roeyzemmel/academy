@@ -687,8 +687,7 @@ class TicketTests(TempDir):
                 ("Repair GEO-33", ["s1:GEO-3", "s1:GEO-9"], ""),                                  # no prefix match
                 ("Write OPEN-28 Note 5 up as a claim", ["s1:OPEN-28"], "Register it and prove it"),   # T-1200
                 ("A corollary", ["s1:GEO-3"], "Register the corollary and prove it"),
-                ("A corollary", ["s1:GEO-3"], "Prove it as a new s1 claim"),
-                ("Prove GEO-3", ["bib:LMW16", "s1:GEO-3"], "")):
+                ("A corollary", ["s1:GEO-3"], "Prove it as a new s1 claim")):
             s = self.subject(title, refs, ask)
             self.assertEqual(s["mode"], "ambiguous", title)
             self.assertIn("put it first in refs", s["why"])
@@ -750,6 +749,63 @@ class TicketTests(TempDir):
         for title in ("Repair s1:GEO-143", "Repair GEO-143 item C2"):
             self.assertEqual(self.subject(title, refs), {"mode": "claim", "claim": "s1:GEO-143#C2"}, title)
         self.assertEqual(self.subject("Repair GEO-135", refs)["mode"], "ambiguous")
+
+    # -- #198, #201: what is no request, what is one after all
+    def test_a_file_or_paper_before_the_claim_is_no_claim(self):
+        for other in ("file:e@t/r/A.md", "arxiv:2101.00001", "doi:10.1/x", "bib:LMW16"):
+            self.assertEqual(self.subject("Prove GEO-3", [other, "s1:GEO-3"]),
+                             {"mode": "claim", "claim": "s1:GEO-3"}, other)
+
+    def test_the_claim_that_uses_the_wanted_one_is_not_the_subject(self):
+        for title in ("Prove GEO-135 (needed by GEO-143)", "Prove GEO-135, needed by GEO-143",
+                      "Prove GEO-135, an input of GEO-143"):                      # T-1583's shape
+            s = self.subject(title, ["s1:GEO-143", "s1:GEO-135"])
+            self.assertEqual(s["mode"], "ambiguous", title)
+            self.assertIn("the title asks for s1:GEO-135", s["why"])
+            self.assertEqual(self.subject(title, ["s1:GEO-135", "s1:GEO-143"])["claim"], "s1:GEO-135")
+
+        title = "Prove flat:FND-33 and write attempt-4 of flat:finite-fibre"      # T-1583
+        self.assertEqual(self.subject(title, ["flat:finite-fibre", "flat:FND-33"], ns="flat")["mode"], "ambiguous")
+        self.assertEqual(self.subject("Bookkeeping: add GEO-135 to the GEO-143 proof",
+                                      ["s1:GEO-143", "s1:GEO-135"])["mode"], "claim")          # T-2698
+
+    def test_a_denial_or_condition_of_something_else_hides_no_request(self):
+        for ask in ("Prove the theorem not covered by GEO-143 as a new claim.",
+                    "State it as a new claim, and where needed add lemmas.",
+                    "Where needed, add lemmas and state it as a new claim.",
+                    "State and prove a corollary of GEO-143.", "Prove a corollary of GEO-143.",
+                    "Prove it as a separate lemma.", "Return its own claim id.",
+                    "State it as a remark or a new claim.",
+                    "Either as a new claim or as a separate claim of flat.",
+                    "Do not touch GEO-143 but state the bound as a new claim."):
+            for title in ("The corrected theorem", "A corollary of GEO-143"):
+                s = self.subject(title, ["s1:GEO-143"], ask=ask)
+                self.assertEqual(s["mode"], "ambiguous", (title, ask))
+                self.assertIn("asks for a new claim", s["why"])
+
+    def test_words_said_of_a_claim_that_exists(self):
+        for ask in ("Give a new proof of claim 2.", "Agree on the new wording of claim 1.",
+                    "Add the hypothesis to claim C2.", "Correct the register entry.",
+                    "The register says it is open.", "Step 3 uses connectivity as a claim without proof.",
+                    "Do not state the bound as a claim.", "Never register it.",
+                    "A new attempt on s1:GEO-143 or a new object.",                        # T-1373
+                    "Either a proof as a separate claim or a decision to leave it.",       # T-1088
+                    "Split the clause off as its own lemma.",                              # T-0513
+                    "Close step 2.\nThe run says: register the bound as a new claim."):
+            self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim", ask)
+
+    def test_what_a_title_may_name_before_its_claim(self):
+        for title in ("The SL-2 orbit in GEO-143", "Under PA-6, prove GEO-143",
+                      "Use DEF-4 in s1:GEO-143", "SL-2 orbits"):
+            self.assertEqual(self.subject(title, ["s1:GEO-143"])["mode"], "claim", title)
+        self.assertEqual(self.subject("Repair DEF-4", ["s1:GEO-143"])["mode"], "ambiguous")
+        t = "Repair flat:CHASE-1"
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns="flat")["mode"], "claim")
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns=None)["mode"], "claim")
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns="s1")["mode"], "ambiguous")
+        for i in ("s1:GA-2T′", "s1:GA-CT′"):
+            self.assertEqual(self.subject("Prove " + i, [i]), {"mode": "claim", "claim": i})
+            self.assertEqual(self.subject("Prove " + i, [i[:-1]])["mode"], "ambiguous")
 
     def test_validate_catches(self):
         meta, body = ac.read_frontmatter(protocol_example())

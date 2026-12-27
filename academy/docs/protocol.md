@@ -323,12 +323,17 @@ section 5.1 restricts to the receiver's neighbours in the chain (or the same rol
 - a claim that exists: it is the first ref (an item as `s1:GEO-143#C2`), and when refs hold
   several claims the title names it.
 
-Anything else is ambiguous: no claim in refs; several and none named in the title; one named
-that is not first; a title that names a claim refs do not hold, unless it names the first ref
-before it; one ref the ask gives only as the place of a step ("the step in the proof of ..."); or
-words, anywhere in the title, ask or deliverable, that ask for a new claim ("register", "a new
-claim", "add a claim", "as a claim", "a notebook object") with no `new:<ns>`. A denial ("do not
-register it") or "if needed" in the same clause asks for none. (The verify route takes the claim
+A `file:`, `bib:`, `arxiv:`, `doi:` or URL ref is no claim, wherever it stands. Anything else is
+ambiguous: no claim in refs; several and none named in the title; one named that is not first; a
+title that opens with another ref ("Prove GEO-135 ..."), or names the first one only as what uses
+it ("(needed by GEO-143)"); a title that names a claim refs do not hold, unless it names the first
+ref before it or the other is a definition or an assumption (`DEF-4`, `PA-6`); one ref the ask
+gives only as the place of a step ("the step in the proof of ..."); or words in the title, the
+ask's first line or the deliverable that ask for a new claim ("register", "a new claim", "add a
+claim", "state it as a claim", "state and prove a corollary", "a notebook object") with no
+`new:<ns>`. A denial of that very thing ("do not register it"), "if needed" beside it, or an
+alternative whose other side is a claim that exists ("an attempt on X or a new object") asks for
+none. (The verify route takes the claim
 its title names even when refs lack it; a `prove` ticket is refused instead, since its claim is
 handed on from the refs.) Such a ticket is refused at filing (`tickets_create`, `board.py new`)
 with what to write; one filed before is parked on the human by the inbox. `prove.js` asks the
