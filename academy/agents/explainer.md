@@ -71,6 +71,11 @@ few phrases to them; the rest is yours:
 - A proof you shortened or rearranged says so in `shown` or in `provenance`. When a proof has a
   gap, say in the text what is missing; do not close it.
 
+**Inputs.** The gatherer read the state of every `bib:` input and of every item input
+(`GEO-140#C1`) as the registry counts it now (the bundle's `inputs`, and the `items` of a
+statement): an item shown `proved (stale)` has no review on its current statement. `items_used` of
+a statement names the items an input list on the page rests on: say the item, not the record.
+
 **Citations.** `"statements"` gives one entry `{"id": "bib:KEY#Thm2.1", "title": "...",
 "status": "cited (card verified, match)"}` for each `bib:` id the page shows that has no
 status in the bundle's `statements` (the bundle lists the ones it knows as

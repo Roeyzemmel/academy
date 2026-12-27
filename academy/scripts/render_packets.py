@@ -873,6 +873,9 @@ def statement_html(s, ctx):
     if s.get("modulo"):
         parts.append('<div class="meta">modulo %s</div>' % " ".join(
             chip(m, ctx) for m in s["modulo"]))
+    if s.get("items_used"):                 # an input names one item of this record (#180)
+        parts.append('<div class="meta">used here: %s</div>' % " ".join(
+            chip("%s#%s" % (sid, k), ctx) for k in s["items_used"]))
     if s.get("where"):
         parts.append('<div class="source">%s</div>' % html.escape(str(s["where"])))
     parts.append("</div>")
@@ -925,7 +928,8 @@ def deep_dive_blocks(bundle):
     subject = str(bundle.get("subject") or obj.get("id") or "")
     if obj and not any(s.get("id") == obj.get("id") for s in stmts):
         stmts.insert(0, dict(obj, role="subject"))
-    statuses = {str(s.get("id")): s.get("status") for s in stmts if s.get("id")}
+    statuses = dict(_input_statuses(bundle), **{
+        str(s.get("id")): s.get("status") for s in stmts if s.get("id")})
     for s in stmts:
         statuses.update(_item_statuses(s))
     titles = {str(s.get("id")): str(s.get("title") or "") for s in stmts if s.get("id")}
@@ -1091,7 +1095,9 @@ def merge_sections(written, gathered_path=None):
                     or not ddp.RE_CITED.match(str(s["status"])):
                 bad.append(sid or "(no id)")
                 continue
-            read = ddp.cite_status(sid, gathered.get("cards"))
+            read = min([ddp.cite_status(sid, gathered.get("cards"))]
+                       + [v for k, v in _input_statuses(gathered).items() if k == sid],
+                       key=ddp.cite_rank)
             status = str(s["status"])
             if ddp.cite_rank(status) > ddp.cite_rank(read):
                 status = read
@@ -1105,6 +1111,14 @@ def merge_sections(written, gathered_path=None):
                 "refused: %s" % ", ".join(bad))
         out["statements"] = stmts
     return out
+
+
+def _input_statuses(bundle):
+    """``{input: status}`` the gatherer read of the ``bib:`` inputs and of the items whose
+    record is not on the page (``gather_deep_dive.mark_inputs``, #197)."""
+    got = bundle.get("inputs")
+    return {str(k): v["status"] for k, v in got.items() if isinstance(v, dict) and v.get("status")} \
+        if isinstance(got, dict) else {}
 
 
 def _item_statuses(s):
@@ -1127,7 +1141,7 @@ def check_deep_dive(bundle, kind=None):
     stmts = list(bundle.get("statements") or [])
     obj = dict(bundle.get("object") or {})
     probs = []
-    statuses = {}
+    statuses = _input_statuses(bundle)
     for s in stmts + ([obj] if obj else []):
         sid = str(s.get("id") or "")
         st = s.get("status")

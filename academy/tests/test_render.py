@@ -622,12 +622,62 @@ class TestGather(unittest.TestCase):
         self.assertEqual(rp.check_deep_dive(b), [])
         chip = re.search(r'<code class="nomath">s1:GEO-1#C1</code><span class="badge[^"]*">'
                          r'([^<]*)<', rp.render_deep_dive(b))
-        self.assertEqual(chip.group(1), "proved")
+        # #197: no review confirms C1 on the current statement, so it is not plain proved
+        self.assertEqual(chip.group(1), "proved (stale)")
+        self.assertIn("s1:GEO-1#C1: ", " ".join(b["notes"]))
+        self.assertIn("used here: ", rp.render_deep_dive(b))
         self.assertIn("s1:GEO-2", self.ids(gd.gather("s1:GEO-1", self.ws), "rests_on"))
         write(os.path.join(nb, "claims", "GEO-2.md"), rec % ("GEO-2", "g2", "GEO-1#C7", ""))
         b = json.loads(json.dumps(gd.gather("s1:GEO-2", self.ws), default=str))
         self.assertIn("[[s1:GEO-1#C7]] is shown without a status",
                       " ".join(rp.check_deep_dive(b)))
+
+    def test_an_input_shows_what_the_registry_counts_now(self):
+        """#197: the raw item status and a refused bib: input."""
+        nb, lib = self.homes["nb"], self.homes["lib"]
+        rec = ("---\nid: %s\nkind: claim\ntitle: %s\nstatus: proved-modulo\nmodulo:\n%s%s---\n\n"
+               "## Statement\n\nX.\n")
+        write(os.path.join(nb, "claims", "GEO-1.md"), rec % (
+            "GEO-1", "g1", "  - D1\n", "items:\n  C1: [proved]\n  C2: [proved-modulo, D1]\n"))
+        write(os.path.join(nb, "claims", "GEO-2.md"), rec % (
+            "GEO-2", "g2", "  - GEO-1#C1\n  - bib:Zz20#Theorem 1.12\n  - bib:Zz20#Theorem 11.2\n"
+            "  - bib:Zz20#Thm11.2\n", ""))
+        write(os.path.join(lib, "cards", "Zz20", "theorem-11-2.md"),
+              "---\nkey: Zz20\npinpoint: Theorem 11.2\nverdict: match\nstatus: verified\n---\n\nq\n")
+        b = json.loads(json.dumps(gd.gather("s1:GEO-2", self.ws), default=str))
+        st = {k: v["status"] for k, v in b["inputs"].items()}
+        self.assertEqual(st["bib:Zz20#Theorem 11.2"], "cited (card verified, match)")
+        self.assertEqual(st["bib:Zz20#Theorem 1.12"], "cited (no card)")
+        # the discharge takes the card's own word, so the page does not say it matches
+        self.assertNotIn("match", st["bib:Zz20#Thm11.2"])
+        self.assertEqual(rp.check_deep_dive(b), [])                # was: shown without a status
+        self.assertEqual(gd.citations_needing_status(b), [])
+        page = rp.render_deep_dive(b)
+        self.assertIn('bib:Zz20#Theorem 11.2</code><span class="badge st-other">cited (card verified, match)<', page)
+
+        def mark(ask):
+            index = gd.load_index(self.ws)
+            b = gd._base_bundle("s1:GEO-2", "claim")
+            b["object"] = gd.stmt(index["s1:GEO-2"], "subject", 0)
+            b["statements"] = [b["object"], gd.stmt(index["s1:GEO-1"], "modulo", 1)]
+            gd.mark_inputs(b, index, self.ws, ask)
+            return b
+        b = mark(lambda *_a: {"established": True, "status": "proved", "why": ""})
+        self.assertEqual(b["statements"][1]["items"], {"C1": "proved", "C2": "proved-modulo"})
+        self.assertEqual(b["statements"][1]["items_used"], ["C1"])
+        b = mark(lambda *_a: None)                                  # no registry: said, never guessed
+        self.assertEqual(b["statements"][1]["items"]["C1"], "proved")
+        self.assertIn("could not be checked: ", " ".join(b["notes"]))
+        self.assertNotIn("match", b["inputs"]["bib:Zz20#Theorem 11.2"]["status"])
+
+    def test_the_writer_cannot_raise_an_input_the_registry_does_not_count(self):
+        path = os.path.join(self.tmp, "g.json")
+        write(path, json.dumps({"statements": [], "cards": [{"key": "Z", "pinpoint": "theorem-1-2",
+              "text": "---\npinpoint: Theorem 1.2\nverdict: match\nstatus: verified\n---\n"}],
+              "inputs": {"bib:Z#Thm1.2": {"status": "cited (no card)", "why": ""}}}))
+        out = rp.merge_sections({"sections": [], "statements": [
+            {"id": "bib:Z#Thm1.2", "status": "cited (card verified, match)"}]}, path)
+        self.assertEqual(out["statements"][0]["status"], "cited (no card)")
 
     def test_depth_limits_closure(self):
         b = gd.gather("paper:lem:x", self.ws, depth=1)
