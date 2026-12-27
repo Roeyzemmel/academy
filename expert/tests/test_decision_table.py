@@ -2851,3 +2851,104 @@ class WeakItemTests(unittest.TestCase):
                 self.no_status(r)
                 self.assertEqual(r["outcome"], "invalid-base")
                 self.assertTrue(any("read as GAP" in x for x in r["anomalies"]), r["anomalies"])
+
+
+class WholeAgainstItemsTests(unittest.TestCase):
+    """#190: a run whose whole verdict or modulo line says less than its items do. The rule:
+    the weaker word and the union of the inputs, and the difference is named."""
+    OK = "C1 CONFIRMED; C2 CONFIRMED"
+    REG = {"hash": "abc123", "items": {"C1": {"hash": "1", "status": "sketch"},
+                                       "C2": {"hash": "2", "status": "sketch"}}}
+
+    def run_(self, run, items=None, verdict="CONFIRMED", **kw):
+        r = rec(verdict, run=run, **kw)
+        return with_items(r, items) if items else r
+
+    def no_status(self, r):
+        self.assertIsNone(r["proposed_status"], r)
+        self.assertFalse(r.get("proposed_items"), r)
+        self.assertFalse(r["recolour"])
+        self.assertIsNone(r.get("grounds"))
+
+    def test_a_whole_verdict_weaker_than_every_item_decides(self):
+        """All items CONFIRMED in both runs, a whole verdict GAP: came out proved."""
+        want = {"GAP": {"A": "single-negative", "B": "disagreement"},
+                "DISPROVED": {"A": "disproved", "B": "disproved"},
+                "PLAUSIBLE": {"A": "degraded", "B": "degraded"}}
+        for word in want:
+            for low in ("A", "B", "AB"):
+                for reg in (None, lambda _q: self.REG):
+                    with self.subTest(word=word, low=low, reg=bool(reg)):
+                        a, b = (self.run_(x, self.OK, word if x in low else "CONFIRMED",
+                                          blocking="the glueing step" if x in low else "none")
+                                for x in "AB")
+                        r = dt.decide(a, b, items_of=reg)
+                        self.no_status(r)
+                        self.assertEqual(r["outcome"], want[word][low[0]], r["summary"])
+                        for x in low:
+                            self.assertTrue(any("run %s" % x in n and "whole verdict" in n
+                                                and word in n for n in r["anomalies"]),
+                                            r["anomalies"])
+                        self.assertIn("whole", r["items_note"])
+                        self.assertIsNone(dt.decide(rwrec(), base=(a, b))["proposed_status"])
+
+    def test_no_b_for_an_a_whose_whole_verdict_is_weaker_than_its_items(self):
+        for word in ("GAP", "DISPROVED", "PLAUSIBLE"):
+            with self.subTest(word=word):
+                a = self.run_("A", self.OK, word, blocking="x")
+                self.assertFalse(dt.should_launch_b(a))
+                r = dt.decide(a)
+                self.no_status(r)
+                self.assertFalse(r["launch_b"])
+                self.assertNotEqual(r["outcome"], "awaiting-b")
+        # the weakest item's word is the whole one: consistent, B reviews the items (#127)
+        a = self.run_("A", "C1 CONFIRMED; C2 GAP", "GAP", blocking="C2: x")
+        self.assertTrue(dt.should_launch_b(a))
+        self.assertEqual(dt.decide(a)["outcome"], "awaiting-b")
+
+    def test_an_input_named_only_on_an_item_counts_when_the_whole_verdict_decides(self):
+        """One run gives no items, the other names X on C1 alone: came out proved."""
+        x = "paper:lem:z"
+        it = "C1 CONFIRMED modulo %s; C2 CONFIRMED" % x
+        for a, b in ((self.run_("A"), self.run_("B", it)), (self.run_("A", it), self.run_("B"))):
+            r = dt.decide(a, b)
+            self.no_status(r)
+            self.assertEqual(r["outcome"], "settle-dependencies")
+            self.assertTrue(any("leaves out" in n and x in n for n in r["anomalies"]),
+                            r["anomalies"])
+        r = dt.decide(self.run_("A", modulo=x), self.run_("B", it))
+        self.assertEqual((r["outcome"], r["modulo"]), ("confirmed-modulo", [x]))
+
+    def test_a_reword_run_and_its_base_keep_the_items_inputs(self):
+        x = "paper:lem:z"
+        it = "C1 CONFIRMED modulo %s; C2 CONFIRMED" % x
+        r = dt.decide(with_items(rwrec(), it), base=(self.run_("A"), self.run_("B")))
+        self.assertEqual((r["outcome"], r["modulo"]), ("confirmed-modulo", [x]), r)
+        r = dt.decide(rwrec(), base=(self.run_("A", it), self.run_("B", it)))
+        self.assertEqual((r["outcome"], r["modulo"]), ("confirmed-modulo", [x]), r)
+        r = dt.decide(rwrec(), established=[x], base=(self.run_("A", it), self.run_("B", it)))
+        self.assertEqual((r["outcome"], r["established_dropped"]), ("confirmed", [x]), r)
+
+    def test_an_input_of_the_modulo_line_no_item_lists_is_read_on_every_item(self):
+        """The whole line says modulo X, the items say nothing of it: came out proved."""
+        x = "paper:lem:z"
+        for low in ("AB", "A", "B"):
+            with self.subTest(low=low):
+                a, b = (self.run_(r, self.OK, modulo=x if r in low else "none") for r in "AB")
+                r = dt.decide(a, b, items_of=lambda _q: self.REG)
+                self.assertTrue(any("no item lists" in n and x in n for n in r["anomalies"]),
+                                r["anomalies"])
+                if low == "AB":
+                    self.assertEqual(r["proposed_items"], {k: ["proved-modulo", x]
+                                                           for k in ("C1", "C2")})
+                    self.assertEqual(r["proposed_status"], "proved-modulo")
+                else:
+                    self.no_status(r)
+
+    def test_consistent_runs_are_decided_as_before(self):
+        x = "paper:lem:z"
+        it = "C1 CONFIRMED modulo %s; C2 CONFIRMED" % x
+        a, b = (self.run_(r, it, modulo=x) for r in "AB")
+        r = dt.decide(a, b)
+        self.assertEqual(r["proposed_items"], {"C1": ["proved-modulo", x], "C2": ["proved"]})
+        self.assertEqual(r["anomalies"], [])

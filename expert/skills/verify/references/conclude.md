@@ -141,9 +141,15 @@ its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. An A 
 whole verdict says CONFIRMED over a weaker item is tabled on that weaker word alone, its
 suggestion ignored (an anomaly), and launches no B. A run without `items:` on a structured record:
 the table decides on the whole statement and says so (`items_note`). There, in a reword run
-and in a reword's base, a run is read no stronger than its weakest item: CONFIRMED over a GAP
-item reads as GAP, with an anomaly (`it says CONFIRMED but item C2 is GAP`), and the pair
-gives no status. An item weaker than CONFIRMED that only one run names is not dropped either.
+and in a reword's base, a run is read no stronger than its weakest item and modulo its items'
+inputs too: CONFIRMED over a GAP item reads as GAP, with an anomaly (`it says CONFIRMED but
+item C2 is GAP`), and the pair gives no status. An item weaker than CONFIRMED that only one
+run names is not dropped either. The other way round (#190), a run whose whole verdict is
+weaker than every item it gives (all items CONFIRMED, the whole GAP) names a doubt no item
+carries: the whole verdict decides, with an anomaly and `items_note`, no item gets a status,
+and B is not launched after such an A. An input of a run's `modulo` line that none of its
+items lists is read on every item it CONFIRMED, with an anomaly. Such an anomaly means the
+run's block contradicts itself: say so in `decision.md`; nobody edits the landed run.
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
 hash now; absent, with an anomaly, when the statement moved since the runs: re-verify).
