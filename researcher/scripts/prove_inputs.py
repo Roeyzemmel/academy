@@ -186,7 +186,9 @@ def subject(claim, meta, ns=None):
     if s is None:
         return {"ok": True, "mode": "other", "why": ""}
     refs = ac.claim_refs(meta)
-    is_ref = any(same_ref(r, claim) for r in refs)
+    # an item ref (ns:id#C2) is a ref of its claim (#189)
+    same = lambda a, b: same_ref(str(a).split("#", 1)[0], str(b).split("#", 1)[0])  # noqa: E731
+    is_ref = any(same(r, claim) for r in refs)
     why = ""
     if s["mode"] == "new":
         if is_ref or (_ns(claim) and _ns(claim) != s["ns"]):
@@ -196,7 +198,7 @@ def subject(claim, meta, ns=None):
                       "one of its inputs" if is_ref else "of another namespace"))
     elif s["mode"] == "ambiguous" and is_ref:
         why = "what %s wants proved is ambiguous: %s" % (meta.get("id"), s["why"])
-    elif s["mode"] == "claim" and is_ref and not same_ref(claim, s["claim"]) \
+    elif s["mode"] == "claim" and is_ref and not same(claim, s["claim"]) \
             and not ac._names_ref(meta.get("title"), str(claim)):
         why = ("%s asks to prove %s; %s is one of its other refs"
                % (meta.get("id"), s["claim"], claim))

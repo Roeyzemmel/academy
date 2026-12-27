@@ -320,11 +320,17 @@ section 5.1 restricts to the receiver's neighbours in the chain (or the same rol
 
 - a new claim: `new:<ns>`, the receiver's namespace, once; every other ref is then an input.
   `lead-researcher` registers the claim (`claims_new`, `open`) and its proof is handed back;
-- a claim that exists: it is the first ref, and when refs hold several claims the title names it.
+- a claim that exists: it is the first ref (an item as `s1:GEO-143#C2`), and when refs hold
+  several claims the title names it.
 
-Anything else is ambiguous: no claim in refs, several and none named in the title, one named
-that is not first, or words that ask to register a claim (the word "register"; "new claim" in the
-title, or in the ask when the title names no claim) with no `new:<ns>`. Such a ticket is refused at filing (`tickets_create`, `board.py new`)
+Anything else is ambiguous: no claim in refs; several and none named in the title; one named
+that is not first; a title that names a claim refs do not hold, unless it names the first ref
+before it; one ref the ask gives only as the place of a step ("the step in the proof of ..."); or
+words, anywhere in the title, ask or deliverable, that ask for a new claim ("register", "a new
+claim", "add a claim", "as a claim", "a notebook object") with no `new:<ns>`. A denial ("do not
+register it") or "if needed" in the same clause asks for none. (The verify route takes the claim
+its title names even when refs lack it; a `prove` ticket is refused instead, since its claim is
+handed on from the refs.) Such a ticket is refused at filing (`tickets_create`, `board.py new`)
 with what to write; one filed before is parked on the human by the inbox. `prove.js` asks the
 same of the claim it is given before it takes the ticket (`prove_inputs.py subject`).
 

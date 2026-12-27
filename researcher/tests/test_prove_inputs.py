@@ -127,6 +127,14 @@ class SubjectTests(unittest.TestCase):
         self.assertFalse(self.check("flat:FND-3", refs=refs)["ok"])   # another namespace
         self.assertFalse(self.check("bib:LMW16", refs=refs)["ok"])
 
+    def test_an_item_ref_is_a_ref_of_its_claim(self):
+        refs = ["new:s1", "s1:GEO-143#C2"]
+        self.assertFalse(self.check("s1:GEO-143", refs=refs)["ok"])          # an input
+        kw = {"ask": "Take it to a proof.", "deliverable": "An attempt", "title": "Repair s1:GEO-143",
+              "refs": ["s1:GEO-143#C2", "s1:GEO-135"]}
+        self.assertTrue(self.check("s1:GEO-143", **kw)["ok"])
+        self.assertFalse(self.check("s1:GEO-135", **kw)["ok"])
+
     def test_an_existing_claim_and_other_kinds(self):
         def check(claim, **kw):
             return self.check(claim, **dict(dict(ask="Take it to a proof.", deliverable="An attempt"), **kw))

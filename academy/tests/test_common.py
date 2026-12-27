@@ -695,7 +695,6 @@ class TicketTests(TempDir):
         self.assertEqual(self.subject("Prove it", ["bib:K"])["mode"], "none")
         self.assertIsNone(self.subject("Register it", [], kind="research"))
 
-    @unittest.expectedFailure
     def test_a_title_naming_another_claim_than_the_one_ref_is_not_guessed(self):
         """Review of 9bb6636: T-0540 ("Repair flat:CHASE-1 step (3)", its one claim ref
         paper:lem:illumination-chase) is read as the ref, the claim the title does not name."""
@@ -703,13 +702,54 @@ class TicketTests(TempDir):
                             ("Prove s1:GEO-150", ["s1:GEO-143"])):
             self.assertEqual(self.subject(title, refs)["mode"], "ambiguous", title)
 
-    @unittest.expectedFailure
     def test_new_claim_in_the_ask_takes_no_subject_from_the_refs(self):
         """Issue #189's words: an ask that says "new claim" takes no subject from the refs,
         also when the title names the context claim."""
         s = self.subject("Corrected LMW16 Theorem 10 (see GEO-143)", ["s1:GEO-143"],
                          ask="State it as a new claim and prove it.")
         self.assertEqual(s["mode"], "ambiguous")
+
+    def test_the_title_wins_over_the_order_of_the_refs(self):
+        for title, refs in (("Prove GEO-135 (needed by GEO-143)", ["s1:GEO-143"]),
+                            ("Prove GEO-150 from GEO-143", ["s1:GEO-143", "s1:GEO-135"]),
+                            ("Repair flat:periodic-x", ["s1:GEO-143"])):
+            s = self.subject(title, refs)
+            self.assertEqual(s["mode"], "ambiguous", title)
+            self.assertIn("refs do not hold", s["why"])
+        # what a title may name beside its claim, or is no claim id
+        for title in ("Prove GEO-143 (needed by GEO-150)", "Close the T-0493 gap", "The DIR-3 step for bib:LMW16",
+                      "Close the gap (lem:unfold)", "The AW-type bound"):
+            self.assertEqual(self.subject(title, ["s1:GEO-143"])["mode"], "claim", title)
+
+    def test_asking_for_a_new_claim_in_words(self):
+        for ask in ("Registering one claim for the corrected theorem.", "Add a claim for it and prove it.",
+                    "State the corrected Theorem 10(ii) as a claim and prove it.",
+                    "Deliver as a notebook object bearing on GEO-143.",           # T-0503
+                    "Notebook object for the convention lemma.",                    # T-0520
+                    "Write the candidate object for the second bullet.",            # T-0497
+                    "Not only repair it, register the new form.", "No proof exists, so add a claim."):
+            for title in ("Prove GEO-143", "The corrected theorem"):
+                for kw in ({"ask": ask}, {"deliverable": ask}):
+                    s = self.subject(title, ["s1:GEO-143"], **kw)
+                    self.assertEqual(s["mode"], "ambiguous", ask)
+                    self.assertIn("asks for a new claim", s["why"])
+                    self.assertIn("reword", s["why"])           # and how, when it wants none
+            self.assertEqual(self.subject("x", ["new:s1", "s1:GEO-143"], ask=ask)["mode"], "new", ask)
+        for ask in ("Repair step 3. Do not register new claims.", "Repair it without a new claim.",
+                    "Don't add a claim.", "Use the registered claim.", "A proof, as a proof object.",
+                    "If needed, state it as a new claim.", "The G+ piece stated as its own claim-level step."):
+            self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim", ask)
+
+    def test_a_ref_that_is_only_where_the_step_stands(self):
+        ask = "Justify the step in the proof of s1:GEO-143 that cites Wr14."       # T-0069
+        self.assertEqual(self.subject("Rational equations", ["s1:GEO-143"], ask=ask)["mode"], "ambiguous")
+        self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim")
+
+    def test_an_item_ref_is_named_by_its_claim(self):
+        refs = ["s1:GEO-143#C2", "s1:GEO-135"]
+        for title in ("Repair s1:GEO-143", "Repair GEO-143 item C2"):
+            self.assertEqual(self.subject(title, refs), {"mode": "claim", "claim": "s1:GEO-143#C2"}, title)
+        self.assertEqual(self.subject("Repair GEO-135", refs)["mode"], "ambiguous")
 
     def test_validate_catches(self):
         meta, body = ac.read_frontmatter(protocol_example())
