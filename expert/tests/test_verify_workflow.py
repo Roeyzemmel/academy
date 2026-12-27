@@ -1180,6 +1180,24 @@ class SettleDependenciesTests(unittest.TestCase):
         r = out["result"]["settle"]["filed"]
         self.assertEqual((r["cite"], r["author"]), (["T-0005"], "T-0006"))
 
+    def test_a_refused_settled_follow_up_is_treated_as_any_other(self):
+        """Review of #201: it was filed once, noted in passing and left out of `refusals`."""
+        why = "declare paper:lem:b in paper:lem:x: refused: a prove ticket says ..."
+        plan = self.plan(done={"outcome": "confirmed-settled", "proposed_status": "proved-modulo",
+                               "refusals": [why, "Cite: refused: ..."]})
+        plan["settle-file"] = dict(self.FILED, repair="", refusals=[why, " "])
+        out, _l, calls = self.run_wf(plan)
+        by = {c["label"]: c["prompt"] for c in calls}
+        for want in ('section 4.3, "A refusal"', "filed again once"):
+            self.assertIn(want, by["settle-file"])
+        self.assertIn("Refused twice and not filed: " + json.dumps([why], separators=(",", ":")), by["conclude"])
+        self.assertIn("Decisions needed", by["conclude"])
+        r = out["result"]
+        self.assertEqual(r["refusals"], [why, "Cite: refused: ..."])          # each once
+        self.assertEqual(sum("ANOMALY: a follow-up ticket was refused" in n for n in r["notes"]), 2, r["notes"])
+        # the status is proposed all the same: nothing waits on a follow-up
+        self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed-settled", "proved-modulo"))
+
     def test_an_invalid_record_is_retried_with_its_problems(self):
         plan = self.plan()
         plan["settle"] = self.INVALID

@@ -240,7 +240,7 @@ const SETTLE_FILED = {
     cite: { type: 'array', items: { type: 'string' }, description: 'the cite tickets filed' },
     author: { type: 'string', description: 'the Author ticket filed for a remark, or empty' },
     blocked: { type: 'boolean', description: 'the verify ticket was blocked (it never should be)' },
-    refusals: { type: 'array', items: { type: 'string' }, description: 'refused tickets_create calls, verbatim' },
+    refusals: { type: 'array', items: { type: 'string' }, description: 'follow-ups that stayed refused after one rewording: what each was to ask, and the refusal verbatim' },
   },
   required: [],
 }
@@ -957,6 +957,7 @@ async function settleDependencies(b) {
 // statement, as the amendment, #179), carrying the routine and
 // remark notes; a cite ticket per missing source; an Author ticket for a remark in paper text.
 // Nothing blocks the verify ticket and nothing is parked on the human.
+const refusalNote = x => `ANOMALY: a follow-up ticket was refused and is not filed (${String(x).replace(/\s+/g, ' ').slice(0, 300)})`
 async function fileSettled(st) {
   const T = ticket === 'none' ? '' : ticket
   const decl = st.declarations.map(d => String(d.dependency || '')).filter(Boolean)
@@ -996,14 +997,14 @@ async function fileSettled(st) {
     `claim: ${A.claim}`, `ticket: ${ticket}`, `pass: ${prep.pass}`,
     'conclude.md section 2, "Differing inputs": the settled record\'s follow-ups. File exactly these, each once:',
     ...asks.map((a, i) => `${i + 1}. ${a}`),
-    `None blocks anything: never block ${T || 'any ticket'} or wait on them; the conclude stage proposes the status at once. A refused tickets_create: return the refusal verbatim in refusals. ` +
+    `None blocks anything: never block ${T || 'any ticket'} or wait on them; the conclude stage proposes the status at once. A ticket that tickets_create refuses: conclude.md section 4.3, "A refusal" (the claim first in refs, reworded, filed again once); one still refused goes into refusals (what it was to ask, and the refusal verbatim), never unsaid. ` +
       'Write nothing in the pass folder and no claims_propose_status.',
   ].join('\n')), { label: 'settle-file', phase: 'Review', agentType: CHAIR, schema: SETTLE_FILED, effort: 'low' })
   const id = x => /^T-\d{4,}$/.test(String(x || '').trim()) ? String(x).trim() : ''
-  const res = { repair: r ? id(r.repair) : '', cite: r ? strs(r.cite).map(id).filter(Boolean) : [], author: r ? id(r.author) : '', refusals: r ? strs(r.refusals) : [] }
+  const res = { repair: r ? id(r.repair) : '', cite: r ? strs(r.cite).map(id).filter(Boolean) : [], author: r ? id(r.author) : '', refusals: r ? strs(r.refusals).map(x => x.trim()).filter(Boolean) : [] }
   if (!r) notes.push('the settle-file stage returned nothing: no follow-up is known to be filed')
   if (r && r.blocked) notes.push(`ANOMALY: ${ticket} was blocked on a settled pass's follow-ups (nothing waits on them)`)
-  for (const x of res.refusals) notes.push(`a settled pass's follow-up was refused (${x})`)
+  for (const x of res.refusals) notes.push(refusalNote(x))
   if (res.repair) notes.push(`declaration repair ${res.repair} to ${to.instance}${decl.length ? ': declare ' + decl.join(', ') : ''} (settled, #121); it blocks nothing`)
   if (res.cite.length) notes.push(`cite tickets ${res.cite.join(', ')} for the missing sources (settled, #121)`)
   if (res.author) notes.push(`Author ticket ${res.author} for the remark (case 3)`)
@@ -1061,6 +1062,9 @@ const done = await launch(STAGE('conclude', [
             (settleFiled && (settleFiled.repair || settleFiled.cite.length || settleFiled.author)
               ? `The workflow filed ${[settleFiled.repair && 'the declaration repair ' + settleFiled.repair, settleFiled.cite.length && 'the cite tickets ' + settleFiled.cite.join(', '), settleFiled.author && 'the Author ticket ' + settleFiled.author].filter(Boolean).join(', ')}: do not file them again; name them in the record, the packet and the ticket result. `
               : '') +
+            (settleFiled && settleFiled.refusals.length
+              ? `Refused twice and not filed: ${JSON.stringify(settleFiled.refusals)}: name each in the packet's Decisions needed and do not file it again (the workflow reports it: leave it out of your refusals). `
+              : '') +
             'Return outcome confirmed-settled; settle_deps.py\'s proposed_status and grounds stand where sections 2-6 say the script\'s (the table alone stops at settle-dependencies). Then: '
           : settled
             ? `The table on B says settle-dependencies, and the differing inputs were not settled (${settled.summary}${settled.stops.length ? '; the settler\'s stops: ' + JSON.stringify(settled.stops) : ''}${settled.problems.length ? '; the record\'s problems: ' + settled.problems.join('; ') : ''}). ` +
@@ -1091,8 +1095,10 @@ if (settled && settled.outcome !== 'confirmed-settled' && done.proposed_status &
   notes.push(`ANOMALY: the concluder proposed ${done.proposed_status} on unsettled differing inputs (a disagreement: no status may change)`)
 }
 if (counterexample && done.outcome !== 'falsifier-counterexample') notes.push(`the concluder returned outcome ${done.outcome}: the pass is falsifier-counterexample`)
-const refusals = (Array.isArray(done.refusals) ? done.refusals : []).map(x => String(x || '').trim()).filter(Boolean)
-for (const x of refusals) notes.push(`ANOMALY: a follow-up ticket was refused and is not filed (${x.replace(/\s+/g, ' ').slice(0, 300)})`)
+const early = settleFiled ? settleFiled.refusals : []       // noted when the stage returned
+const late = (Array.isArray(done.refusals) ? done.refusals : []).map(x => String(x || '').trim()).filter(x => x && !early.includes(x))
+for (const x of late) notes.push(refusalNote(x))
+const refusals = early.concat(late)
 const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, notes, refusals,
          outcome: counterexample ? 'falsifier-counterexample' : done.outcome, proposed_status: done.proposed_status, record: done.record,
          packet: done.packet, tickets: done.tickets, report: done.report, anomalies: extra, falsifier_request: falsifierRequest,

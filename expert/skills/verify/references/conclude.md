@@ -435,7 +435,8 @@ The settler's record is the fenced `json` block of its report (format:
    `amendment for verify T-NNNN pass P`, so it files no verify ticket), carrying the `routine` notes (and, outside a paper, the `remark`
    ones); a `cite` ticket per `cite` entry; for a `paper:` claim with a remark (case 3), a
    `write` ticket to the Author. **Nothing waits on them**: the verify ticket is not
-   blocked and nothing is parked on the human. The concluder proposes apply's
+   blocked and nothing is parked on the human. One that `tickets_create` refuses is handled
+   as section 4.3, "A refusal", says, and reported with the others. The concluder proposes apply's
    `proposed_status` (`proved-modulo` its `modulo`, or `proved`) with apply's `grounds`
    to the keeper (section 4.2), as for `confirmed-modulo`, files the `verify-input` items
    of the unestablished modulo inputs (a kept definition, in the table's
