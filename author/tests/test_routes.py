@@ -9,8 +9,10 @@ metas below are the live tickets' fields of that morning.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 import unittest.mock
 
@@ -93,6 +95,152 @@ class LiveTicketTests(unittest.TestCase):
         r = self.route(T1385, registry={"paper:lem:periodic-one-point": "sketch"},
                        board=open_)
         self.assertEqual(("research", "expert"), (r["how"], r["target"]))
+
+
+#: #183: two landings sent to research though each names its argument's file. Live fields.
+T2687 = {
+    "id": "T-2687", "kind": "write", "from": "human", "to": "author@t", "status": "open",
+    "title": "Land the lem:relative-periods repairs (items (ii), (iii)) from s1 attempts 1-2, "
+             "with the H3 clause",
+    "ask": "Land into paper:lem:relative-periods (markings.tex) the repairs researcher@slope1 "
+           "delivered for verify T-2611's GAPs: Slope1illuminationResearch/proofs/"
+           "paper-lem-relative-periods/attempt-1.md (item (ii), T-2641) and attempt-2.md (item "
+           "(iii), T-2642). Both attempts prove the statement under H3 (Y a translation "
+           "surface), which the written statement does not say (run A, finding F2): add that "
+           "clause to the statement as an added assumption (in added), or say why the existing "
+           "wording already implies it. Write the proofs of (ii) and (iii) from the attempts.",
+    "refs": ["paper:lem:relative-periods", "T-2611", "T-2641", "T-2642", "T-2686"]}
+T2701 = {
+    "id": "T-2701", "kind": "write", "from": "human", "to": "author@t", "status": "open",
+    "title": "Land the shorter proof of prop:normal-coverings (flat attempt-1) with "
+             "lem:covering-lifts and lem:completion-fibres",
+    "ask": "flat:FND-85 is now proved (T-2699), so land the shorter proof of "
+           "paper:prop:normal-coverings from FlatStructuresResearch/proofs/"
+           "paper-prop-normal-coverings/attempt-1.md (CONFIRMED x2 modulo flat:FND-85, verify "
+           "T-2694), statement unchanged. lem:completion-fibres needs its own verify ticket. "
+           "Record the new proof's inputs in depends_on.",
+    "refs": ["paper:prop:normal-coverings", "T-2694", "P-0722", "flat:FND-85", "T-2347"]}
+B183 = {
+    "T-2611": {"id": "T-2611", "kind": "verify", "status": "delivered",
+               "refs": ["paper:lem:relative-periods"],
+               "result": "Per item: (i) CONFIRMED x2; (ii), (iii) GAP (A); lemma stays sketch"},
+    "T-2641": {"id": "T-2641", "kind": "prove", "status": "partial",
+               "refs": ["paper:lem:relative-periods"], "result": "partial: attempt complete"},
+    "T-2694": {"id": "T-2694", "kind": "verify", "status": "delivered",
+               "refs": ["paper:prop:normal-coverings", "file:researcher@flat/proofs/"
+                        "paper-prop-normal-coverings/attempt-1.md"],
+               "result": "CONFIRMED x2 modulo flat:FND-85; claim stays proved"},
+}
+
+
+class NamedAttemptTests(unittest.TestCase):
+    """#183: an ask to land a proof attempt that exists is a landing, whatever its words."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="author-183-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.ws = {"instances": {
+            "author@t": {"role": "author", "ns": "paper", "home": self.root + "/Paper"},
+            "researcher@slope1": {"role": "researcher", "ns": "s1",
+                                  "home": self.root + "/Slope1illuminationResearch"},
+            "researcher@flat": {"role": "researcher", "ns": "flat",
+                                "home": self.root + "/FlatStructuresResearch"}}}
+        self.a1 = self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", 1)
+        self.a2 = self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", 2)
+        self.n1 = self.attempt("FlatStructuresResearch", "paper-prop-normal-coverings", 1)
+
+    def attempt(self, home, claim, n, outcome="complete"):
+        d = os.path.join(self.root, home, "proofs", claim)
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "attempt-%d.md" % n)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write("---\nobject: x\nattempt: %d\noutcome: %s\n---\n\nproof\n" % (n, outcome))
+        return p
+
+    def route(self, meta, board=None):
+        look = routes.TicketLookup(lambda: (B183 if board is None else board).values())
+        with unittest.mock.patch.object(ac, "load_workspace", return_value=self.ws), \
+                unittest.mock.patch.object(routes, "_registry_status", return_value=None):
+            return routes.route(meta, look)
+
+    def lands(self, meta, board=None):
+        r = self.route(meta, board)
+        self.assertIn(r["how"], ("agent", "research"))
+        if r["how"] == "agent":
+            self.assertEqual("math-writer", r["target"])
+        return r["how"] == "agent"
+
+    def test_the_two_landings_of_183_go_to_the_writer(self):
+        for meta, name in ((T2687, "paper-lem-relative-periods/attempt-1.md"),
+                           (T2701, "paper-prop-normal-coverings/attempt-1.md")):
+            self.assertTrue(routes.needs_argument(meta))         # the wording still matches
+            r = self.route(meta)
+            self.assertEqual(("agent", "math-writer"), (r["how"], r["target"]), meta["id"])
+            self.assertIn(name, r["why"])
+            self.assertIn("research ticket of its own", r["why"])
+
+    def test_an_attempt_that_is_no_proof_is_not_landed(self):
+        for outcome in ("failed", "in-progress", "gaps", "incomplete", ""):
+            for n in (1, 2):
+                self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", n, outcome)
+                r = self.route(T2687)
+                self.assertEqual("research", r["how"], (outcome, n))
+                self.assertIn("attempt-%d.md" % n, r["why"])
+                self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", n)
+        os.remove(self.n1)
+        r = self.route(T2701)
+        self.assertEqual("research", r["how"])
+        self.assertIn("not found", r["why"])
+
+    def test_a_superseded_attempt_does_not_hold_back_the_one_that_replaced_it(self):
+        self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", 1, "superseded")
+        self.assertTrue(self.lands(T2687))
+        self.attempt("Slope1illuminationResearch", "paper-lem-relative-periods", 2, "superseded")
+        self.assertFalse(self.lands(T2687))
+
+    def test_an_attempt_its_review_refused_is_not_landed(self):
+        for res in ("GAP at step 2 (A)", "DISPROVED: a counterexample", "disagreement (A, B)"):
+            board = dict(B183, **{"T-2694": dict(B183["T-2694"], result=res)})
+            r = self.route(T2701, board)
+            self.assertEqual("research", r["how"], res)
+            self.assertIn("T-2694", r["why"])
+            # the newest review of the attempt decides
+            board["T-2710"] = dict(B183["T-2694"], id="T-2710")
+            self.assertTrue(self.lands(T2701, board), res)
+        # another home's attempt of the same claim is another file
+        other = dict(B183["T-2694"], result="GAP", refs=[
+            "file:researcher@slope1/proofs/paper-prop-normal-coverings/attempt-1.md"])
+        self.assertTrue(self.lands(T2701, dict(B183, **{"T-2694": other})))
+
+    def test_an_ask_that_does_not_land_the_attempt_still_goes_to_research(self):
+        path = "FlatStructuresResearch/proofs/paper-prop-normal-coverings/attempt-1.md"
+        for ask in ("Repair the proof of %s: a missing step at <1>2." % path,
+                    "Find a new proof; %s does not land here." % path,
+                    "A new proof is wanted. Do not land %s." % path,
+                    "Fill the gap in %s, then land it." % path,
+                    "Repair the proof in %s and land it." % path,
+                    "Land %s, but drop the hypothesis that X is compact." % path):
+            self.assertFalse(self.lands({"id": "T-1", "kind": "write", "to": "author@t",
+                                         "title": "prop:normal-coverings", "ask": ask,
+                                         "refs": ["paper:prop:normal-coverings"]}), ask)
+        # a landing that names no file
+        self.assertFalse(self.lands(dict(T2701, ask="Land a new proof of the proposition.",
+                                         refs=["paper:prop:normal-coverings"])))
+
+    def test_the_confirmed_verify_ticket_of_an_attempt_names_it(self):
+        meta = dict(T2701, ask="Land the new proof of the proposition, reviewed in T-2694.")
+        self.assertTrue(self.lands(meta))
+        for t in (dict(B183["T-2694"], status="in-progress"),
+                  dict(B183["T-2694"], result="GAP at <1>2"),
+                  dict(B183["T-2694"], refs=["paper:prop:normal-coverings"])):
+            self.assertFalse(self.lands(meta, {"T-2694": t}))
+
+    def test_research_says_what_it_found_missing(self):
+        r = routes.route({"kind": "write", "ask": "Fill the gap in step 2 of lem:x",
+                          "refs": ["paper:lem:x"]}, ticket_of=lambda _t: None)
+        self.assertEqual("research", r["how"])
+        self.assertIn("'Fill the gap'", r["why"])
+        self.assertIn("no delivered research or prove ticket", r["why"])
 
 
 class DeliveredArgumentTests(unittest.TestCase):

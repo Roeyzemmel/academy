@@ -31,7 +31,8 @@ argument exists: an ``apply`` ticket's edit is decided (math-editor), and a tick
 refs or waiting_on name a delivered ``research`` or ``prove`` ticket, or one of whose
 children (tickets whose ``parent`` is it, the return leg) is such a ticket
 (``delivered_argument``), or whose first ref is proved in another namespace's registry
-(``proved_source``) is landed by the agent of its kind (#92: T-1441, T-1385, T-1494).
+(``proved_source``), or that asks to land a complete proof attempt it names
+(``named_attempt``, #183) is landed by the agent of its kind (#92: T-1441, T-1385, T-1494).
 ``check_filed(meta)`` is the check on what an Author writer files for a missing
 argument: kind ``research``, to the Expert, ``final_to: researcher``; ``gaps.py`` runs it
 before filing.
@@ -97,6 +98,20 @@ RE_EDITORIAL = re.compile(
     r"(?i)\beditorial(?:\s+only|\s*:)|\b(?:needs?|requires?|with) no (?:new )?(?:argument|proof)s?\b"
     r"|\bno new (?:argument|proof)s? (?:is )?(?:needed|required)\b"
     r"|\bis not a new argument\b")
+#: #183: an ask to land something, the words that still want an argument beside it, and a
+#: proof attempt's path (``attempt-<n>`` alone is another one of the same claim)
+RE_LANDING = re.compile(r"(?i)(?<!not )(?<!never )\bland\b(?! later)|\btranscribe\b"
+                        r"|\bwrite\b[^.;:]{0,60}\bfrom\b")
+RE_STILL_WANTED = re.compile(
+    r"(?i)\b(missing|fresh)\s+(argument|proof|lemma|step)s?\b|\bfill (in )?the gap\b"
+    r"|\brepair (the|its) (proof|argument)\b|\bconstruct (a|the) proof\b"
+    r"|\b(find|give|write) a (new )?proof\b|\bcleaner formulation\b|\bunifying lemma\b"
+    r"|\b(drop|weaken|strengthen) (a |the )?hypothes"
+    r"|\b(remove|drop|without) (the |its |an |any )?([\w-]+ )?exceptions?\b(?! list)")
+_PATH_CHAR = r"[^\s;,'\"()\[\]<>`]"
+RE_ATTEMPT_PATH = re.compile(r"(?:file:([^/\s]+)/+)?(%s*?)(proofs/%s+?/attempt-)(\d+)\.md"
+                             % (_PATH_CHAR, _PATH_CHAR))
+RE_ATTEMPT_BARE = re.compile(r"(?<![\w/])attempt-(\d+)(?:\.md)?(?!\w)")
 #: the self kinds whose ask is checked for a missing argument (``check_filed``)
 WRITER_KINDS = ("write", "apply", "copy", "note")
 #: the kinds with no work of their own: math-writer triages them (#92)
@@ -114,6 +129,8 @@ RE_AGENDA_PASS = re.compile(r"(?i)\bagenda pass\b|/author:agenda\b")
 RE_NOT_DELIVERED = re.compile(
     r"(?i:\bunproved\b|\bnot proved\b|\brefuted\b|\bgap (?:remains|stands|is still open)\b)"
     r"|\bGAP\b")
+#: a review's result that does not let its attempt be landed
+RE_REVIEW_REFUSED = re.compile(r"\bDISPROVED\b|(?i:\bdisagree(?:s|ment)?\b)")
 #: words before "<who>'s decision" that say it is still wanted, not taken
 RE_DECISION_WANTED = re.compile(
     r"(?i)\b(?:needs?|needing|awaits?|awaiting|pending|to be|wait(?:s|ing)? for|"
@@ -141,6 +158,10 @@ RULES = (
      ", ".join(ROUTED_WRITER_KINDS), "agent", "(the kind's)",
      "land it: a ref, a wait, or the newest child (none still out, not unproved) "
      "delivered it"),
+    ("a missing argument, in a named attempt (`named_attempt`)",
+     ", ".join(ROUTED_WRITER_KINDS), "agent", "(the kind's)",
+     "land it: the ask lands a proof attempt whose outcome is complete and whose newest "
+     "review, if any, did not refuse it (#183)"),
     ("a missing argument asked separately (`separate_argument`)",
      ", ".join(ROUTED_WRITER_KINDS), "wait", "(the child)",
      "an argument child still out that the ticket does not wait on: block on it, file "
@@ -191,10 +212,134 @@ def needs_argument(meta):
     (a missing step, a new proof or lemma, a hypothesis change): Researcher work. Never
     when the ask says it needs none (``RE_EDITORIAL``: "editorial only", "needs no new
     argument"; #128)."""
+    return bool(argument_words(meta))
+
+
+def argument_words(meta):
+    """The words of the title or ask that ask for the argument (``needs_argument``), or
+    ``""``: the research route quotes them (#183)."""
     text = " ".join(str(meta.get(k) or "") for k in ("title", "ask"))
-    if RE_EDITORIAL.search(text):
-        return False
-    return bool(RE_NEEDS_ARGUMENT.search(text))
+    m = None if RE_EDITORIAL.search(text) else RE_NEEDS_ARGUMENT.search(text)
+    return " ".join(m.group(0).split()) if m else ""
+
+
+def _instances():
+    try:
+        import _academy as ac
+        return dict((ac.load_workspace() or {}).get("instances") or {})
+    except Exception:    # a routing table answers even without a workspace
+        return {}
+
+
+def _attempts_in(texts, insts):
+    """``[(shown, file or None)]``: the proof attempts the texts name by path, and the
+    ``attempt-<n>`` named beside one (T-2687: ".../attempt-1.md ... and attempt-2.md") that
+    exist. A path is read in the home it names (``file:<instance>/``, or the home's folder
+    name before ``proofs/``), else in every home; ``None``: not found."""
+    import os
+    homes = {n: str(i.get("home")) for n, i in insts.items() if i.get("home")}
+    out = []
+
+    def add(shown, full):
+        if full is None or os.path.realpath(full) not in [os.path.realpath(f) for _s, f in out
+                                                          if f]:
+            out.append((shown, full))
+
+    for text in texts:
+        dirs, seen = [], set()
+        for inst, pre, rel, n in RE_ATTEMPT_PATH.findall(str(text)):
+            seen.add(n)
+            folder = os.path.basename(pre.rstrip("/"))
+            by_name = [h for h in homes.values() if folder and os.path.basename(
+                h.rstrip("/\\")) == folder]
+            where = by_name or ([homes[inst]] if inst in homes
+                                else [] if folder or inst else list(homes.values()))
+            hits = [os.path.join(h, rel) for h in where if os.path.isfile(
+                os.path.join(h, rel + n + ".md"))]
+            dirs += hits
+            for h in hits or [None]:
+                add(rel + n + ".md", h and h + n + ".md")
+        for n in RE_ATTEMPT_BARE.findall(str(text)):
+            for d in dirs if n not in seen else ():
+                if os.path.isfile(d + n + ".md"):
+                    add("proofs/" + d.replace("\\", "/").rsplit("/proofs/", 1)[-1] + n + ".md",
+                        d + n + ".md")
+    return out
+
+
+def _outcome(path):
+    """The ``outcome:`` of an attempt file's frontmatter, ``""`` when it has none."""
+    try:
+        import _academy as ac
+        with open(path, encoding="utf-8") as fh:
+            return str((ac.read_frontmatter(fh.read())[0] or {}).get("outcome") or "").strip().lower()
+    except Exception:    # unreadable: no outcome
+        return ""
+
+
+def named_attempt(meta, ticket_of=None):
+    """``(attempt, why not)`` (#183: T-2687 and T-2701 asked to land an attempt they named
+    by path, and were sent to research on "prove the statement" and "the new proof's
+    inputs"): the proof attempt this ticket lands, or ``""`` with what held it back (``""``
+    when it names none). The ask must be a landing (``RE_LANDING``) that wants no further
+    argument (``RE_STILL_WANTED``), and name an attempt, by its path or through a ref's
+    CONFIRMED ``verify`` ticket that names it. Every attempt named must exist and be
+    ``complete`` (one ``superseded`` beside a complete one is passed over), and the newest
+    delivered ``verify`` ticket naming it, if there is one, must not have refused it. An
+    unreviewed attempt is landed as a delivered ``prove`` ticket's is: landing gives no
+    status."""
+    text = " ".join(str(meta.get(k) or "") for k in ("title", "ask"))
+    if not RE_LANDING.search(text) or RE_STILL_WANTED.search(text):
+        return "", ""
+    insts = _instances()
+    refs = [str(r).strip() for r in _as_list(meta.get("refs"))]
+    found = _attempts_in([text] + refs, insts)
+    if ticket_of is None:
+        ticket_of = _workspace_tickets()
+    if not found:
+        for tid in refs:
+            if not re.match(r"^T-\d+$", tid):
+                continue
+            try:
+                t = ticket_of(tid) or {}
+            except Exception:    # a routing table answers even when the board cannot
+                continue
+            if (t.get("kind") == "verify" and t.get("status") in DELIVERED_STATUSES
+                    and re.search(r"\bCONFIRMED\b", str(t.get("result") or ""))):
+                found = _attempts_in(_as_list(t.get("refs")), insts)
+            if found:
+                break
+    good = ""
+    for shown, full in found:
+        if full is None:
+            return "", "%s is not found" % shown
+        outcome = _outcome(full)
+        if outcome == "superseded":
+            continue
+        if outcome != "complete":
+            return "", "%s is %s" % (shown, outcome or "without an outcome")
+        review = _newest_review(full, ticket_of, insts)
+        res = str(review.get("result") or "")
+        if RE_NOT_DELIVERED.search(res) or RE_REVIEW_REFUSED.search(res):
+            return "", "%s was refused by its review %s" % (shown, review.get("id"))
+        good = good or shown
+    return good, "" if good or not found else "every attempt it names is superseded"
+
+
+def _newest_review(path, ticket_of, insts):
+    """The newest delivered ``verify`` ticket whose refs or ask name the attempt ``path``."""
+    import os
+    metas = getattr(ticket_of, "metas", None)
+    try:
+        rows = list(metas() or ()) if metas else []
+    except Exception:    # a routing table answers even when the board cannot
+        rows = []
+    name = os.path.basename(path)
+    hits = [t for t in rows if t.get("kind") == "verify" and t.get("status") in DELIVERED_STATUSES
+            and name in " ".join([str(t.get("ask") or "")] + [str(x) for x in _as_list(t.get("refs"))])
+            and any(f and os.path.realpath(f) == os.path.realpath(path) for _s, f in _attempts_in(
+                [t.get("ask") or ""] + _as_list(t.get("refs")), insts))]
+    return max(hits, key=lambda m: _ticket_num(m.get("id")) or 0) if hits else {}
 
 
 #: registry statuses that say the argument exists (a write ticket then only lands it)
@@ -360,6 +505,10 @@ class TicketLookup(object):
     def __call__(self, tid):
         self._load()
         return self._by_num.get(_ticket_num(tid))
+
+    def metas(self):
+        self._load()
+        return list(self._by_num.values())
 
     def children(self, tid):
         self._load()
@@ -528,6 +677,14 @@ def _route(meta, ticket_of=None):
             return {"how": how, "target": target,
                     "why": "land the argument: %s, so it exists (the ask's wording is "
                            "not a missing argument)" % said}
+        att, held = named_attempt(meta, ticket_of)
+        if att:
+            how, target, _why = KIND_ROUTES[kind]
+            return {"how": how, "target": target,
+                    "why": "land the argument: the ask names %s, a complete attempt, so it "
+                           "exists (#183; %r is not a missing argument). What the ask wants "
+                           "and no attempt proves is a research ticket of its own"
+                           % (att, argument_words(meta))}
         sep = separate_argument(meta, ticket_of)
         if sep:
             # the human's ruling (2026-11-27, #128): park the ticket on the argument already
@@ -535,7 +692,10 @@ def _route(meta, ticket_of=None):
             return {"how": "wait", "target": sep,
                     "why": "the argument is asked in %s, still out: block this ticket waiting "
                            "on it, file nothing new (#128)" % sep}
-        return research_route("the ask needs an argument nobody has delivered")
+        return research_route(
+            "the ask needs an argument nobody has delivered (it says %r; no delivered research "
+            "or prove ticket, no source proved elsewhere%s)" % (
+                argument_words(meta), "; " + held if held else ", no complete attempt to land"))
     if kind in KIND_ROUTES:
         how, target, why = KIND_ROUTES[kind]
         return {"how": how, "target": target, "why": why}
