@@ -81,7 +81,9 @@ phrases the questions. Neither one asks the human or records on its own.
    — a `P-NNNN` id records through `packets.py decide` (echoed into its ticket's
    thread); a `T-NNNN` id transitions the ticket as human (`accepted`/`rejected` from
    `open`, `accepted`/`cancelled` from `blocked`, with the comment as the reason for a
-   decline). The answers file is written before the next batch is asked, so an
+   decline). A blocked ticket's question opens with the reason it was blocked with: show it
+   whole, with its file paths; `proceed` says the human has done what it asks, and
+   `decline` cancels the ticket. The answers file is written before the next batch is asked, so an
    interrupted run loses nothing already answered (`record-batch` on it again records what
    is missing; an answer already recorded is refused, not doubled).
    These lines read plain `human`: they carry the human's own answer, so pass their
