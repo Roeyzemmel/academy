@@ -76,6 +76,7 @@ class Workspace(unittest.TestCase):
         self.E, self.B = t + "/papers", t + "/board"
         for d in (self.R, self.O, self.L, self.E, self.B):
             os.makedirs(d)
+        write(os.path.join(self.O, "README.md"), "a notebook with no academy.json yet\n")   # an empty folder is no home (#193)
         self.ws_path = os.path.join(self.tmp, "workspace.json")
         ws = {"instances": {
             "researcher@t": {"role": "researcher", "home": self.R,
@@ -90,9 +91,11 @@ class Workspace(unittest.TestCase):
             json.dump(ws, fh)
         write(os.path.join(self.R, ".claude", "academy.json"),
               json.dumps(researcher_config(extra=self.researcher_cfg_extra), indent=2))
-        self._env = {k: os.environ.get(k) for k in ("ACADEMY_WORKSPACE", "ACADEMY_CALLER_DIR")}
+        self._env = {k: os.environ.get(k) for k in ("ACADEMY_WORKSPACE", "ACADEMY_CALLER_DIR", "ACADEMY_KEPT_REVIEWS")}
         os.environ["ACADEMY_WORKSPACE"] = self.ws_path
         os.environ["ACADEMY_CALLER_DIR"] = os.path.join(self.tmp, "callers")
+        self.KEPT = self.tmp.replace("\\", "/") + "/kept"
+        os.environ["ACADEMY_KEPT_REVIEWS"] = self.KEPT
 
     def no_board(self):
         """The same workspace with a board that answers for no ticket: its workspace.json."""

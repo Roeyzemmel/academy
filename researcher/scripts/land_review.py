@@ -16,6 +16,12 @@ Scope: the stopping agent is ``experiment-reviewer`` (namespace stripped). Where
    workspace's only Researcher instance. A ticket that was named and not followed is said in
    the record (``home_note``) and in the hook's ``systemMessage``.
 
+The ticket is the one the run's brief names (``brief_ticket``), else the record's; a record that
+names another than its brief is said in ``home_note`` too (#193). A home that cannot be written
+to gives way to the home of the session's cwd, then to the kept folder (``rs.kept_reviews``),
+where ``reviews.py`` looks as well; a run whose ticket was not followed and that landed in a
+checkout workspace.json does not list is copied there, since no clerk need sit in that checkout.
+
 With no home found the report is not landed and the hook says so (a ``systemMessage``), never
 silently: before #93 every review run from the workspace root was lost this way.
 
@@ -48,6 +54,7 @@ verbatim below.
 
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -139,9 +146,9 @@ def _ticket_to(tid, ws, deadline=None):
 
 def _listed(name, researchers):
     """``(home, cfg, name)`` of a listed Researcher, or None when its home is not on this
-    machine (a review is never written into a folder that is not there)."""
+    machine (a review is never written into a folder that is not there, or is empty)."""
     h = os.path.abspath(researchers[name]).replace("\\", "/")
-    if not os.path.isdir(h):
+    if not rs.home_there(h):
         return None
     return h, rs._config_or_none(h) if os.path.isfile(os.path.join(h, ac.CONFIG_REL)) else None, name
 
@@ -152,17 +159,19 @@ def home_for(event, fields, ws=None):
     (``home`` None) it says why."""
     ws = ws if ws is not None else rs.workspace_or_none()
     researchers = rs.listed_homes(ws)
-    tid = str(fields.get("ticket") or "").strip()
-    named = bool(ac.RE_TICKET_ID.match(tid))
+    tid = rs.ticket_id(fields.get("ticket"))
+    named = bool(tid)
     to = _ticket_to(tid, ws) if named and ws else None
     note = ""
     if to in researchers:
         found = _listed(to, researchers)
         if found:
             return found + ("",)
-        note = "the home of %s, to which %s is addressed, is not there (%s)" % (to, tid, researchers[to])
+        note = "the home of %s, to which %s is addressed, is not there or is empty (%s)" % (to, tid, researchers[to])
     elif named and not to:
         note = "ticket %s could not be read from the board" % tid
+    elif not named and not rs.RE_NO_TICKET.match(str(fields.get("ticket") or "")):
+        note = "the record's Ticket line (%s) names no one ticket" % " ".join(str(fields["ticket"]).split())[:80]
     home, cfg, instance = rs.researcher_home(ac.event_cwd(event), ws)
     if home:
         if to and instance in researchers:
@@ -179,6 +188,59 @@ def home_for(event, fields, ws=None):
             "ticket %s is addressed to %s, not a Researcher instance" % (tid, to) if to else
             "the record names no ticket the board answered for (Ticket: %s) and the workspace "
             "has %d Researcher instances" % (tid or "none", len(researchers))))
+
+
+def brief_ticket(path):
+    """The ticket the run's brief names (``reviews.py brief``: ``Ticket: T-NNNN.``), from the
+    first user message of the run's own transcript; '' when there is none."""
+    try:
+        with open(path or "", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(rec, dict) and rec.get("type") == "user":
+                    ids = set(re.findall(r"^Ticket: (T-\d{4,})\.?\s*$", _text_of(rec.get("message")), re.M))
+                    return ids.pop() if len(ids) == 1 else ""
+    except OSError:
+        pass
+    return ""
+
+
+def _write(audits, sub, stem, meta, note, report):
+    """One review file, ``home_note`` last in its frontmatter; its path."""
+    path = _unique(os.path.join(audits, sub), stem)
+    if "run_id" in meta:
+        meta = dict(meta, run_id=meta["run_id"] or os.path.splitext(os.path.basename(path))[0])
+    ac.atomic_write(path, render(dict(meta, home_note=note) if note else meta, report))
+    return path
+
+
+def store(event, home, cfg, instance, note, ws, sub, stem, meta, report):
+    """``(path, why)``: write the review into ``home``, else the home of the session's cwd, else
+    the kept folder; the path is None when none could be written, and ``why`` says so (#193)."""
+    listed = [os.path.realpath(h) for h in rs.listed_homes(ws if ws is not None else rs.workspace_or_none()).values()]
+    kept = rs.kept_reviews()
+    places = [(home, rs.notebook_paths(home, cfg)["audits"], "the home of %s (%s)" % (instance, home))]
+    cwd_home, cwd_cfg, _ = rs.researcher_home(ac.event_cwd(event), ws)
+    if cwd_home and os.path.realpath(cwd_home) != os.path.realpath(home):
+        places.append((cwd_home, rs.notebook_paths(cwd_home, cwd_cfg)["audits"], "the home of the session's cwd (%s)" % cwd_home))
+    places.append((None, kept, "the kept folder (%s)" % kept))
+    for where, audits, name in places:
+        try:
+            path = _write(audits, sub, stem, meta, note, report)
+        except OSError as exc:
+            note = "%s%s could not be written (%s)" % (note and note + "; ", name, exc.strerror or exc)
+            continue
+        if where and note and os.path.realpath(where) not in listed:
+            try:
+                _write(kept, sub, stem, dict(meta, run_id=meta.get("run_id") or os.path.splitext(os.path.basename(path))[0])
+                       if "run_id" in meta else meta, note + "; a copy of " + path, report)
+            except OSError:
+                pass
+        return path, note
+    return None, note
 
 
 def _malformed(probs):
@@ -206,33 +268,30 @@ def land(event, ws=None, date=None):
     if probs and not event.get("stop_hook_active"):
         # the restatement needs no home (and no board read): ask for it first
         return "block", _malformed(probs)
+    briefed, named, said = brief_ticket(event.get("agent_transcript_path")), rs.ticket_id(fields.get("ticket")), ""
+    if briefed and named and briefed != named:
+        said = "the record names %s, its brief %s: the brief's ticket was followed" % (named, briefed)
+    if briefed or named:
+        fields["ticket"] = briefed or named
     home, cfg, instance, note = home_for(event, fields, ws)
     if not home:
         return "nohome", note
-    audits = rs.notebook_paths(home, cfg)["audits"]
+    note = "; ".join(x for x in (said, note) if x)
     date = date or ac.today()
     if probs:
-        folder = os.path.join(audits, "_unparsed")
-        path = _unique(folder, "%s-%s" % (date, ac.slugify(event.get("agent_id") or "run",
-                                                           maxlen=20)))
+        stem = "%s-%s" % (date, ac.slugify(event.get("agent_id") or "run", maxlen=20))
         meta = {"subject": fields.get("subject") or None, "problems": probs,
                 "landed": date, "landed_by": "researcher/land_review"}
-        if note:
-            meta["home_note"] = note
-        ac.atomic_write(path, render(meta, report or "(empty report)"))
-        return "unparsed", path
+        path, why = store(event, home, cfg, instance, note, ws, "_unparsed", stem, meta, report or "(empty report)")
+        return ("unparsed", path) if path else ("nohome", why)
     model_id = str(t_model or fields.get("model") or "").strip()
     model = model_family(model_id)
     given = fields["verdict"]
     capped = not rs.is_primary(model_id) and given in rs.POSITIVE
-    slug = rs.subject_slug(fields["subject"])
-    folder = os.path.join(audits, slug)
-    path = _unique(folder, "%s-%s" % (date, fields["run"]))
-    run_id = event.get("agent_id") or os.path.splitext(os.path.basename(path))[0]
     meta = {
         "subject": fields["subject"],
         "run": fields["run"],
-        "run_id": "%s" % run_id,
+        "run_id": str(event.get("agent_id") or ""),      # none: the file's own name
         "verdict": "GAP" if capped else given,
         "verdict_given": given,
         "assumption": fields.get("assumption") or None,
@@ -249,10 +308,9 @@ def land(event, ws=None, date=None):
         "landed": date,
         "landed_by": "researcher/land_review",
     }
-    if note:
-        meta["home_note"] = note
-    ac.atomic_write(path, render(meta, report))
-    return "landed", path
+    path, why = store(event, home, cfg, instance, note, ws, rs.subject_slug(fields["subject"]),
+                      "%s-%s" % (date, fields["run"]), meta, report)
+    return ("landed", path) if path else ("nohome", why)
 
 
 def main():
@@ -261,6 +319,9 @@ def main():
         action, detail = land(event)
     except Exception as exc:          # never trap the agent because of a hook bug
         sys.stderr.write("land_review: %s\n" % exc)
+        if ac.agent_identity(event)[1] == AGENT:
+            ac.emit({"systemMessage": "researcher: experiment review NOT landed: %s: %s; the report is "
+                     "only in the agent's transcript" % (type(exc).__name__, exc)})
         return 0
     if action == "block":
         ac.emit_block(detail)

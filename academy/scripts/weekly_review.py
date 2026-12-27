@@ -1039,6 +1039,18 @@ def _clip(text, n):
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
+def _clip_question(text, n):
+    """A decision's question in ``n`` characters. A blocked ticket's (``decisions.py``:
+    ``Blocked: <reason> The ask: <ask>``) keeps its ask: the reason gives way first, down to
+    half the line (#193)."""
+    text = " ".join(str(text).split())
+    reason, mid, ask = text.rpartition(" The ask: ")
+    if len(text) <= n or not mid or not text.startswith("Blocked: "):
+        return _clip(text, n)
+    ask = _clip(ask, max(n // 2, n - len(reason) - len(mid)))
+    return _clip(reason, n - len(mid) - len(ask)) + mid + ask
+
+
 def _short(sha):
     return (sha or "")[:10] or "-"
 
@@ -1160,7 +1172,7 @@ def render(data):
             L += ["", "**%s**" % head, ""]
             for i in rows:
                 L.append("- `%s` %s: %s" % (i["id"], i.get("instance") or "-",
-                                            _clip(i.get("question") or i.get("title") or "", 200)))
+                                            _clip_question(i.get("question") or i.get("title") or "", 240)))
                 if g == "experiment":
                     L.append("  - what would refute it: %s" % (
                         _clip(i["refutes"], 200) if i.get("refutes") else "not stated"))

@@ -37,7 +37,8 @@ accepted as harmless (``RE_COMMIT_HARMLESS``: "unchecked", "clean", "no uncommit
 leaves the pair as it is: any other, and one that names a different hash, leaves it unresolved
 with the reason said. Which commit the script was read at is then a question for a reader. A run that names no hash gives a grounds problem, never a status.
 
-``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
+``decide --json`` also says where it looked (``home``, ``instance``; ``listed_home``: the home
+workspace.json lists for that instance, when this is another checkout of it), the ids of every landed
 run of the subject in any Researcher home (``landed``) and of the reports kept unparsed
 (``kept``), the landed runs outside this home (``elsewhere``: path, ticket, and ``move_to``,
 the folder where it would count), and the landed runs of the current round the table does
@@ -69,6 +70,8 @@ def audits_dir(home):
     home, cfg, _ = rs.researcher_home(home) if home else (None, None, None)
     if not home:
         raise ac.AcademyError("not in a Researcher home (give --home)")
+    if not rs.home_there(home):
+        raise ac.AcademyError("the Researcher home %s is not there or is empty (a submodule not initialised?)" % home)
     return rs.notebook_paths(home, cfg)["audits"]
 
 
@@ -134,34 +137,42 @@ def _slashes(path):
     return os.path.abspath(path).replace("\\", "/")
 
 
+def _places(home=None, ws=None):
+    """``[(home, instance, audits)]``: every folder a review can have landed in: the homes of
+    ``rs.review_homes``, then the kept folder (instance None: each run there names its own)."""
+    kept = rs.kept_reviews()
+    return [(h, i, rs.notebook_paths(h, cfg)["audits"]) for h, cfg, i in rs.review_homes(home, ws)] + [(kept, None, kept)]
+
+
 def landed_anywhere(subject, home=None, ws=None):
     """``[(home, instance, run)]``: the landed runs of ``subject`` in ``home`` and in every
     other home a review can have landed in (``rs.review_homes``). The land_review hook lands in
     the ticket's home, but in the session's cwd when it cannot read the ticket, so a run can
-    land elsewhere than where the pass decides. A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
+    land elsewhere than where the pass decides; or in the kept folder (#193). A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
     out, seen = [], set()
-    for found, cfg, instance in rs.review_homes(home, ws):
-        for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject):
+    for found, instance, audits in _places(home, ws):
+        for r in load_runs(audits, subject):
             if r.get("run_id") and r["run_id"] in seen:
                 continue
             seen.add(r.get("run_id"))
-            out.append((_slashes(found), instance, r))
+            out.append((_slashes(found), instance or r.get("instance"), r))
     return out
 
 
 def kept_unparsed(subject, home=None, ws=None):
     """``[(home, instance, id, path, problems, subject)]``: the reports of ``subject`` (or of no
     subject the hook could read) kept under ``_unparsed/`` in any of those homes."""
-    out = []
-    for found, cfg, instance in rs.review_homes(home, ws):
-        folder = os.path.join(rs.notebook_paths(found, cfg)["audits"], "_unparsed")
+    out, seen = [], set()
+    for found, instance, audits in _places(home, ws):
+        folder = os.path.join(audits, "_unparsed")
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             path = os.path.join(folder, name)
             try:
                 meta, _ = ac.read_frontmatter(rs.read_text(path) or "")
             except ac.AcademyError:
                 continue
-            if name.endswith(".md") and meta.get("subject") in (None, "", subject):
+            if name.endswith(".md") and meta.get("subject") in (None, "", subject) and not (instance is None and name in seen):
+                seen.add(name)
                 out.append((_slashes(found), instance, name[:-3], _slashes(path), meta.get("problems") or [],
                             meta.get("subject") or ""))
     return out
@@ -169,7 +180,7 @@ def kept_unparsed(subject, home=None, ws=None):
 
 def _ticket(r):
     """The ticket a landed run names, or '' (none, or no ticket id)."""
-    return r["ticket"] if ac.RE_TICKET_ID.match(str(r.get("ticket") or "")) else ""
+    return rs.ticket_id(r.get("ticket"))
 
 
 def _inside(path, folder):
@@ -197,7 +208,19 @@ def resolve_home(ticket=None, instance=None, ws=None):
     inst = (ws.get("instances") or {}).get(instance) or {}
     if inst.get("role") != "researcher" or not inst.get("home"):
         raise ac.AcademyError("%s is no Researcher instance of workspace.json with a home" % instance)
+    if not rs.home_there(inst["home"]):
+        raise ac.AcademyError("the home of %s is not there or is empty (%s; a submodule not initialised?)"
+                              % (instance, _slashes(inst["home"])))
     return {"home": _slashes(inst["home"]), "instance": instance, "why": why}
+
+
+def listed_home(home, instance, ws=None):
+    """The home workspace.json lists for ``instance`` when ``home`` is another checkout of it
+    ('' otherwise): the runs of a ticket land there, not in ``home`` (#193)."""
+    listed = rs.listed_homes(ws if ws is not None else rs.workspace_or_none()).get(instance)
+    if not listed or not rs.home_there(listed) or os.path.realpath(listed) == os.path.realpath(home):
+        return ""
+    return _slashes(listed)
 
 
 def _v(run):
@@ -431,6 +454,7 @@ def main(argv=None):
             return 0
         audits = audits_dir(args.home or os.getcwd())
         home, _, instance = rs.researcher_home(args.home or os.getcwd())
+        listed = listed_home(home, instance)
         # the home as it was given, so a caller can compare it with the one it asked for
         home = _slashes(args.home or home)
         # where a run that landed elsewhere would have to be, to count here
@@ -471,7 +495,7 @@ def main(argv=None):
             return 0 if rows else 1
         d = decide(runs)
         everywhere = landed_anywhere(args.subject, args.home or home)
-        d.update(home=home, instance=instance, uncounted=uncounted(runs),
+        d.update(home=home, instance=instance, listed_home=listed, uncounted=uncounted(runs),
                  landed=[run_id(r) for _, _, r in everywhere],
                  kept=[k for _, _, k, _, _, _ in kept_unparsed(args.subject, args.home or home)],
                  elsewhere=[{"run": r["run"], "path": r["path"], "home": h, "instance": i, "move_to": move_to,

@@ -151,6 +151,40 @@ def researcher_home(path, ws=None):
     return best[0], cfg, best[1]
 
 
+#: a ticket id inside a longer line, and the words of a ``Ticket:`` line that names none
+RE_TICKET_IN = re.compile(r"(?<![A-Za-z0-9-])T-\d{4,}(?![A-Za-z0-9-])")
+RE_NO_TICKET = re.compile(r"[\W_]*(?:(?:none|no|n/a|null)\b.*)?$", re.I | re.S)
+
+
+def ticket_id(text):
+    """The ticket a ``Ticket:`` line names: the id it opens with (behind any markup), else the
+    only one in it; '' for none, or several (#193)."""
+    text = str(text or "")
+    ids = RE_TICKET_IN.findall(text)
+    if not ids or RE_NO_TICKET.match(text):
+        return ""
+    opens = re.match(r"[\s`*_\[(\"']*", text).end()
+    return ids[0] if text.startswith(ids[0], opens) or len(set(ids)) == 1 else ""
+
+
+def home_there(home):
+    """Whether ``home`` is on this machine: a folder that holds something (an uninitialised
+    submodule is an empty one, #193)."""
+    try:
+        return any(n != ".git" for n in os.listdir(home))
+    except OSError:
+        return False
+
+
+def kept_reviews():
+    """The folder a review is kept in when the home it belongs to cannot take it, laid out as
+    an audits folder; ``reviews.py`` looks there too (#193). ``ACADEMY_KEPT_REVIEWS``, else
+    ``academy-kept-reviews`` in the system's temp folder."""
+    import tempfile
+    return (os.environ.get("ACADEMY_KEPT_REVIEWS") or os.path.join(
+        tempfile.gettempdir(), "academy-kept-reviews")).replace("\\", "/")
+
+
 def listed_homes(ws):
     """``{instance: home}``: the Researcher homes of workspace.json, by instance name."""
     return {n: i["home"] for n, i in sorted(((ws or {}).get("instances") or {}).items())

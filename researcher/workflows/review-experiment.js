@@ -151,6 +151,7 @@ const DECIDE = {
     reproduction: { type: 'string', description: 'a reproduction request a landed run made (another profile), or empty' },
     home: { type: 'string', description: 'the home decide --json printed, verbatim: where it looked' },
     instance: { type: 'string', description: 'the instance decide --json printed' },
+    listed_home: { type: 'string', description: 'the listed_home decide --json printed, verbatim (empty when it is)' },
     landed: { type: 'array', items: { type: 'string' }, description: 'the landed run ids decide --json printed, verbatim' },
     kept: { type: 'array', items: { type: 'string' }, description: 'the kept list decide --json printed, verbatim' },
     elsewhere: { type: 'array', description: 'the elsewhere list decide --json printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
@@ -466,6 +467,10 @@ async function landedElsewhere(run, f) {
 // ---- Review: the table says which run; one relaunch for a run that did not land ----
 phase('Review')
 if (!LATER) {
+  // #193: the runs of a ticket land in the home workspace.json lists, so a pass that decides in
+  // another checkout of it would never see them: said before a run is paid for
+  if (A.ticket && d.listed_home && (d.state === 'need-A' || d.state === 'need-B'))
+    return Object.assign(out, { outcome: 'not-started', reason: `${HOME} is a checkout workspace.json does not list: the runs of ${A.ticket} land in ${d.listed_home}. Give that home, or run the pass without a ticket from this checkout` })
   const tried = {}
   const known = new Set()            // the ids of the runs landed before the one just made
   while (d && (d.state === 'need-A' || d.state === 'need-B')) {

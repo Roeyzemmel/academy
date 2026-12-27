@@ -312,6 +312,21 @@ class TestDecisionSummary(unittest.TestCase):
         self.assertEqual(groups["proof"], ["T-0006"])
         self.assertNotIn("T-0001", sum(groups.values(), []))
 
+    def test_the_ask_of_a_blocked_ticket_stays_on_the_page(self):
+        """#193 point 7: the question opens with the block reason, which filled the line."""
+        import decisions
+        q = decisions._ticket_question({"ask": "Rerun the search on the wider class"}, "run A landed elsewhere " * 20)
+        line = wr._clip_question(q, 240)
+        self.assertLessEqual(len(line), 240)
+        self.assertTrue(line.startswith("Blocked: run A landed elsewhere"))
+        self.assertTrue(line.endswith("... The ask: Rerun the search on the wider class?"), line)
+        line = wr._clip_question(decisions._ticket_question({"ask": "x " * 300}, "short"), 240)
+        self.assertLessEqual(len(line), 240)
+        self.assertTrue(line.startswith("Blocked: short. The ask: x x"))
+        self.assertGreater(len(line), 230)
+        self.assertEqual(wr._clip_question("y" * 300, 240), wr._clip("y" * 300, 240))
+        self.assertEqual(wr._clip_question("Read it?", 240), "Read it?")
+
     def test_unknown_kind_is_real_not_dropped(self):
         s = wr.summarise_decisions([{"id": "T-0009", "source": "ticket-human", "question": "?"}])
         self.assertEqual(s["routine"], 0)

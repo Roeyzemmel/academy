@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import sys
 import unittest
 
 from _fixtures import Workspace, write
@@ -257,6 +258,120 @@ class LandReviewTests(Workspace):
         action, why = land_review.land(self.event(report(), cwd=self.L))
         self.assertEqual(action, "nohome")
         self.assertIn("is not there", why)
+
+    # ---- #193: a home that cannot be written, a Ticket line not as asked, the brief's ticket ----
+
+    def unwritable(self, home):
+        write(os.path.join(home, "audits"), "a file where the folder should be\n")
+
+    def test_a_home_that_cannot_be_written_loses_no_review(self):
+        self.put_ticket("T-0003", "researcher@t")
+        self.unwritable(self.R)
+        for text, extra, want in ((report(), {}, "landed"), (report(verdict="?"), {"stop_hook_active": True}, "unparsed")):
+            action, path = land_review.land(self.event(text, cwd=self.O, **extra))
+            self.assertEqual(action, want)
+            meta = self.landed_under(path, self.O)
+            self.assertIn("could not be written", meta["home_note"])
+            self.assertIn("researcher@t", meta["home_note"])
+        out = self.run_hook("land_review.py", self.event(report(), cwd=self.O))[1]["systemMessage"]
+        self.assertIn("could not be written", out)
+        # nowhere else to go: the kept folder, and the message names it
+        out = self.run_hook("land_review.py", self.event(report(), agent_id="ag-9"))[1]["systemMessage"]
+        self.assertIn(self.KEPT + "/ew-check/", out.replace("\\", "/"))
+        d = json.loads(self.run_script("reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A", "--json")[1])
+        self.assertIn(self.KEPT, [f["home"] for f in d["found"]])
+        self.assertEqual({f["instance"] for f in d["found"] if f["home"] == self.KEPT}, {"researcher@t"})
+        # not even that one: said, never silent
+        os.environ["ACADEMY_KEPT_REVIEWS"] = os.path.join(self.R, "audits", "x")
+        out = self.run_hook("land_review.py", self.event(report()))[1]["systemMessage"]
+        self.assertIn("NOT landed", out)
+        self.assertIn("could not be written", out)
+
+    def test_an_error_of_the_hook_is_said_to_the_session(self):
+        from unittest import mock
+        for agent, said in (("researcher:experiment-reviewer", 1), ("general-purpose", 0)):
+            with mock.patch.object(land_review, "land", side_effect=KeyError("subject")), \
+                    mock.patch.object(ac, "read_event", return_value=self.event(report(), agent=agent)), \
+                    mock.patch.object(ac, "emit") as emit, mock.patch.object(sys, "stderr"):
+                self.assertEqual(land_review.main(), 0)
+            self.assertEqual(["NOT landed" in str(c) for c in emit.call_args_list], [True] * said)
+
+    def test_a_ticket_line_with_more_than_the_id_is_followed(self):
+        self.put_ticket("T-0003", "researcher@t")
+        for line in ("T-0003 (review)", "**T-0003**", "`T-0003`.", "[T-0003](x), relayed from T-0002", "the review ticket T-0003"):
+            with self.subTest(line=line):
+                text = report().replace("Ticket: T-0003", "Ticket: " + line)
+                meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.R)
+                self.assertEqual((meta["ticket"], meta.get("home_note")), ("T-0003", None))
+                self.assertEqual(reviews._ticket({"ticket": line}), "T-0003")
+        for line in ("T-0003-draft", "either T-0003 or T-0004", "the review"):
+            with self.subTest(line=line):
+                text = report().replace("Ticket: T-0003", "Ticket: " + line)
+                meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
+                self.assertIn("names no one ticket", meta["home_note"])
+        for line in ("none", "none (T-0003 is another's)", "n/a", "-"):
+            text = report().replace("Ticket: T-0003", "Ticket: " + line)
+            meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
+            self.assertNotIn("home_note", meta)
+
+    def briefed(self, brief):
+        rows = [{"type": "user", "message": {"role": "user", "content": brief}},
+                {"type": "assistant", "message": {"model": "claude-fable-5-1", "content": [{"type": "text", "text": "x"}]}},
+                {"type": "user", "message": {"role": "user", "content": "Ticket: T-0004."}}]
+        return write(os.path.join(self.tmp, "agent.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_the_ticket_of_the_brief_wins_over_the_reports(self):
+        """A run that copied another ticket's id landed in that Researcher's home, unsaid, and
+        the pass launched it again."""
+        self.put_ticket("T-0003", "researcher@old")
+        self.put_ticket("T-0005", "researcher@t")
+        for brief in (reviews.brief("lab:ew-check", "A", "r.json", "T-0005", None),
+                      [{"type": "text", "text": reviews.brief("lab:ew-check", "A", None, "T-0005", None)}]):
+            meta = self.landed_under(land_review.land(self.event(report(), cwd=self.O,
+                                                                 agent_transcript_path=self.briefed(brief)))[1], self.R)
+            self.assertEqual(meta["ticket"], "T-0005")
+            self.assertIn("names T-0003", meta["home_note"])
+        # the same ticket, or a brief with none: as before
+        for t in ("T-0003", None):
+            tp = self.briefed(reviews.brief("lab:ew-check", "A", None, t, None))
+            meta = self.landed_under(land_review.land(self.event(report(), agent_transcript_path=tp))[1], self.O)
+            self.assertNotIn("home_note", meta)
+        # the session's own transcript is not the run's brief
+        tp = self.briefed(reviews.brief("lab:ew-check", "A", None, "T-0005", None))
+        self.landed_under(land_review.land(self.event(report(), transcript_path=tp))[1], self.O)
+
+    def test_an_empty_folder_is_no_home(self):
+        """An uninitialised submodule: the folder is there and holds nothing."""
+        self.put_ticket("T-0003", "researcher@old")
+        os.remove(os.path.join(self.O, "README.md"))
+        meta = self.landed_under(land_review.land(self.event(report()))[1], self.R)
+        self.assertIn("is not there or is empty", meta["home_note"])
+        self.assertEqual(os.listdir(self.O), [])
+        for args in (["home", "--ticket", "T-0003"], ["--home", self.O, "decide", "lab:ew-check", "--json"]):
+            rc, out, err = self.run_script("reviews.py", *args)
+            self.assertEqual((rc, out), (2, ""), args)
+            self.assertIn("is not there or is empty", err)
+
+    def test_a_run_landed_in_an_unlisted_checkout_is_also_kept_where_any_clerk_looks(self):
+        self.put_ticket("T-0003", "researcher@t")
+        second = self.checkout()
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        self.landed_under(land_review.land(self.event(report(), cwd=second))[1], second)
+        os.environ["ACADEMY_WORKSPACE"] = self.ws_path
+        look = lambda cwd: [f["home"] for f in json.loads(self.run_script(
+            "reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A", "--json", cwd=cwd)[1])["found"]]
+        self.assertEqual((look(self.L), look(second)), ([self.KEPT], [second]))      # one run, named once
+        # a listed home is looked in anyway: nothing more is kept
+        shutil.rmtree(self.KEPT)
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+        self.assertFalse(os.path.exists(self.KEPT))
+
+    def test_decide_names_the_listed_home_of_an_unlisted_checkout(self):
+        second = self.checkout()
+        for home, want in ((self.R, ""), (second, self.R), (self.O, "")):
+            d = json.loads(self.run_script("reviews.py", "--home", home, "decide", "lab:ew-check", "--json")[1])
+            self.assertEqual(d["listed_home"], want)
 
     def test_legacy_researcher_home_lands_under_default_audits(self):
         action, path = land_review.land(self.event(report(), cwd=self.O))
