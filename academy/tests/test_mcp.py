@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -26,6 +27,7 @@ sys.path.insert(0, HERE)
 import _env  # noqa: E402
 import academy_common as ac  # noqa: E402
 from tools.claims import check_grounds  # noqa: E402
+from tools import claims as claims_tool  # noqa: E402
 from tools import library as lib  # noqa: E402
 from tools import ToolError  # noqa: E402
 
@@ -1551,6 +1553,25 @@ Corners of $P$ are cycles.
 ## History
 - 2026-09-20: created
 """
+
+
+class TestNotebookArguments(unittest.TestCase):
+    def test_the_ruling_and_the_checked_citations_reach_set_status(self):
+        cls = next(c for c in vars(claims_tool).values() if hasattr(c, "_s1_set_status"))
+        me = mock.MagicMock()
+        me._s1_verdict_refs.return_value = ["audits/GEO-1/p/A.md"]
+        me.s1kb.lookup.return_value = ("GEO-1", True)
+        me.s1kb._verdict_relpath.return_value = "audits/GEO-1/p/A.md"
+        me.s1kb.verdict_file_problems.return_value = []
+        me._cli.return_value = {"exit": 0}
+        g = {"basis": "proof", "ruling": "T-0009", "established": ["bib:K#1", "bib:K#2"]}
+        cls._s1_set_status(me, "s1", tempfile.gettempdir(), "GEO-1", "proved", "proved", g, None)
+        argv = me._cli.call_args[0][1]
+        i = argv.index("--ruling")
+        self.assertEqual(argv[i:], ["--ruling", "T-0009", "--established", "bib:K#1",
+                                    "--established", "bib:K#2"])
+        cls._s1_set_status(me, "s1", tempfile.gettempdir(), "GEO-1", "sketch", "sketch", g, "why")
+        self.assertNotIn("--ruling", me._cli.call_args[0][1])
 
 
 class TestServerSaysWhereThingsAre(McpTestBase):

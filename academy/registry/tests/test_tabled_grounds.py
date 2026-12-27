@@ -10,7 +10,7 @@ import unittest
 import test_items_keeper as K
 import test_s1_modulo_independent as S
 from _util import write
-from registry.core import itemedit, stale, tabled
+from registry.core import discharge, itemedit, stale, tabled
 from registry.profiles import fsl
 
 
@@ -103,12 +103,14 @@ class TabledGrounds(K.KeeperFixture):
         fsl.set_status(self.lab, "lab:s", "proved", {k: v for k, v in g.items() if k != "modulo"})
         self.assertEqual(self.rec("s").status, "proved")
 
-    def test_the_union_of_a_disagreement_loses_nothing(self):
+    def test_a_disagreement_waits_for_the_ruling_whatever_the_grounds_name(self):
+        """The union too is the human's to choose (docs/protocol.md 6.3): test_tabled_review
+        applies the rulings."""
         g = self.whole(modulo=["lab:in-b"], lines="modulo: lab:in-b\nblocking: step 3\n")
         self.edit("B", ("modulo: lab:in-b\n", "modulo: none\n"))
-        self.refused(lambda: fsl.set_status(self.lab, "lab:s", "proved", dict(g, modulo=None)),
-                     "the claim modulo lab:in-b")
-        fsl.set_status(self.lab, "lab:s", "proved-modulo", g)
+        for status, grounds in (("proved", dict(g, modulo=None)), ("proved-modulo", g)):
+            self.refused(lambda s=status, x=grounds: fsl.set_status(self.lab, "lab:s", s, x),
+                         "disagreement", "lab:in-b", "the human's ruling", "grounds.ruling")
 
     def test_without_the_table_nothing_is_proved(self):
         g = self.runs(key="C1")
@@ -173,6 +175,20 @@ class NotebookSetStatus(unittest.TestCase):
         v = self.landed(("landed_by", "modulo: [flat:FND-3]\nlanded_by"))
         rc, err = self.set("FND-1", "proved", "--verdict", v, "--human", "I checked it")
         self.assertEqual(rc, 0, err)
+
+    def test_the_ruling_and_the_checked_citations_reach_the_table(self):
+        v = self.landed(("landed_by", "modulo: [bib:K14#\u00a72.1]\nlanded_by"))
+        cards = self.root / "cards"
+        write(cards / "K14" / "a.md", "---\nkey: K14\npinpoint: 'NEW, \u00a72.1 Points'\nverdict: match\n---\n")
+        with K.mock.patch.object(discharge, "library_cards", return_value=cards):
+            self.refused(v, "proved", words=["grounds.established"])
+            rc, err = self.set("FND-1", "proved", "--verdict", v, "--established", "bib:K14#\u00a72.1")
+        self.assertEqual(rc, 0, err)
+        p = self.root / "audits" / "FND-1" / "2026-10-12-T-0001" / "B.md"
+        p.write_text(p.read_text(encoding="utf-8").replace("modulo: [bib:K14#\u00a72.1]", "modulo: []"),
+                     encoding="utf-8")
+        self.refused(v, "proved", words=["settle-dependencies", "grounds.ruling"])
+        self.refused(v, "proved", "--ruling", "T-0777", words=["grounds.ruling T-0777 cannot be applied"])
 
     def test_a_non_primary_model(self):
         v = self.landed(("claude-opus-5-5", "claude-sonnet-5-5"))

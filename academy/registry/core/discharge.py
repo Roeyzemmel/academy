@@ -249,6 +249,77 @@ def established_now(item, own_ns, repo):
     return out
 
 
+def successor(item, own_ns, repo, limit=16):
+    """The id that stands today for the input ``item``, a whole record whose id is gone,
+    superseded or dropped, when the registry records it: the one active record whose
+    ``supersedes`` names it (or its own ``superseded_by``), followed through a chain. None when
+    ``item`` is a live record, one item of a record, a citation or text, and when the registry
+    names no successor, or more than one."""
+    s = ac.unquoted(item)
+    if s.startswith("bib:") or schema.split_item(s)[1]:
+        return None
+    head, _pointer = _head(s)
+    if head is None:
+        return None
+    qid = head if head.split(":", 1)[0] in workspace.namespaces() and ":" in head else \
+        "%s:%s" % (own_ns, head)
+    seen = {qid}
+    for _ in range(limit):
+        rec = federation.resolve(qid, repo)[1]
+        if rec is not None and _live(rec):
+            return qid if len(seen) > 1 else None
+        nxt = _superseders(rec.qid if rec is not None else qid, rec, repo) - seen
+        if len(nxt) != 1:
+            return None
+        qid = nxt.pop()
+        seen.add(qid)
+    return None
+
+
+def _live(rec):
+    return str(rec.fields.get("lifecycle") or "active") not in _grounds.LIFECYCLE_TARGETS and \
+        rec.status not in _grounds.LIFECYCLE_TARGETS
+
+
+def _superseders(qid, rec, repo):
+    """The ids recorded as replacing ``qid``: ``superseded_by`` of its record (schema v1), and
+    every record of the homes beside ``repo`` whose ``supersedes`` names it."""
+    def ids(v, ns):
+        return {x if ":" in x and x.split(":", 1)[0] in spaces else "%s:%s" % (ns, x)
+                for x in (str(i).strip() for i in (v if isinstance(v, list) else [v])) if x}
+    spaces = workspace.namespaces()
+    out = ids(rec.fields.get("superseded_by") or [], rec.ns) if rec is not None else set()
+    for ns, st in federation.reachable(repo).items():
+        out |= {r.qid for r in st.records.values()
+                if qid in ids(r.fields.get("supersedes") or [], ns)}
+    return out
+
+
+def checked_by_hand(item, repo):
+    """``(established, detail)`` of a ``bib:KEY#PIN`` that the grounds' ``established`` names:
+    the concluder read the card and passed the input by ``--established``, because the card is
+    filed under a longer pinpoint. The card is still what decides: one of KEY whose pinpoint
+    field names PIN first (``ac.names_first``) and whose verdict is ``match``."""
+    s = ac.unquoted(item)
+    if not s.startswith("bib:"):
+        return False, "only a citation can be named so; the registry says what a record is"
+    key, _, pin = s[len("bib:"):].partition("#")
+    cards = library_cards(repo)
+    if cards is None or not (cards / key.strip()).is_dir():
+        return False, "the library has no card of %s" % key.strip()
+    said = []
+    for p in sorted((cards / key.strip()).glob("*.md")):
+        meta = {} if p.name.startswith("_") else _card_meta(p)
+        if ac.names_first(pin, meta.get("pinpoint")):
+            said.append((str(meta.get("verdict") or "no verdict").strip().lower(), p.name))
+    if any(v == CARD_MATCH for v, _n in said):
+        return True, "card %s/%s, %s" % (key.strip(), next(n for v, n in said if v == CARD_MATCH),
+                                         CARD_MATCH)
+    return False, "no card of %s names %s first in its pinpoint field with verdict %s%s" % (
+        key.strip(), pin.strip(), CARD_MATCH,
+        " (%s)" % ", ".join("%s: %s" % (n, v) for v, n in said) if said else "")
+
+
 def modulo_of(store, rid):
     """The record's ``modulo`` list ([] when none), or None for a schema-v1 record."""
     kb = getattr(store, "kb", None)

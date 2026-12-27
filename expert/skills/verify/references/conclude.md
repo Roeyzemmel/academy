@@ -383,7 +383,10 @@ a reword's base chain or an amend suggestion name that is established **now** (a
 `proved` record on its current statement, a `match` card, a notation-only definition:
 the discharge's rule) counts as if you had listed it, and is reported in
 `established_inputs`. `--established` adds what the registry cannot show; never pass
-`--no-registry` in a conclude.
+`--no-registry` in a conclude. A citation you add so (its card is filed under a longer
+pinpoint, `bib:LMW16#§2.1` for "NEW pinpoint, §2.1 ...") goes into the grounds'
+`established`; the claim-keeper counts it only when a card of that key names the pinpoint
+first in its pinpoint field with verdict `match`. For any other, file the `cite` ticket.
 
 **The definition rule** (the human's ruling of 2026-11-20 on #103, replacing T-0148): a
 definition in a CONFIRMED run's modulo list **is an input**, giving `proved-modulo`,
@@ -525,7 +528,9 @@ LF, Markdown, written by you:
      options when its ask names them, #125: name each option's action plainly, e.g.
      "re-run", "wait until X is proved"), and files the keeper's
      `decision` ticket (or the re-run's `verify` ticket) itself (#121 item 4). Do not
-     file the keeper ticket for a ruling yourself;
+     file the keeper ticket for a ruling yourself: its grounds name the ruling (`ruling`),
+     and without a ruling on the board the claim-keeper sets nothing on such a pass, the
+     union included;
    - a missing card: kind `cite`.
 
    **A claim's repair names the claim first in `refs`** (every `prove` ticket: a blind GAP's,

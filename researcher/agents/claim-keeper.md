@@ -94,7 +94,18 @@ table about the same two runs (#194), on every route (one item, the whole record
 notebook): it refuses a status the table does not propose on them (a run on a model that is
 not a primary, runs still to be settled), and an input the table leaves open that the
 grounds' `modulo` does not name and that is not established now. Add the input it names to
-`modulo` and set `proved-modulo`; never drop it to get `proved`.
+`modulo` and set `proved-modulo`; never drop it to get `proved`. The refusal says what is
+missing (a settler record, a ruling, the other run, a new pass): report that.
+
+- **A ruling.** On two CONFIRMED runs that name different inputs (a disagreement, or a settler
+  that stopped) no list is taken without the human's ruling, the union included. Pass the
+  grounds of its follow-up ticket whole: `ruling` is the ruling's ticket, and the server reads
+  the answer on the board (the human's own, on this claim and this pass). Never write a
+  `ruling` that the ticket you work does not give.
+- **An input whose record was replaced** counts under the record that supersedes it: name that
+  one in `modulo`.
+- **`established`** (from the decision table's grounds): citations the concluder checked by
+  hand. Pass it as given; the server looks at the card.
 
 A capped verdict (`capped: true` in the landed file), a PLAUSIBLE, a single run, a
 disagreement, or grounds you cannot find: **no status change**. Attach what exists

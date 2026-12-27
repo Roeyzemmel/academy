@@ -2180,7 +2180,7 @@ def _landed_pair(kb, folder, eid):
     return out
 
 
-def table_problems(kb, vrel, eid, label, modulo=()):
+def table_problems(kb, vrel, eid, label, modulo=(), ruling=None, established=()):
     """Why the Expert's decision table does not carry ``eid`` to ``label`` with ``modulo`` on
     the pass of the landed review record ``vrel`` (#194, ``core.tabled``: the inputs its runs
     name, the models they ran on); [] when it does, for another target, and for a verdict
@@ -2203,7 +2203,8 @@ def table_problems(kb, vrel, eid, label, modulo=()):
             paths = _landed_pair(kb, path.parent, eid)
     from ..core import federation as _fed      # late: it imports the profiles
     ns = _own_prefixes(kb)[0][:-1]
-    return _tabled.problems(_fed.store(ns, Path(kb.root)), eid, label, modulo, paths)
+    return _tabled.problems(_fed.store(ns, Path(kb.root)), eid, label, modulo, paths,
+                            ruling=ruling, established=established)
 
 
 def _item_input(kb, head, key):
@@ -2397,7 +2398,7 @@ def cmd_set_status(args) -> int:
     if e.v2 is not None and vrel is not None and not args.human:
         # proved-modulo without --modulo keeps the record's own; proved drops it
         named = (modulo or e.v2.get("modulo") or []) if args.label == "proved-modulo" else []
-        probs = table_problems(kb, vrel, eid, args.label, named)
+        probs = table_problems(kb, vrel, eid, args.label, named, args.ruling, args.established or ())
         if probs:
             print("set-status: refused:\n- " + "\n- ".join(probs), file=sys.stderr)
             return 1
@@ -3095,6 +3096,11 @@ def build_parser():
     ss.add_argument("--modulo", metavar="ID", action="append", help="proved-modulo "
                     "(v2): a missing input, repeatable; replaces the record's `modulo` "
                     "(kept when not given; proved drops it)")
+    ss.add_argument("--ruling", metavar="T-NNNN", help="the human's ruling on the modulo "
+                    "lists of the verdict's pass (an Expert's decision ticket, answered)")
+    ss.add_argument("--established", metavar="bib:KEY#PIN", action="append", help="a citation "
+                    "of the runs checked against its card by hand, repeatable: counted when "
+                    "the card names that pinpoint first and its verdict is match")
     ss.set_defaults(func=cmd_set_status)
     r = sub.add_parser("resolve", parents=[common])
     r.add_argument("text", nargs="+")

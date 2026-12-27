@@ -79,6 +79,30 @@ def card_doubt(pin, stem, field=""):
     return "its file name is alike, and its pinpoint field says %s" % str(field).strip()
 
 
+_WORDS = {"section": "sect", "sec": "sect", "\u00a7": "sect", "thm": "theorem", "lem": "lemma",
+          "prop": "proposition", "cor": "corollary", "def": "definition", "defn": "definition",
+          "rmk": "remark", "rem": "remark", "ex": "example", "ch": "chapter"}
+_RE_LABELLED = re.compile(r"(?i)(\b[a-z]+\.?|\u00a7)\s*(\d[\d.]*(?:\s*\(\w{1,3}\))*['\u2019\u2032]?)")
+
+
+def _labelled(text):
+    m = _RE_LABELLED.search(str(text or ""))
+    if not m:
+        return None
+    word = m.group(1).lower().rstrip(".")
+    return _WORDS.get(word, word), pin_key("x" + m.group(2).rstrip("."))[1:]
+
+
+def names_first(pin, field):
+    """Whether the first pinpoint a card's ``field`` names is ``pin``, whatever stands around
+    it and however its word is abbreviated (``Sect. 3.5 The developing map`` for ``Sect3.5``,
+    ``NEW pinpoint, \u00a72.1`` for ``Section 2.1``). Looser than :func:`card_at`: only for an
+    input that a person or a run says it checked against the card (``grounds.established``)."""
+    want = _labelled(pin)
+    rest = _RE_LABELLED.sub("", str(pin or ""), count=1).strip(" .")
+    return bool(want) and not rest and want == _labelled(field)
+
+
 def card_at(pin, stem, field=""):
     """Whether the card of file ``<stem>.md`` with ``pinpoint: <field>`` is the card at
     ``pin`` (:func:`card_doubt`)."""

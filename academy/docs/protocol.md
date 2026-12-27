@@ -810,6 +810,14 @@ result. A second record files nothing new and completes an interrupted one
 (`academy/scripts/rulings.py`; #121 item 4). The lists are the decision table's reduced
 ones when the pass holds `S-table.json`; a dependency-settler stop that leaves no status
 (`S.json`: case 12, 11, or 7 with no existing result) offers only (c) and (d).
+
+The follow-up's grounds name the ruling (`ruling: T-NNNN`), and the claim-keeper's server
+applies it, after a disagreement and after a settler stop alike, only when the board holds it
+as the human's: the ticket is an Expert's decision ticket to the human on this claim and on
+the pass of these two runs, its last `human decision:` line is the human's own, and that line
+takes a list ((a), (b), or an option of the ticket that accepts one). The status is
+`proved-modulo` the ruled list. Without it neither list is taken, the union included. A ruling
+is on the pass it names: it does not carry through a later rewording of the statement.
 A ruling whose ask carries its own lettered options is read by them (#125): `record
 --choice <letter>` takes the ticket's own option, classified by keyword (re-run, accept,
 wait, split, decline), and `--action <what>` names the answer by what it does (refused

@@ -1947,6 +1947,25 @@ class AmendTableTests(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_a_citation_passed_by_hand_is_named_in_the_grounds(self):
+        """The claim-keeper has to check it: the registry shows no such card."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for run in "AB":
+                paths.append(os.path.join(d, run + ".md"))
+                with open(paths[-1], "w", encoding="utf-8") as fh:
+                    fh.write("---\nsubject: paper:lem:x\nrun: %s\nrun_id: rv-%s\nverdict: CONFIRMED\n"
+                             "modulo: [bib:ZZ00#\u00a72.1]\nmodel: claude-opus-5-5\n"
+                             "statement_hash: abc123\n---\n\nr\n" % (run, run))
+            _c, out, _e = fixtures.run_script("decision_table.py", None, paths + ["--json"])
+            self.assertEqual((out["pending_inputs"], "established" in out["grounds"]),
+                             (["bib:ZZ00#\u00a72.1"], False))
+            _c, out, _e = fixtures.run_script("decision_table.py", None, paths + [
+                "--established", "bib:ZZ00#\u00a72.1, paper:lem:y", "--json"])
+            self.assertEqual(out["pending_inputs"], [])
+            self.assertEqual(out["grounds"]["established"], ["bib:ZZ00#\u00a72.1"])
+
 
 class RewordOnAmendBaseTests(unittest.TestCase):
     """#149: a reword run's base pass confirmed through the amend route (A CONFIRMED with

@@ -29,9 +29,10 @@ class Runs:
     """What ``grounds.check_verdict_refs`` asks about the runs of item ``key`` of ``rec``
     for a change to ``status`` with the grounds' ``modulo``."""
 
-    def __init__(self, st, rec, key, status, modulo):
+    def __init__(self, st, rec, key, status, modulo, established=(), ruled_out=()):
         self.st, self.rec, self.key, self.status = st, rec, key, status
-        self.modulo = list(modulo)
+        self.modulo, self.established = list(modulo), list(established)
+        self.ruled_out = [_dis.input_key(x, rec.ns, st.home) for x in ruled_out]
         self.dt = stale.decision_table()
         self.keys = list(st.structure(rec.id)["items"])
 
@@ -92,13 +93,11 @@ class Runs:
 
     def lost(self, x):
         """Why input ``x``, which a run names for the item, is lost by the grounds: None
-        when their modulo names it (in any spelling) or it is established now."""
+        when it is not (``tabled.lost``), or when the human's ruling leaves it out."""
         ns, home = self.rec.ns, self.st.home
-        k = _dis.input_key(x, ns, home)
-        if any(_dis.input_key(m, ns, home) == k for m in self.modulo):
+        if _dis.input_key(x, ns, home) in self.ruled_out:
             return None
-        a = _dis.established_now(x, ns, home)
-        return None if a["established"] else (a["why"] or "%s is not established" % x)
+        return tabled.lost(x, ns, home, self.modulo, self.established)
 
 
 def _word(dt, path, rec, key):

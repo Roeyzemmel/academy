@@ -709,6 +709,10 @@ class RegistryBackend(ClaimsBackend):
             for m in [mods] if isinstance(mods, str) else mods:
                 m = str(m).strip()
                 argv += ["--modulo", m[len(ns) + 1:] if m.startswith(ns + ":") else m]
+        if settling and g.get("ruling"):
+            argv += ["--ruling", str(g["ruling"]).strip()]
+        for x in _grounds.modulo_list({"modulo": g.get("established")}) if settling else ():
+            argv += ["--established", x]
         res = self._cli(ns, argv)
         if res["exit"] != 0:
             raise ToolError("refused: %s" % (res["stderr"] or res["stdout"]).strip())
@@ -1034,6 +1038,9 @@ GROUNDS = {"type": "object", "description": "See check_grounds: basis (proof | "
                                             "run_id, grader_role, statement_hash, commit, "
                                             "ref), producer_role, statement_hash, commit, "
                                             "validation_passed, outcome, modulo, note; "
+                                            "ruling: the ticket of the human's answer on "
+                                            "the pass's modulo lists; established[]: bib: "
+                                            "inputs checked against their card by hand; "
                                             "every verdict's ref is its landed review "
                                             "record; superseded: superseded_by; "
                                             "human: quote, where (an agent: the T-/P- "

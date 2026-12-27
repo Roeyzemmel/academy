@@ -717,9 +717,52 @@ def _what(which, letter):
     return "(%s) the %s of both runs' modulo lists" % (letter or LETTER[which], which)
 
 
+def recorded(tid, workspace=None, board=None):
+    """The human's recorded answer to ruling ``tid``: its :func:`find_ruling` dict with
+    ``which`` (``union``, ``intersection`` or ``listed``) and ``modulo``, the list the answer
+    takes. AcademyError says why there is none: no such ticket, no ruling of an Expert to the
+    human, not answered by the human (their own thread line, as :func:`record` writes it),
+    the last answer is no list, or the settler's stop leaves no status. What the claim-keeper
+    checks a change on a ruling against (``grounds.ruling``, registry ``core.tabled``)."""
+    tid = str(tid or "").strip()
+    if not re.match(r"^T-\d{4,}$", tid):
+        raise ac.AcademyError("%r is no ticket id" % tid)
+    ws = workspace if workspace is not None else ac.load_workspace()
+    board = board if board is not None else ac.open_store(ws)
+    ticket = boardlib.get_ticket(board, tid)
+    _path, meta, body = ticket
+    r = find_ruling(board, tid, ws, ticket)
+    if r is None:
+        raise ac.AcademyError("%s is no ruling: an Expert's decision ticket to the human on the "
+                              "inputs of a pass with two CONFIRMED runs whose lists differ" % tid)
+    said = [t for _d, w, t in ac.thread_lines(body)
+            if w == ac.HUMAN and t.startswith("human decision:")]
+    if meta.get("status") in ("rejected", "cancelled"):
+        raise ac.AcademyError("%s is %s" % (tid, meta["status"]))
+    if not said:
+        raise ac.AcademyError("%s is not answered by the human yet" % tid)
+    m = RE_ANSWER_LINE.match(said[-1])
+    which = m.group(2) if m else ""
+    if which not in ("union", "intersection", "listed"):
+        raise ac.AcademyError("the human's last answer on %s takes no modulo list: \"%s\""
+                              % (tid, _short(said[-1])))
+    if r["no_status"]:
+        raise ac.AcademyError("%s: the dependency-settler stopped (%s): no list gives a status"
+                              % (tid, _stops_text(r)))
+    if which == "listed":
+        own = own_options(meta, body)
+        if m.group(1) not in own:
+            raise ac.AcademyError("%s: the option (%s) of the answer is not in the ticket"
+                                  % (tid, m.group(1)))
+        modulo = _accept_list(r, own[m.group(1)], force=True)[1]
+    else:
+        modulo = list(r[which])
+    return dict(r, which=which, modulo=modulo)
+
+
 def grounds(r, which, quote="", modulo=None, letter=None):
     modulo = list(r[which]) if modulo is None else list(modulo)
-    g = {"basis": "proof", "verdicts": [dict(v) for v in r["verdicts"]],
+    g = {"basis": "proof", "ruling": r["id"], "verdicts": [dict(v) for v in r["verdicts"]],
          "producer_role": r["producer_role"], "statement_hash": r["statement_hash"],
          "note": "the human's ruling %s: %s%s"
                  % (r["id"], _what(which, letter), (" -- " + quote) if quote else "")}
@@ -814,7 +857,7 @@ def plan(r, which, comment="", modulo=None, letter=None):
     return {"to": r["keeper"], "kind": "decision",
             "title": "Status of %s -> %s (ruling %s)" % (r["subject"], status, r["id"]),
             "ask": "Set %s to %s%s (claims_set_status) on the human's ruling %s (%s), with "
-                   "the grounds below." % (r["subject"], status,
+                   "the grounds below (their `ruling` names it)." % (r["subject"], status,
                                             (" modulo " + _fmt(g["modulo"])) if g.get("modulo") else "",
                                             r["id"], which),
             "deliverable": "The status is set with grounds, or the ticket is rejected with "

@@ -1420,6 +1420,20 @@ def researcher_for(subject, workspace, bears_on=(), parties=()):
                      "ticket's parent chain names one: the human decides" % subject)
 
 
+def _hand_checked(res, given, established_of):
+    """Writes into every grounds of ``res`` the citations of ``--established`` that the
+    registry itself does not show established (``established``): the claim-keeper checks them
+    against the card's pinpoint field, and otherwise reads them as lost."""
+    cites = [x for x in given if x.startswith("bib:")]
+    if cites and established_of is not None:
+        known = established_of(cites)
+        cites = [x for x in cites if x not in known]
+    if cites:
+        for r in [res] + list((res.get("items") or {}).values()):
+            if r.get("grounds"):
+                r["grounds"]["established"] = list(cites)
+
+
 def _grounds(recs, modulo, note, producer_role=""):
     rows = [{"verdict": r["_eff"], "run_id": r.get("run_id") or "",
              "statement_hash": r.get("statement_hash") or "",
@@ -1786,6 +1800,9 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     res["items"] = {k: {key: r.get(key) for key in (
         "outcome", "proposed_status", "modulo", "pending_inputs", "grounds", "summary",
         "file_items", "anomalies")} for k, r in per.items()}
+    for k, r in per.items():        # what a ruling or the settler has left to decide for it
+        res["items"][k].update({key: r[key] for key in ("differing_inputs", "modulo_options")
+                                if r.get(key)})
     res["proposed_items"] = {k: [r["proposed_status"]] + list(
         r["modulo"] if r["proposed_status"] == "proved-modulo" else [])
         for k, r in per.items() if r.get("proposed_status")}
@@ -3405,6 +3422,8 @@ def main(argv=None):
                  links_of=registry_links, items_of=registry_items,
                  established_of=None if args.no_registry else registry_established,
                  steps=steps, steps_file=steps_file.replace("\\", "/"))
+    _hand_checked(res, _split_list(args.established),
+                  None if args.no_registry else registry_established)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):
