@@ -25,8 +25,9 @@ a dump of statuses full of metadata that I cannot comprehand".
    subject's own proof proves.
 5. **Dependencies are stated once**, in `uses`. The line "Uses" under each statement and
    the diagram "What rests on what" are drawn from it.
-6. **Statuses are small and honest.** One mark next to each statement, in plain words; a
-   tap leads to its row in the provenance. Ids, tickets, passes, hashes, paths and the
+6. **Statuses are small and honest.** No page shows a statement as better established than
+   the registry says, whatever this file contains. One mark next to each statement, in plain
+   words; a tap leads to its row in the provenance. Ids, tickets, passes, hashes, paths and the
    history of reviews appear only there, in the fold at the end.
 7. **Examples run through it.** One small surface, group or number that the reader meets
    in the first sections and sees again in the figures.
@@ -39,8 +40,10 @@ with a symbol, no spoiler, nothing said twice.
 
 ## The file
 
-One JSON object. A text field is a string or a list of lines (joined with newlines).
-Prose is Markdown with `$...$` and `$$...$$`; `###` is a heading inside a section.
+One JSON object, with these fields and no others. A text field is a string or a list of
+lines (joined with newlines). Prose is Markdown with `$...$` and `$$...$$`; `###` is a
+heading inside a section. HTML is shown as text. A key is a word of letters, digits, `-`
+and `_`.
 
 | key | what |
 |---|---|
@@ -50,8 +53,8 @@ Prose is Markdown with `$...$` and `$$...$$`; `###` is a heading inside a sectio
 | `glossary` | `{"key", "term", "text"}`: shown on hover wherever the prose says `[[?key]]` |
 | `references` | `{"key", "text"}`; our own paper is one of them, with the date of the build its numbers come from (`numbers_from` in the bundle) |
 | `provenance` | Markdown: how the page differs from the record (notation, shortened or rearranged proofs), what was reviewed |
-| `macros` | KaTeX macros, added to the bundle's |
-| `statements` | the statuses of the `bib:` ids the page shows, as before |
+| `macros` | KaTeX macros, `{"\\name": "TeX"}`; where the bundle has the same name, the bundle's counts |
+| `statements` | the `bib:` ids the page shows: `{"id", "title", "status"}`. The status is read from the bundle's card; yours can only lower it |
 
 **Blocks**, in reading order:
 
@@ -59,25 +62,32 @@ Prose is Markdown with `$...$` and `$$...$$`; `###` is a heading inside a sectio
 |---|---|
 | `{"text": …}`, `{"idea": …}` | prose; an idea gets the heading *The idea* |
 | `{"figure": key, …}` | `caption`, `alt`, `draw`, `controls` (below) |
-| `{"statement": key, …}` | `type` (Theorem, Lemma, Definition, Example, …), `title`, `text`, `uses` (keys, and `"@P\|Lemma 4.28"` for a citation), `standard` (textbook facts used), `proof`; `main: true` for a main result; `quoted: "[[@P\|Lemma 4.16]]"` for a cited one; `short` for the diagram when the title has mathematics; `shown` (one line: how the proof shown differs) and `note` (for the provenance) |
+| `{"statement": key, …}` | `type` (Theorem, Proposition, Lemma, Corollary, Claim, Conjecture, Fact, Observation, Statement; Remark, Example, Construction; Definition, Notation, Setting, Convention, Question, Problem), `title`, `text`, `uses` (keys, and `"@P\|Lemma 4.28"` for a citation), `standard` (textbook facts used), `proof`; `main: true` for a main result; `quoted: "[[@P\|Lemma 4.16]]"` for a cited one; `short` for the diagram when the title has mathematics; `shown` (one line: how the proof shown differs) and `note` (for the provenance) |
 | `{"proof_of": key, "text": …}` | a proof away from its statement: in the text (a main theorem) or in an appendix |
 
 **Where a statement's status comes from** (never from the writer):
 
-- `"id": "s1:GEO-1"`: its record. The subject itself is stated once with its `id`.
-- `"part_of": "s1:GEO-1", "step": "step 3"`: a step of that record's proof, stated as the
-  recorded proof states it. It inherits the record's status.
-- neither: the page's own; it says `"status": "not reviewed"`.
+- `"id": "s1:GEO-1"`: its record. On a claim's page `main` is the subject and nothing else;
+  it is stated once with its `id`, or, when its record has `items`, by all of them
+  (`"id": "s1:GEO-1#C2"`), each with its own status.
+- `"part_of": "s1:GEO-1", "step": "step 3"`: a step of that record's recorded proof, named as
+  the proof names it and stated no more strongly than there. It inherits the record's status
+  and its open inputs.
+- neither: the page's own; it says `"status": "not reviewed"`. A remark, an example or a
+  construction without a record is marked so whether it says it or not. Only a definition, a
+  notation or a question goes without a mark, so it must assert nothing.
 
-A definition, an example or a question needs none. The renderer names a statement by its
-status: what is not `proved` is a "Claimed lemma", a "Conjecture" or a "Refuted claim",
-also where the prose refers to it. In prose of your own keep to the same: no "we prove",
-no "it follows", of what is not proved.
+The mark shows whenever the registry's word is not `proved`, whatever the `type`. The name
+follows it: what is not proved is a "Claimed lemma", a "Conjecture" or a "Refuted claim",
+also where the prose refers to it, and the text under it is a "Sketch", an "Attempt" or an
+"Argument, not reviewed", without an end mark. A record reworded after its review
+(`proved (stale)`) reads "proved, reworded since", and is no theorem. Under a refuted
+statement stands no proof; the counterexample is a statement of its own.
 
 **References in prose**: `[[#key]]` a statement, figure or section of the page ("Lemma
 2.1"), `[[#key:2]]` its item 2, `[[@P|Lemma 4.16]]` a citation, `[[?key|words]]` a word with
 its definition on hover, `[[ns:id|words]]` a record that is not on the page, with its mark.
-Never type a number.
+Never type a number; the number of a cited statement stands inside its `[[@P|…]]`.
 
 ## Figures
 
@@ -87,8 +97,12 @@ every position from the mathematics** (a lattice, a gluing, a formula); never pl
 eye, and say in the caption when a picture is a schema. What it returns is the line under
 the picture: one sentence on what is seen now, with `$...$`.
 
+The code runs in a sandboxed frame of its own (`templates/deep-dive/figure.js`): it has `D`,
+`v` and JavaScript, no page, no network, no libraries. What it draws is sent to the page as
+shapes. Code that fails, or does not parse, leaves "This figure could not be drawn."
+
 `controls`, each a value `v.name`: `{"name", "label", "range": [lo, hi], "step", "value"}`
-(a slider) · `{"name", "label", "choice": [...], "labels": [...]}` (buttons) · `{"name",
+(a slider; with `"over": 10` it shows `v.name/10`, the number the reader sees in the picture) · `{"name", "label", "choice": [...], "labels": [...]}` (buttons) · `{"name",
 "steps": n}` (Back and Next, `v.name` from 0 to n−1: for stepping through a construction).
 
 | call | draws |
@@ -107,14 +121,27 @@ backslash of the code is `\\`, and of TeX inside a JavaScript string `\\\\`.
 
 ## What the renderer refuses
 
-A statement with no status, or with one of the writer's own; a statement with neither a
-proof nor a source, or quoted and proved; a use, or a reference outside the introduction,
-of what is stated later; a proof that cites what `uses` does not list; a claim's page whose
-first section has no main result, or that never states its subject; an appendix before a
-section of the text; a text that speaks of "the figure" in a section with none; a figure
-without `draw`, `alt` or `caption`; a key that is unknown or used twice; a ticket or packet
-id outside `provenance`. It notes, and does not refuse, a section that proves something
-before it gives an idea and a figure, and a statement nothing uses.
+- **The form**: a field that is unknown, missing or of the wrong kind, named by its place
+  (`sections[1].blocks[3].controls[0].range`); a key unknown or used twice; a figure without
+  `draw`, `alt` or `caption`; a ticket or packet id outside `provenance`.
+- **Status**: a statement with no status, or with one of the writer's own; a `main` that is not
+  the subject; a subject not stated, or stated by some of its items only; a `part_of` whose
+  record has no recorded proof, or whose step the proof does not have; a proof under a refuted
+  statement; a theorem whose record is a definition; a record that changed since the bundle was
+  gathered.
+- **Order**: a use, or a reference outside the introduction, of what is stated later; a proof
+  that cites what `uses` does not list; a statement with neither a proof nor a source, or with
+  both; a claim's page with no main result in the first section; an appendix before a section
+  of the text; a text that speaks of "the figure" in a section with none.
+- **Prose**: a bold **Theorem** or **Lemma** outside a statement block; a number typed by hand
+  ("Theorem 3.2", "Section 4"); "we prove", "is proved" when the subject is not (allowed in a
+  sentence that cites whose proof it is, or that says "given" when the subject is proved but
+  for its open inputs); a status word in a statement's title; `\def` and its like.
+
+It notes, and does not refuse, a section that proves something before it gives an idea and a
+figure, and a statement nothing uses. **What it cannot see is yours to keep**: whether a step
+is stated as in the record, whether a definition asserts something, whether the prose says
+more than the marks ("it follows", "hence always", "it is known").
 
 ## By kind
 
@@ -136,7 +163,7 @@ before it gives an idea and a figure, and a statement nothing uses.
  "lead": "A segment that joins opposite sides of a square and passes through its centre cuts it into two equal halves.",
  "hero": {"figure": "cut", "alt": "A square cut by a segment through its centre",
   "caption": "The unit square and a segment through its centre $c$.",
-  "controls": [{"name": "t", "label": "tilt", "range": [0, 10], "value": 3}],
+  "controls": [{"name": "t", "label": "tilt", "range": [0, 10], "value": 3, "over": 10}],
   "draw": ["const t = v.t/10;", "D.plane(0, 1, 0, 1);",
    "D.poly([[0,0],[t,0],[1-t,1],[0,1]], {fill: 'b', color: 'none'});",
    "D.poly([[0,0],[1,0],[1,1],[0,1]]);", "D.line([t,0], [1-t,1], {color: 1, width: 3});",
@@ -151,7 +178,7 @@ before it gives an idea and a figure, and a statement nothing uses.
   {"key": "turn-section", "heading": "The half-turn", "outline": "turns one part onto the other.", "blocks": [
    {"idea": "The square looks the same after a half-turn about its centre, and so does the segment."},
    {"figure": "half-turn", "alt": "A point of the square and its image", "caption": "A point $p$ and its image $p'$.",
-    "controls": [{"name": "x", "label": "$p$", "range": [1, 9], "value": 2}],
+    "controls": [{"name": "x", "label": "$p$", "range": [1, 9], "value": 2, "over": 10}],
     "draw": ["const p = [v.x/10, 0.2], q = [1-p[0], 1-p[1]];", "D.plane(0, 1, 0, 1);",
      "D.poly([[0,0],[1,0],[1,1],[0,1]]);", "D.line(p, q, {color: 'muted', dash: true});",
      "D.dot([0.5,0.5]); D.dot(p, {color: 1}); D.dot(q, {color: 2});",

@@ -84,9 +84,13 @@ details.proof[open] { padding-bottom: 8px; }
 .node.quoted rect { stroke-dasharray: 5 3; }
 .node rect.inner { stroke-width: 1; }
 .node.main rect { fill: var(--ink); } .node.main text { fill: var(--bg); }
-.node.direct rect, .node:focus-visible rect { stroke-width: 3; }
+.node.unsettled rect { stroke-dasharray: 1.5 3; stroke-linecap: round; stroke-width: 2; }
+.node.unsettled.main rect { fill: var(--bg); } .node.unsettled.main text { fill: var(--ink); }
+.node.direct rect { stroke-width: 3; }
+.node:focus-visible rect { stroke: var(--accent); stroke-width: 4; }
 .node.off { opacity: 0.35; }
 .node text { fill: var(--ink); font-size: 11px; text-anchor: middle; }
+.node text.mark { font-size: 10px; font-style: italic; }
 .node text.no { font-size: 12.5px; font-weight: 600; }
 .legend-row { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px;
               font: 0.87rem/1.4 var(--sans); color: var(--muted); }
@@ -94,11 +98,13 @@ details.proof[open] { padding-bottom: 8px; }
 .lg { width: 24px; height: 14px; border: 1.4px solid var(--ink); border-radius: 3px;
       background: var(--bg); }
 .lg.later { border: 4px double var(--ink); } .lg.quoted { border-style: dashed; }
-.lg.main { background: var(--ink); }
+.lg.main { background: var(--ink); } .lg.unsettled { border: 2px dotted var(--ink); }
 #provenance { margin-top: 52px; border: 1px solid var(--line); border-radius: 8px;
               padding: 0 15px; font: 0.92rem/1.55 var(--sans); }
 #provenance[open] { padding-bottom: 15px; }
-#provenance h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+#provenance summary > h2, #provenance summary > h3 {
+  display: inline; font: inherit; margin: 0; padding: 0; border: 0; }
+#provenance h4 { font-size: 1.02rem; margin: 22px 0 8px; }
 .record { margin-top: 14px; border-top: 1px solid var(--line); }
 .dd .part, .dd figure, .thm, .node { scroll-margin-top: 12px; }
 @media (max-width: 480px) {

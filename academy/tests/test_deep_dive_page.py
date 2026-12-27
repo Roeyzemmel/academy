@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from html.parser import HTMLParser
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -57,7 +58,7 @@ def written():
     """The explainer's file, in the paper form."""
     return {
         "title": "Torsion points", "lead": "We ask which points are [[?per|periodic]].",
-        "hero": dict(FIGURE, figure="hero"),
+        "hero": dict(copy.deepcopy(FIGURE), figure="hero"),
         "sections": [
             {"heading": "Introduction", "blocks": [
                 {"text": "The result uses [[#count]]."},
@@ -67,12 +68,12 @@ def written():
             {"key": "sec-count", "heading": "The count", "outline": "counts the coverings.",
              "blocks": [
                 {"idea": "There are finitely many coverings."},
-                dict(FIGURE),
+                copy.deepcopy(FIGURE),
                 {"statement": "deg", "type": "Definition", "title": "degree",
                  "text": "The *degree* is $d$."},
                 {"statement": "base", "id": "paper:lem:base", "type": "Lemma", "title": "base",
                  "text": "It covers.", "quoted": "[[@P|Lemma 3.1]]"},
-                {"statement": "count", "part_of": "s1:GEO-1", "type": "Lemma",
+                {"statement": "count", "part_of": "s1:GEO-1", "step": "step 2", "type": "Lemma",
                  "title": "finitely many", "text": "There are finitely many.",
                  "uses": ["base"], "standard": ["Mahler's criterion"],
                  "proof": "By [[#base]] and [[#deg]] it does, as the figure shows."}]},
@@ -102,6 +103,21 @@ class PageCase(unittest.TestCase):
 
     def page(self):
         return rp.render_deep_dive(self.bundle())
+
+    @staticmethod
+    def figure_data(page):
+        return json.loads(re.search(r'<script type="application/json" id="figure-data">(.*?)'
+                                    r'</script>', page, re.S).group(1))
+
+    def no_homes(self):
+        """A workspace of no instance: without one, the machine's own would be read."""
+        p = os.path.join(self.dir, "workspace.json")
+        write(p, '{"instances": {}}')
+        return p
+
+    def subject_is(self, status, **more):
+        for s in (self.g["object"], self.g["statements"][0]):
+            s.update(status=status, **more)
 
     def stmt(self, key):
         for s in self.w["sections"]:
@@ -162,7 +178,9 @@ class TestPaperForm(PageCase, PageContract):
 
     def test_figures_are_scripts_with_controls_in_the_page(self):
         page = self.page()
-        self.assertEqual(page.count("DD.figure("), 3)
+        data = self.figure_data(page)
+        self.assertEqual(sorted(data["draw"]), ["grid", "hero", "last"])
+        self.assertIn("const pts = [[0,0]];", data["draw"]["grid"])
         self.assertIn('type="range" min="1" max="6"', page)
         self.assertIn('data-value="right"', page)
         self.assertIn("Next", page)
@@ -170,12 +188,16 @@ class TestPaperForm(PageCase, PageContract):
 
     def test_a_script_cannot_close_its_tag(self):
         self.w["hero"]["draw"] = 'D.text([0,0], "</script><b>");'
-        self.assertNotIn('"</script><b>', self.page())
+        page = self.page()
+        self.assertNotIn("</script><b>", page)
+        self.assertIn("</script><b>", self.figure_data(page)["draw"]["hero"])
 
     def test_the_writers_macros_join_the_gathered_ones(self):
         self.g["macros"] = {"\\R": "\\mathbb{R}"}
         self.w["macros"] = {"\\TM": "T_L(X)"}
         self.assertEqual(self.bundle()["macros"], {"\\R": "\\mathbb{R}", "\\TM": "T_L(X)"})
+        self.w["macros"] = {"\\R": "R"}                      # the paper's notation wins
+        self.assertEqual(self.bundle()["macros"], {"\\R": "\\mathbb{R}"})
 
     def test_glossary_on_hover_and_references(self):
         page = self.page()
@@ -207,12 +229,32 @@ class TestPaperForm(PageCase, PageContract):
         self.w["sections"][0]["blocks"].append({"text": "Compare [[s1:GEO-3|the other case]]."})
         self.assertRegex(body_of(self.page()), r'the other case</span>\s*<span class="badge st-open')
 
-    def test_the_old_form_still_renders(self):
+    def test_the_old_form_renders_as_before(self):
+        # its records, reviews and cards are the page; nothing of them is folded away
         self.w = {"sections": [{"heading": "In words", "markdown": "It says so."}]}
-        page = self.page()
-        self.check_contract(page)
-        self.assertIn("It says so.", body_of(page))
-        self.assertIn("The record's own words", body_of(page))    # the subject's card
+        for kind in rp.DEEP_DIVE_KINDS:
+            page = rp.render_deep_dive(self.bundle(), kind)
+            self.check_contract(page)
+            main = page[page.index("<main"):page.index("</main>")]
+            self.assertTrue(main.startswith('<main class="page">\n<header class="masthead">'))
+            for shown in ("It says so.", "The record's own words", "no card for XYZ",
+                          "What this page could not find", "Generated by /academy:deep-dive"):
+                self.assertIn(shown, main)
+            self.assertEqual(re.findall(r"<details[^>]*>", main), ['<details class="legend">'])
+            self.assertNotIn("figure-data", page)
+            self.assertNotIn(rp.KATEX_CSS, page)
+
+    def test_heading_levels_are_in_order(self):
+        self.w["sections"][0]["blocks"].insert(0, {"text": "### The question\n\nWhich?"})
+        self.w["provenance"] = "## How\n\nShortened."
+        self.g["cards"] = [{"key": "P", "pinpoint": "Thm1", "text": "# One\n\n#### Two\n\nq"}]
+        self.w["sections"].append({"heading": "Details", "appendix": True, "blocks": [
+            {"statement": "z", "type": "Lemma", "text": "Z.", "status": "not reviewed"},
+            {"proof_of": "z", "text": "Direct."}]})
+        levels = [int(x) for x in re.findall(r"<h([1-6])>", self.page())]
+        self.assertEqual(levels[0], 1)
+        for a, b in zip(levels, levels[1:]):
+            self.assertLessEqual(b, a + 1, levels)
 
 
 NODE = shutil.which("node")
@@ -222,41 +264,82 @@ NODE = shutil.which("node")
 class TestDrawing(unittest.TestCase):
     """The arithmetic of the figures' drawing functions (page.js), under a stub page."""
 
-    def run_js(self, code):
-        stub = ("var made=[];function E(t){return {tag:t,a:{},kids:[],style:{},"
-                "setAttribute:function(k,v){this.a[k]=v;},getAttribute:function(k){return this.a[k];},"
-                "appendChild:function(c){this.kids.push(c);made.push(c);},removeChild:function(){},"
-                "querySelectorAll:function(){return [];}};}"
-                "var svg=E('svg'),out=E('div'),fig=E('figure');"
-                "fig.querySelector=function(s){return s==='svg'?svg:out;};"
-                "var document={getElementById:function(i){return i==='p-f'?fig:null;},"
-                "createElementNS:function(n,t){return E(t);},querySelectorAll:function(){return [];},"
-                "addEventListener:function(){}};var window={addEventListener:function(){}};"
-                "var location={hash:''};")
-        with open(os.path.join(rp.TEMPLATE_DIR, "page.js"), encoding="utf-8") as fh:
-            src = stub + fh.read() + ";var DD=window.DD;" + code
-        r = subprocess.run([NODE, "-"], input=src, capture_output=True, text=True,
+    #: a window whose parent collects what the frame's code sends; made() is the last answer
+    FRAME = ("var sent=[],on={};var window={parent:{postMessage:function(m){sent.push(m);}},"
+             "addEventListener:function(k,f){on[k]=f;}};"
+             "var document={head:{appendChild:function(s){try{(0,eval)(s.textContent.replace("
+             "'window.__draw','globalThis.__draw'));window.__draw=globalThis.__draw;}"
+             "catch(e){on.error({message:String(e)});}}},createElement:function(){return {};}};")
+    ASK = ("on.message({source:window.parent,data:{code:%s}});"
+           "on.message({source:window.parent,data:{v:{},n:1}});")
+    PAGE = ("function E(t){return {tag:t,a:{},kids:[],setAttribute:function(k,v){this.a[k]=v;},"
+            "appendChild:function(c){this.kids.push(c);}};}"
+            "var document={getElementById:function(){return null;},addEventListener:function(){},"
+            "querySelectorAll:function(){return [];},createElementNS:function(n,t){return E(t);}};"
+            "var window={addEventListener:function(){}};var location={hash:''};")
+
+    def node(self, *parts):
+        r = subprocess.run([NODE, "-"], input="".join(parts), capture_output=True, text=True,
                            encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
+    def asset(self, name):
+        with open(os.path.join(rp.TEMPLATE_DIR, name), encoding="utf-8") as fh:
+            return fh.read()
+
+    def draw(self, code):
+        """What the page receives of a figure's code."""
+        return self.node(self.FRAME, self.asset("figure.js"), self.ASK % json.dumps(code),
+                         "console.log(JSON.stringify(sent[0]));")
+
+    def shape(self, op):
+        """The element the page makes of one shape, or its refusal."""
+        return self.node(self.PAGE, self.asset("page.js"), "var got;try{got=window.DD.shape(%s);}"
+                         "catch(e){got=String(e);}console.log(JSON.stringify(got));" % json.dumps(op))
+
     def test_a_segment_on_the_torus_is_cut_where_it_leaves_the_square(self):
-        got = self.run_js("DD.figure('f',function(D){D.size(1,1);D.wrap([0.5,0.5],[2,1]);});"
-                          "console.log(JSON.stringify(made.map(function(e){return e.a.d;})));")
-        self.assertEqual(got, ["M0.50 0.50L1.00 0.75", "M0.00 0.75L0.50 1.00",
-                               "M0.50 0.00L1.00 0.25", "M0.00 0.25L0.50 0.50"])
+        got = self.draw("D.size(1,1);D.wrap([0.5,0.5],[2,1]);")
+        self.assertEqual([o["d"] for _s, o in got["ops"]],
+                         ["M0.50 0.50L1.00 0.75", "M0.00 0.75L0.50 1.00",
+                          "M0.50 0.00L1.00 0.25", "M0.00 0.25L0.50 0.50"])
 
     def test_the_plane_has_y_up_and_one_scale(self):
-        got = self.run_js("DD.figure('f',function(D){D.size(120,1);D.plane(0,2,0,1,{pad:10});"
-                          "D.dot([0,0]);D.dot([2,1]);});console.log(JSON.stringify("
-                          "[svg.a.viewBox].concat(made.map(function(e){return [e.a.cx,e.a.cy];}))));")
-        self.assertEqual(got, ["0 0 120 70", [10, 60], [110, 10]])
+        got = self.draw("D.size(120,1);D.plane(0,2,0,1,{pad:10});D.dot([0,0]);D.dot([2,1]);")
+        self.assertEqual([got["w"], got["h"]] + [[o["cx"], o["cy"]] for _s, o in got["ops"]],
+                         [120, 70, [10, 60], [110, 10]])
 
-    def test_a_figure_that_fails_says_so(self):
-        got = self.run_js("DD.figure('f',function(D){D.dot([0,NaN]);});"
-                          "console.log(JSON.stringify([fig.a['data-error'],out.textContent]));")
-        self.assertIn("not a point", got[0])
-        self.assertEqual(got[1], "This figure could not be drawn.")
+    def test_code_that_fails_or_does_not_parse_is_an_answer(self):
+        self.assertIn("not a point", self.draw("D.dot([0,NaN]);")["error"])
+        self.assertIn("SyntaxError", self.draw("D.plane(0, 1, 0, 1;")["error"])
+
+    def test_the_page_makes_only_shapes_it_knows(self):
+        got = self.shape(["circle", {"cx": 1, "cy": 2, "r": 3, "fill": 1, "onload": "x()",
+                                     "href": "javascript:x()"}])
+        self.assertEqual(sorted(got["a"]), ["cx", "cy", "fill", "r", "stroke", "stroke-linecap",
+                                            "stroke-linejoin"])
+        self.assertEqual(got["a"]["fill"], "var(--fig-1)")
+        for bad in (["script", {}], ["circle", {"cx": "1);x(", "cy": 0, "r": 1}],
+                    ["path", {"d": "M0 0\"/><script>"}], ["path", {"d": "", "fill": "url(//x)"}],
+                    ["path", {"d": "M0 0", "dash": "url(x)"}]):
+            self.assertIn("Error", self.shape(bad), bad)
+        label = self.shape(["text", {"x": 0, "y": 0, "size": 15, "parts": [
+            {"s": "<b>x</b>", "dy": 0}]}])
+        self.assertEqual(label["kids"][0]["textContent"], "<b>x</b>")
+
+    def test_the_frame_is_sandboxed(self):
+        js = self.asset("page.js")
+        self.assertEqual(re.findall(r'"sandbox", "([^"]*)"', js), ["allow-scripts"])
+        self.assertNotIn("innerHTML = ", js.replace('tip.innerHTML = ', ""))
+        self.assertNotRegex(js, r"\beval\b|new Function")
+
+    def test_a_slider_shows_the_value_it_stands_for(self):
+        for v, over, want in ((7, 10, "0.7"), (20, 10, "2"), (3, 7, "3/7"), (5, 1, "5"),
+                              (0.5, 1, "0.5"), (-3, 4, "-0.75")):
+            self.assertEqual(rp.ddp.shown_value(v, over), want)
+            self.assertEqual(self.node(self.PAGE, self.asset("page.js"),
+                                       "console.log(JSON.stringify(window.DD.shown(%s,%s)));"
+                                       % (v, over)), want)
 
 
 class TestStatus(PageCase):
@@ -304,11 +387,258 @@ class TestStatus(PageCase):
     def test_the_mark_of_a_citation_says_whether_it_was_checked(self):
         s = self.stmt("base")
         s["id"] = "bib:AB12#Thm2.1"
-        for status, words in (("cited (card verified, match)", ">published<"),
-                              ("cited (no card)", ">published, quote not checked<")):
-            self.w["statements"] = [{"id": "bib:AB12#Thm2.1", "title": "x", "status": status}]
+        self.w["statements"] = [{"id": "bib:AB12#Thm2.1", "title": "x",
+                                 "status": "cited (card verified, match)"}]
+        card = "---\nkey: AB12\npinpoint: Theorem 2.1\n%s---\n\n> q\n"
+        for fields, words in (
+                (None, "published, quote not checked"),            # no card, whatever is said
+                ("verdict: match\n", "published"),
+                ("verdict: match\nstatus: unverified\n", "published, quote not checked"),
+                ("verdict: partial\n", "published, card matches in part"),
+                ("verdict: unreachable\n", "published, quote not checked"),
+                ("verdict: mismatch\n", "published, card does not match")):
+            self.g["cards"] = [{"key": "AB12", "pinpoint": "theorem-2-1", "text": card % fields}] \
+                if fields else []
             self.assertEqual(self.problems(), [])
-            self.assertIn(words, body_of(self.page()))
+            self.assertIn(">%s</a>" % words, body_of(self.page()), fields)
+        self.g["cards"] = [{"key": "AB12", "pinpoint": "thm2.1", "text": card % "verdict: match\n"}]
+        self.w["statements"][0]["status"] = "cited (card verified, mismatch: other bound)"
+        self.assertIn(">published, card does not match</a>", body_of(self.page()))    # may lower
+
+    def test_every_node_of_the_diagram_says_its_status(self):
+        self.g["statements"][3]["status"] = "open"
+        self.stmt("count").update(status="not reviewed")
+        del self.stmt("count")["part_of"], self.stmt("count")["step"]
+        self.subject_is("proved-modulo", modulo=["s1:GEO-2"])
+        nodes = dict(re.findall(r'data-node="(\w+)".*?<text class="mark"[^>]*>([^<]*)<',
+                                self.page(), re.S))
+        self.assertEqual(nodes, {"base": "open", "count": "not reviewed", "main": "inputs open"})
+        self.assertEqual(self.page().count('class="node quoted unsettled"'), 1)
+
+    def test_what_stands_under_a_statement_is_named_by_its_status(self):
+        for status, word, ends in (("proved", "Proof", True), ("sketch", "Sketch", False),
+                                   ("proved-modulo", "Proof from the open inputs", True),
+                                   ("open", "Attempt", False), ("conjectured", "Attempt", False),
+                                   ("supported", "Attempt", False),
+                                   ("proved (stale)", "Proof of the earlier wording", False)):
+            self.subject_is(status)
+            fold = re.search(r'<details class="proof" id="proof-count"><summary>(.*?)</summary>'
+                             r'(.*?)</details>', self.page(), re.S)
+            self.assertEqual(fold.group(1), word)
+            self.assertEqual("end of proof" in fold.group(2), ends, status)
+
+    def test_the_mark_does_not_depend_on_the_writers_type(self):
+        for typ in ("Lemma", "Remark", "Example", "Definition", "Question", "Construction"):
+            for status, word in (("open", "open"), ("sketch", "sketch, not proved"),
+                                 ("refuted", "false"), ("proved (stale)", "proved, reworded since")):
+                self.setUp()
+                self.g["statements"][2].update(status=status, kind="claim")
+                self.w["sections"][1]["blocks"].append(
+                    {"statement": "x", "type": typ, "id": "s1:GEO-3", "text": "T."})
+                self.assertIn('href="#prov-x">%s</a>' % word, self.page(), (typ, status))
+        self.setUp()
+        self.g["statements"][2].update(status="n/a \u2014 definition", kind="definition")
+        self.w["sections"][1]["blocks"].append(
+            {"statement": "x", "type": "Theorem", "id": "s1:GEO-3", "text": "T.",
+             "quoted": "[[@P|Definition 1]]"})
+        self.assertTrue(any("'x'" in p and "asserts nothing" in p for p in self.problems()))
+
+    def test_a_step_names_a_step_of_a_recorded_proof(self):
+        proof = os.path.join(self.dir, "attempt-1.md")
+        write(proof, "## Proof\n\n**<1>2.** Finite.\n\n**Step 12.** Other. **(b)** Last.\n")
+        self.g["statements"][0]["proof"] = proof
+        s = self.stmt("count")
+        for step, ok in (("step 2", True), ("Step 12", True), ("(b)", True), ("<1>2", True),
+                         ("step 1", False), ("step 3", False), ("", False)):
+            s["step"] = step
+            self.assertEqual(self.problems() == [], ok, step)
+        s["step"] = "step 2"
+        self.assertIn("step 2 of the recorded proof of <code>s1:GEO-1</code> (proved), "
+                      "<code>proofs/GEO-1/attempt-1.md</code>", self.page())
+        del self.g["statements"][0]["proof"]
+        self.assertTrue(any("no recorded proof" in p for p in self.problems()))
+
+    def test_the_main_result_is_the_subject(self):
+        self.stmt("base").update(main=True)
+        self.assertTrue(any("'base'" in p and "not the subject" in p for p in self.problems()))
+
+    def test_a_subject_stated_by_its_items(self):
+        # keeper-grounds (#180): a structured record's statement is its items
+        self.subject_is("proved-modulo", modulo=["s1:GEO-2"], items={"C1": "proved", "C2": "open"})
+        self.stmt("main")["id"] = "s1:GEO-1#C1"
+        self.assertTrue(any("s1:GEO-1#C2" in p for p in self.problems()))
+        self.w["sections"][1]["blocks"].append(
+            {"statement": "two", "type": "Proposition", "id": "s1:GEO-1#C2", "text": "Second."})
+        self.assertEqual(self.problems(), [])
+        body = body_of(self.page())
+        self.assertIn('href="#prov-main">proved</a>', body)
+        self.assertIn('href="#prov-two">open</a>', body)
+        self.subject_is("proved (stale)", modulo=[])
+        self.assertIn('href="#prov-main">proved, reworded since</a>', body_of(self.page()))
+        self.stmt("main")["id"] = "s1:GEO-1#C7"
+        self.assertTrue(any("no status" in p for p in self.problems()))
+
+
+class TestProse(PageCase):
+    def said(self, text, where=0):
+        self.setUp()
+        self.w["sections"][where]["blocks"].append({"text": text})
+        return self.problems()
+
+    def test_a_statement_outside_a_statement_block(self):
+        for text in ("**Theorem.** All points.", "**Lemma 3** Yes.", "### Main theorem\n\nAll.",
+                     "Then **Corollary (easy).** So."):
+            self.assertTrue(any("dressed" in p for p in self.said(text)), text)
+        for text in ("### Main result\n\nAll.", "The **main** theorem says so.", "**Claims** differ."):
+            self.assertEqual(self.said(text), [], text)
+
+    def test_numbers_typed_by_hand(self):
+        for text in ("By Theorem 3.2 it holds.", "See Section 4.", "Lemma A gives it.", "Figure 2 shows it."):
+            self.assertTrue(any("by hand" in p for p in self.said(text)), text)
+        for text in ("By [[@P|Theorem 3.2]] it holds.", "Theorem $A$ is no number.", "A Lemma for 3 points."):
+            self.assertEqual(self.said(text), [], text)
+        self.setUp()
+        self.w["sections"][1]["outline"] = "proves Lemma 2.3."
+        self.assertTrue(any("by hand" in p for p in self.problems()))
+
+    def test_we_prove_only_what_is_proved(self):
+        self.assertEqual(self.said("We prove that all points are periodic."), [])
+        for text in ("We prove it.", "This proves the claim.", "We now prove [[#main]].", "It is proved below."):
+            self.w = written()
+            self.g = gathered()
+            self.subject_is("sketch")
+            self.w["sections"][0]["blocks"].append({"text": text})
+            self.assertTrue(any("the subject is sketch" in p for p in self.problems()), text)
+        for text in ("It is not proved.", "We argue for it.", "The case is proved in [[@P|Lemma 4]]."):
+            self.w["sections"][0]["blocks"][-1]["text"] = text
+            self.assertEqual(self.problems(), [], text)
+        self.subject_is("proved-modulo", modulo=["s1:GEO-2"])
+        self.w["sections"][0]["blocks"][-1]["text"] = "Given the helper, we prove it."
+        self.assertEqual(self.problems(), [])
+
+    def test_a_title_does_not_say_a_status(self):
+        self.stmt("count")["title"] = "finitely many, proved"
+        self.assertTrue(any("in its title" in p for p in self.problems()))
+
+    def test_a_command_is_not_redefined_in_the_text(self):
+        self.assertTrue(any("redefines" in p for p in self.said("$\\gdef\\in{\\notin}$ x")))
+
+
+class TestForm(PageCase):
+    """Every field the writer gives: a wrong one is named, and no value becomes markup."""
+
+    def fields(self, value, path=()):
+        items = value.items() if isinstance(value, dict) else enumerate(value) \
+            if isinstance(value, list) else ()
+        for k, v in items:
+            yield path + (k,), v
+            for x in self.fields(v, path + (k,)):
+                yield x
+
+    def full(self):
+        w = written()
+        w["macros"] = {"\\TM": "T"}
+        s = w["sections"][1]["blocks"][4]
+        s.update(shown="Shorter.", note="A note.", short="many")
+        w["sections"][2]["blocks"][2]["shown"] = "Same."
+        w["hero"]["controls"][1]["labels"] = ["l", "r"]
+        w["hero"]["controls"][0].update(step=1, over=2)
+        w["sections"][0]["key"] = "intro"
+        w["sections"].append({"heading": "D", "key": "det", "appendix": True, "outline": "is one.",
+                              "blocks": [{"text": "T."}]})
+        return w
+
+    def put(self, path, value):
+        self.w = self.full()
+        at = self.w
+        for k in path[:-1]:
+            at = at[k]
+        at[path[-1]] = value
+
+    def test_the_whole_format_passes(self):
+        self.w = self.full()
+        self.assertEqual(self.problems(), [])
+
+    def test_a_wrong_value_is_refused_by_name(self):
+        for path, old in list(self.fields(self.full())):
+            for bad in (None, 7, True, "x\ny", [], [1], {}, {"a": 1}, [None], [[1]]):
+                self.put(path, bad)
+                try:
+                    probs = self.problems()
+                except rp.ac.AcademyError as e:
+                    probs = [str(e)]
+                if not probs:
+                    self.page()                         # accepted: it must render
+                    rp.deep_dive_notes(self.bundle())
+
+    def test_the_message_names_the_field(self):
+        for path, bad, where in (
+                (("hero", "controls", 0, "range"), [1], "hero.controls[0].range"),
+                (("hero", "controls", 0, "range"), [3, 1], "hero.controls[0].range"),
+                (("hero", "controls", 0, "value"), 9, "hero.controls[0].value"),
+                (("hero", "controls", 1, "choice"), "left", "hero.controls[1].choice"),
+                (("hero", "controls", 2, "steps"), "four", "hero.controls[2].steps"),
+                (("hero", "controls", 0, "name"), "a b", "hero.controls[0].name"),
+                (("sections", 1, "blocks", 4, "uses"), "base", "sections[1].blocks[4].uses"),
+                (("sections", 1, "blocks", 4, "type"), "Proved theorem", "sections[1].blocks[4].type"),
+                (("sections", 1, "blocks", 4, "statement"), "a b", "sections[1].blocks[4].statement"),
+                (("sections", 1, "markdown"), "x", "sections[1].markdown"),
+                (("glossary", 0, "key"), 3, "glossary[0].key"),
+                (("macros",), {"R": "x"}, "macros['R']")):
+            self.put(path, bad)
+            self.assertTrue(any(where in p for p in self.problems()), (where, self.problems()))
+
+    def test_no_value_becomes_markup(self):
+        bad = "<img src=x onerror=alert(1)>\"' onfocus='alert(2)' x=\"</script><b id=q>"
+        for path, old in list(self.fields(self.full())):
+            if not isinstance(old, str):
+                continue
+            self.put(path, bad)
+            page = rp.render_deep_dive(self.bundle())         # rendered even when refused
+            seen = Tags()
+            seen.feed(page)
+            self.assertNotIn("img", seen.tags, path)
+            self.assertNotIn("q", seen.ids, path)
+            self.assertFalse(seen.handlers, (path, seen.handlers))
+        self.put(("macros",), {bad: bad})
+        seen = Tags()
+        seen.feed(rp.render_deep_dive(self.bundle()))
+        self.assertNotIn("img", seen.tags)
+
+    def test_a_file_that_is_no_page_is_refused_not_a_traceback(self):
+        g, f = os.path.join(self.dir, "g.json"), os.path.join(self.dir, "w.json")
+        write(g, json.dumps(self.g))
+        for text in ("{", "[]", '"x"', '{"sections": 3}', '{"sections": [{"blocks": [1]}]}',
+                     '{"sections": [], "macros": 3}', '{"sections": [], "statements": 3}'):
+            write(f, text)
+            err = io.StringIO()
+            with redirect_stderr(err), redirect_stdout(io.StringIO()):
+                rc = rp.main(["--workspace", self.no_homes(), "--deep-dive", f, "--bundle", g, "--check"])
+            self.assertEqual(rc, 2, (text, err.getvalue()))
+
+
+class Tags(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.tags, self.ids, self.handlers = set(), set(), []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.add(tag)
+        self.ids |= {v for k, v in attrs if k == "id"}
+        self.handlers += [k for k, _v in attrs if k.startswith("on")]
+
+
+class TestReader(PageCase):
+    def test_definitions_nodes_and_choices_are_described(self):
+        page = self.page()
+        self.assertRegex(page, r'data-term="per" aria-describedby="gd-per"')
+        self.assertRegex(page, r'role="button" aria-pressed="false" aria-label="Lemma 2\.3, proved"')
+        self.assertIn('aria-pressed="true">left<', page)
+        with open(os.path.join(rp.TEMPLATE_DIR, "page.css"), encoding="utf-8") as fh:
+            self.assertRegex(fh.read(), r"\.node:focus-visible rect \{[^}]*--accent")
+
+    def test_the_page_says_a_mark_grades_the_record(self):
+        self.assertIn("a mark grades the record, not the wording here", self.page())
 
 
 class TestOrder(PageCase):
@@ -406,7 +736,8 @@ class TestRest(PageCase):
     def test_a_malformed_block_is_named_not_a_traceback(self):
         self.w["sections"][1]["blocks"].append({"txt": "x"})
         self.w["sections"][1]["blocks"].append("just words")
-        self.assertEqual(len([p for p in self.problems() if "block" in p]), 2)
+        self.assertEqual([p.split(" is ")[0] for p in self.problems()],
+                         ["sections[1].blocks[5]", "sections[1].blocks[6]"])
 
     def test_cli_refuses_and_prints_the_notes(self):
         w, g, out = (os.path.join(self.dir, n) for n in ("w.json", "g.json", "o.html"))
@@ -415,16 +746,27 @@ class TestRest(PageCase):
         write(w, json.dumps(self.w))
         err = io.StringIO()
         with redirect_stderr(err), redirect_stdout(io.StringIO()):
-            self.assertEqual(rp.main(["--deep-dive", w, "--bundle", g, "--out", out]), 0)
+            self.assertEqual(rp.main(["--workspace", self.no_homes(), "--deep-dive", w,
+                                      "--bundle", g, "--out", out]), 0, err.getvalue())
         self.assertIn("note:", err.getvalue())
         self.stmt("base")["uses"] = ["count"]
         write(w, json.dumps(self.w))
         os.remove(out)
         err = io.StringIO()
         with redirect_stderr(err):
-            self.assertEqual(rp.main(["--deep-dive", w, "--bundle", g, "--out", out]), 2)
+            self.assertEqual(rp.main(["--workspace", self.no_homes(), "--deep-dive", w,
+                                      "--bundle", g, "--out", out]), 2)
         self.assertIn("forward", err.getvalue())
         self.assertFalse(os.path.exists(out))
+        with redirect_stderr(err):                          # its statuses come from the bundle
+            self.assertEqual(rp.main(["--workspace", self.no_homes(), "--deep-dive", w, "--out", out]), 2)
+        with redirect_stdout(io.StringIO()):                # the gathered bundle alone: fit
+            self.assertEqual(rp.main(["--deep-dive", g, "--check"]), 0)
+        self.g["statements"][1]["status"] = None
+        write(g, json.dumps(self.g))
+        with redirect_stderr(err):
+            self.assertEqual(rp.main(["--deep-dive", g, "--check"]), 2)
+        self.assertIn("s1:GEO-2 has no status", err.getvalue())
 
 
 class TestTheReferencesExample(unittest.TestCase, PageContract):
@@ -435,12 +777,12 @@ class TestTheReferencesExample(unittest.TestCase, PageContract):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
         page = json.loads(re.search(r"```json\n(.*?)\n```", text, re.S).group(1))
-        rec = {"id": "nb:SQ-1", "title": "t", "status": "proved"}
+        rec = {"id": "nb:SQ-1", "title": "t", "status": "proved", "proof": "proofs/SQ-1.md"}
         bundle = dict(page, kind="claim", subject="nb:SQ-1", object=rec, statements=[rec])
         self.assertEqual(rp.check_deep_dive(bundle), [])
         self.assertEqual(rp.deep_dive_notes(bundle), [])
         self.check_contract(rp.render_deep_dive(bundle))
-        with open(os.path.join(rp.TEMPLATE_DIR, "page.js"), encoding="utf-8") as fh:
+        with open(os.path.join(rp.TEMPLATE_DIR, "figure.js"), encoding="utf-8") as fh:
             js = fh.read()
         for name in set(re.findall(r"\bD\.([a-z]+)\(", text)):         # every call exists
             self.assertIn("P.%s = function" % name, js)
@@ -477,7 +819,49 @@ class TestGatherForThePage(unittest.TestCase):
             "researcher@x": {"role": "researcher", "home": nb, "ns": "s1", "domains": ["d"]},
             "author@x": {"role": "author", "home": pa, "ns": "paper", "domains": ["d"]}},
             "board": os.path.join(self.dir, "board")}
-        self.b = gd.gather("s1:GEO-1", self.ws)
+        self.stale = []
+        self.b = self.gather()
+
+    def gather(self):
+        def run(home):
+            return subprocess.CompletedProcess([], 0, json.dumps({"items": self.stale}), "")
+        return gd.gather("s1:GEO-1", self.ws, stale=run)
+
+    def test_a_reworded_claim_is_not_plain_proved(self):
+        self.stale = [{"qid": "s1:GEO-1", "kind": "stale", "pass": "2026-01-01-T-1"},
+                      {"qid": "paper:lem:base", "kind": "unreviewed", "pass": ""}]
+        b = self.gather()
+        self.assertEqual(b["object"]["status"], "proved (stale)")
+        self.assertEqual([s["status"] for s in b["statements"] if s["id"] == "paper:lem:base"],
+                         ["proved"])
+        page = rp.render_deep_dive(dict(b, sections=[{"heading": "I", "blocks": [
+            {"statement": "m", "main": True, "type": "Theorem", "id": "s1:GEO-1", "text": "X."}]}]))
+        self.assertIn("Claimed theorem A", page)
+        self.assertIn(">proved, reworded since</a>", page)
+
+    def test_a_home_that_cannot_be_compared_is_said(self):
+        b = gd.gather("s1:GEO-1", self.ws,
+                      stale=lambda home: subprocess.CompletedProcess([], 2, "", "no library"))
+        self.assertTrue(any("reworded" in n and "could not be checked" in n for n in b["notes"]))
+
+    def test_what_is_missing_is_a_note(self):
+        self.assertTrue(any("library is not here" in n for n in self.b["notes"]))
+        os.remove(os.path.join(self.dir, "pa", ".build", "main.aux"))
+        self.assertTrue(any("no full build" in n for n in self.gather()["notes"]))
+        self.ws["instances"]["author@x"]["home"] = os.path.join(self.dir, "gone")
+        self.assertTrue(any("author@x" in n and "not here" in n for n in self.gather()["notes"]))
+
+    def test_a_bundle_older_than_the_registry_is_refused(self):
+        ids = {"s1:GEO-1", "paper:lem:base"}
+        self.assertEqual(gd.changed_since(self.b, self.ws, ids), [])
+        p = os.path.join(self.dir, "nb", "claims", "GEO-1.md")
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+        write(p, text.replace("status: proved", "status: open"))
+        self.assertIn("open now", gd.changed_since(self.b, self.ws, ids)[0])
+        write(p, text.replace("\nX.\n", "\nY.\n"))
+        self.assertIn("was reworded", gd.changed_since(self.b, self.ws, ids)[0])
+        self.assertEqual(gd.changed_since(self.b, self.ws, {"paper:lem:base"}), [])
 
     def test_the_proof_and_its_declared_inputs(self):
         self.assertTrue(self.b["object"]["proof"].endswith("proofs/GEO-1/attempt-1.md"))

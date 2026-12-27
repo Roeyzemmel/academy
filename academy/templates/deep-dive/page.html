@@ -1,0 +1,32 @@
+{{head}}
+<!-- deep-dive template of the paper form, all kinds. Placeholders are filled by academy/scripts/render_packets.py (fill_template). -->
+<main class="page dd">
+<h1>{{title_inline}}</h1>
+{{lead}}
+{{hero}}
+{{sections}}
+{{references}}
+{{glossary}}
+<details id="provenance"><summary><h2>Provenance: statuses, reviews and sources</h2></summary>
+<p>Deep dive ({{kind}}) on <code class="nomath">{{subject_id}}</code> {{subject_status}}, generated {{generated}} by /academy:deep-dive. The marks are the registry's statuses on that day; the page grades nothing. Statements and arguments are in the page's own words; a mark grades the record, not the wording here.</p>
+{{page_provenance}}
+{{notes|What the record does not contain}}
+<details class="record"><summary><h3>The record as gathered</h3></summary>
+{{record_subject}}
+{{statements:modulo|Open inputs (modulo)}}
+{{statements:dependency|What the proof rests on}}
+{{statements:definition|Definitions}}
+{{statements:member|Questions and claims in this direction}}
+{{reviews|Reviews}}
+{{statements:evidence_for|Computational evidence}}
+{{reports|Reports}}
+{{results|Result data}}
+{{statements:bears_on|Claims it bears on}}
+{{statements:rests_on|What rests on it}}
+{{statements:rest}}
+{{cards|Cited sources}}
+{{legend}}
+</details>
+</details>
+</main>
+{{script}}

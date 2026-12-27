@@ -56,19 +56,29 @@ to `provenance`, and nowhere else.
    proof close with what `uses` lists? Does each figure show what the text says of it?
 
 **Status.** The marks come from the records, never from you
-(`deep-dive-page.md`, "Where a statement's status comes from"). `part_of` is for a step the
-recorded proof really contains, stated no more strongly than there; a lemma of your own, or
-a step you had to complete, is `"not reviewed"`, and your report names it. A proof you
-shortened or rearranged says so in `shown` or in `provenance`. When a proof has a gap, say
-in the text what is missing; do not close it. Of what is not `proved`, never write "we
-prove", "theorem" or "it follows".
+(`deep-dive-page.md`, "Where a statement's status comes from"). A script holds the marks and a
+few phrases to them; the rest is yours:
+
+- `part_of` is for a step the recorded proof really contains, with the same hypotheses and no
+  stronger conclusion; a lemma of your own, or a step you had to complete, is `"not
+  reviewed"`, and your report names it.
+- A definition, a notation or a question asserts nothing. "It is well defined", "it is
+  finite", "every such point is …" is a claim: make it a statement.
+- The prose says no more than the marks. Of what is not `proved`, never "we prove", "we show",
+  "theorem", "it follows", "hence", "it is known"; say "the sketch argues", "if this holds".
+  The lead, the captions and the line under a figure are held to the same.
+- A figure shows cases; its caption never concludes from them.
+- A proof you shortened or rearranged says so in `shown` or in `provenance`. When a proof has a
+  gap, say in the text what is missing; do not close it.
 
 **Citations.** `"statements"` gives one entry `{"id": "bib:KEY#Thm2.1", "title": "...",
 "status": "cited (card verified, match)"}` for each `bib:` id the page shows that has no
 status in the bundle's `statements` (the bundle lists the ones it knows as
 `citations_needing_status`). The status is what the bundle's card says: `cited (card
 verified, match)`, `cited (card unverified, ...)`, `cited (card verified, mismatch: ...)`,
-`cited (no card)`. An entry for anything but a `bib:` id is refused.
+`cited (no card)`; the renderer reads the card itself, and shows the lower of the two. When
+the card quotes another statement than the one you cite, say `mismatch`. An entry for
+anything but a `bib:` id is refused.
 
 **Use only the bundle** and the files it points to. Do not fetch, and do not fill gaps
 from memory: a missing card, review or result is named in `provenance`. A quote comes from

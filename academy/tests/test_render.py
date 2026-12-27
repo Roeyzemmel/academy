@@ -346,8 +346,10 @@ class TestDeepDive(unittest.TestCase, PageContract):
         self.assertEqual(gathered["subject"], merged["subject"])
         self.assertIn("In words", rp.render_deep_dive(merged))
         whole = dict(gathered, sections=secs)               # the old form still renders
-        self.assertIs(whole, rp.merge_sections(whole, gp))
         self.assertIs(whole, rp.merge_sections(whole, None))
+        # with a gathered bundle, its statuses are the ones shown (#186), whoever wrote them
+        whole["statements"] = [dict(s, status="proved") for s in gathered["statements"]]
+        self.assertEqual(gathered["statements"], rp.merge_sections(whole, gp)["statements"])
 
     def test_the_explainer_may_give_a_citation_its_status_and_nothing_else(self):
         # 2026-11-13: a claim resting on cited theorems could not render with a
