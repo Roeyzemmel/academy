@@ -402,7 +402,6 @@ class ReturnLegTests(unittest.TestCase):
         r = routes.route(self.ask(self.ALIAS, **{"from": "researcher@s1", "final_to": "author"}))
         self.assertEqual(r["target"], "paper-liaison")
 
-    @unittest.expectedFailure
     def test_work_beside_an_alias_is_not_rejected(self):
         """Review of e7a319d: each ask names an alias and a record, and also asks for work
         that is not a naming edit. ``reject`` is terminal, so the work is lost."""

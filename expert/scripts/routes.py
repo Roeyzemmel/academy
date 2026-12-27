@@ -12,7 +12,7 @@ The one part of the Expert's inbox that is not shared (``inbox.py`` wraps the ac
 | referee | skill ``expert:referee`` |
 | notation | skill ``expert:domain`` (librarian) |
 | any kind with ``final_to`` beyond the Expert | agent ``research-intake`` (toward the Researcher or Scientist) or ``paper-liaison`` (toward an Author): a relay |
-| an Author's keeper ask that is only for ``aliases`` rows or a ``where`` of its paper's records | ``reject``: no keeper tool writes those fields and the record is in the Author's home, so the Author files it as an ``apply`` ticket to itself (#177) |
+| an Author's ``decision`` for the keeper whose whole title and ask want only ``aliases`` rows or a ``where`` of its paper's records | ``reject``: no keeper tool writes those fields and the record is in the Author's home, so the Author files it as an ``apply`` ticket to itself (#177) |
 | research without ``final_to``, or with ``final_to`` the Expert | agent ``research-intake``, read as ``final_to: researcher`` |
 | note | ``human``: a note is for the Author; block with ``waiting_on [human]`` |
 | decision, other | ``human``: block the ticket with ``waiting_on: [human]`` |
@@ -58,16 +58,30 @@ def _final_role(meta):
     return ac.role_of(ft) if ft and ft not in ac.ROLES else ft
 
 
-#: #177: an ask for the naming fields of a paper's registry record (its ``aliases``, its
-#: ``where``), read from the title and the one-line ask
-RE_NAMING = re.compile(r"\balias(?:es)?\b|\bwhere\b\s*(?:/|row|field|to\b)", re.I)
-RE_KEEPER = re.compile(r"\b(?:keeper|registry|records?)\b", re.I)
-#: what else a keeper ask may want: any of these words, and it is relayed as before
-RE_KEEPER_WORK = re.compile(
-    r"\b(?:retir\w*|supersed\w*|drop\w*|delet\w*|remov\w*|merg\w*|repoint\w*|modulo|depend\w*|"
-    r"deps?|lifecycle|discharg\w*|status\w*|proved|sketch|attest\w*|refut\w*|open|evidence|"
-    r"prov(?:e|ing)|proofs?|hypothes\w*|counterexample\w*)\b", re.I)
-RE_NO_STATUS = re.compile(r"\bno (?:other )?status change\b", re.I)
+#: #177: the one wording read as an ask for the naming fields of a paper's registry record
+#: only (its ``aliases``, its ``where``). A rejection is final, so the whole title and the
+#: whole ask must be made of these clauses; anything else is relayed
+_LABEL = r"(?:[a-z][a-z0-9]*:){1,2}[A-Za-z0-9][\w-]*"
+_TEX = r"[\w./-]+\.tex"
+_NO_STATUS = r"\(?no (?:other )?status change\)?"
+_PAIR = (r"(?:the )?(?:alias )?%s (?:on|to|for|->) (?:the record (?:of )?)?%s"
+         r"(?: \(and its where to %s\))?" % (_LABEL, _LABEL, _TEX))
+_ASK_CLAUSE = "|".join((
+    r"(?:add|record|write) (?:the )?alias(?:es)?(?: rows?)?(?: %s)?"
+    r"(?: for \w+ labels? added in [\w-]+(?: \(T-\d+\))?)?:? %s(?:(?:,? and|,) %s)*"
+    % (_NO_STATUS, _PAIR, _PAIR),
+    r"(?:set|update) (?:the )?where (?:of|on) %s to %s" % (_LABEL, _TEX)))
+#: what may stand beside them: no status asked, the reword reviews owed (verify tickets)
+_BESIDE = r"%s|record the reword reviews? owed(?: listed in the detail)?" % _NO_STATUS
+_TITLE_CLAUSE = "|".join((
+    r"(?:alias|where|where/alias|alias/where)(?: rows?)?(?: of| for)? %s(?: (?:on|to) %s)?" % (_LABEL, _LABEL),
+    r"(?:alias|where)(?: rows?)? for the retyped [\w-]+ (?:statements?|labels?)",
+    r"%s reworded" % _LABEL))
+RE_NAMING_ASK = re.compile(r"(?i)(?:%s)(?:; (?:%s|%s))*\.?" % (_ASK_CLAUSE, _ASK_CLAUSE, _BESIDE))
+#: a title: "Keeper: ...", its clauses, and where it was found, in brackets
+RE_NAMING_TITLE = re.compile(r"(?i)(?:keeper|registry|paper records?): (?:%s)(?:; (?:%s))*"
+                             r"(?: \((?:markings|appendix|section|sec)[ :][\w.,: -]*\))?\.?"
+                             % (_TITLE_CLAUSE, _TITLE_CLAUSE))
 NAMING_WHY = ("an alias or where edit of a paper's record changes no status, no keeper tool "
               "writes those fields, and the record is in the Author's home, so relaying it ends "
               "blocked (#177): reject it with that reason; the Author files it as an apply "
@@ -76,15 +90,17 @@ NAMING_WHY = ("an alias or where edit of a paper's record changes no status, no 
 
 
 def naming_only(meta):
-    """Whether a new ticket from an Author asks the keeper only for ``aliases`` or ``where``
-    of its records (#177). Read narrowly: an ask that names anything else the keeper or the
-    Researcher does is no such ask, and a ticket already relayed keeps its route."""
+    """Whether a new ``decision`` ticket from an Author asks the keeper for ``aliases`` or
+    ``where`` of its records and for nothing else (#177): its title and its ask are read
+    whole (``RE_NAMING_TITLE``, ``RE_NAMING_ASK``). In doubt it is relayed, and
+    research-intake, which reads the detail too, fails it fast. A ticket already relayed
+    keeps its route."""
     if ac.role_of(meta.get("from")) != "author" or meta.get("_return") or \
+            meta.get("kind") != "decision" or \
             meta.get("status") not in (None, "open", "accepted"):
         return False
-    text = RE_NO_STATUS.sub(" ", "%s. %s" % (meta.get("title") or "", meta.get("ask") or ""))
-    return bool(RE_NAMING.search(text) and RE_KEEPER.search(text)
-                and not RE_KEEPER_WORK.search(text))
+    title, ask = (" ".join(str(meta.get(k) or "").split()) for k in ("title", "ask"))
+    return bool(RE_NAMING_TITLE.fullmatch(title) and RE_NAMING_ASK.fullmatch(ask))
 
 
 def route(meta):
