@@ -119,6 +119,9 @@ RE_STEPNO = re.compile(r"<([0-9]+)>([0-9]+)")
 RE_FULLNAME = re.compile(r"^<[0-9]+>[0-9]+(?:\.<[0-9]+>[0-9]+)*$")
 RE_BY = re.compile(r"(?<![A-Za-z])BY(?=\s|$)")
 RE_DEF = re.compile(r"(?<![A-Za-z])DEF(?=\s|$)")
+#: a head line that ends in the word itself: its list is on the next line
+RE_OPEN_LIST = re.compile(r"(?<![A-Za-z])(?:BY|DEF)\s*$")
+RE_DEF_LINE = re.compile(r"^\s*DEF(?=\s|$)")
 RE_PROVE = re.compile(r"(?<![A-Za-z])PROVE(?=\s|$)")
 RE_HYP = re.compile(r"^H[1-9][0-9]*$")
 RE_ITEM = re.compile(r"^C[1-9][0-9]*$")
@@ -347,8 +350,11 @@ def parse(proof, first_line=1, items=None):
                     j = k + 1
                     break
                 k += 1
-        # a BY list continued after a trailing comma
-        while head[-1].rstrip().endswith(",") and j < end and lines[j].strip():
+        # a BY / DEF list continued after a trailing comma or a wrap right after the word,
+        # and a DEF on a line of its own after the BY line
+        while j < end and lines[j].strip() and (
+                head[-1].rstrip().endswith(",") or RE_OPEN_LIST.search(head[-1])
+                or (RE_DEF_LINE.match(lines[j]) and not any(RE_DEF.search(x) for x in head))):
             head.append(lines[j].strip())
             j += 1
         assertion, by, df = _head_parts(" ".join(head))

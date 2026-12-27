@@ -99,12 +99,45 @@ class ProveView(unittest.TestCase):
         # with the workspace's namespaces known, another prefix is no id
         self.assertEqual(self.undeclared("The map f:X of zz:GEO-7.", ns={"nb"}), [])
 
-    @unittest.expectedFailure
     def test_a_longer_pinpoint_is_not_the_declared_shorter_one(self):
         """Review of 9bb6636: a declared pinpoint is matched as a bare prefix of the step's
         words, so Theorem 30 and Theorem 3.1 pass as the declared Theorem 3."""
         for words in ("See bib:KEY#Theorem 30.", "See bib:KEY#Theorem 3.1 for this."):
             self.assertEqual([x[2] for x in self.undeclared(words)], ["dependencies"], words)
+
+    def test_a_declared_pinpoint_is_matched_whole(self):
+        for words in ("See bib:KEY#Theorem 3b.", "See bib:KEY#Theorem 3(ii).",
+                      "See bib:KEY#Theorem 3', done.", "See bib:KEY2#Theorem 3."):
+            self.assertEqual([x[2] for x in self.undeclared(words)], ["dependencies"], words)
+        for words in ("See bib:KEY#Theorem 3.", "See (bib:KEY#Theorem 3), done.",
+                      "By bib:KEY#Theorem 3's proof.", "By 'bib:KEY#Theorem 3' again.",
+                      "By bib:KEY#Theorem 3 (ii)."):
+            self.assertEqual(self.undeclared(words), [], words)
+        # a bare key covers the pinpoints of that key, and no other key
+        for words, want in (("By bib:EMM1#Theorem 2.1.", []), ("By bib:EMM15#Prop4.", ["bib:EMM15#Prop4"]),
+                            ("By bib:EMM1-2#Prop4.", ["bib:EMM1-2#Prop4"])):
+            a, _t = flat(FLAT.replace("bib:KEY#Theorem 3.", "bib:KEY#Theorem 3.\n" + words, 1),
+                         deps="[nb:LEM-2, bib:KEY#Theorem 3, bib:EMM1]")
+            self.assertEqual([x["id"] for x in O.undeclared_in_text(a)], want, words)
+
+    def test_an_id_without_its_namespace_is_one_when_the_home_has_it(self):
+        a, t = flat(FLAT.replace("bib:KEY#Theorem 3.", "bib:KEY#Theorem 3.\n"
+                                 "By GEO-135 and LEM-2, not GEO-9, nb:GEO-7#C1 or LEM-9.", 1))
+        own = {"GEO-135", "LEM-2", "LEM-9"}
+        got = O.undeclared_in_text(a, "nb:LEM-9", None, lambda n: "nb:" + n if n in own else None)
+        self.assertEqual([x["id"] for x in got], ["nb:GEO-7", "nb:GEO-135"])
+        self.assertEqual([x["id"] for x in O.undeclared_in_text(a, "nb:LEM-9")], ["nb:GEO-7"])
+
+    def test_def_on_its_own_line_or_wrapped_after_the_word(self):
+        by = "BY <1>1, bib:KEY#Theorem 3."
+        for tail in ("BY <1>1, bib:KEY#Theorem 3.\nDEF nb:DEF-4.", "BY <1>1, bib:KEY#Theorem 3. DEF\nnb:DEF-4.",
+                     "BY <1>1, bib:KEY#Theorem 3.\n  DEF\n  nb:DEF-1,\n  nb:DEF-4.",
+                     "BY\n<1>1, bib:KEY#Theorem 3. DEF nb:DEF-4."):
+            a, t = flat(FLAT.replace(by, tail + "\nThe body, with nb:DEF-4."))
+            st = a.by_name()["<1>2"]
+            self.assertIn("nb:DEF-4", st.defs, tail)
+            self.assertEqual(st.body, "The body, with nb:DEF-4.", tail)
+            self.assertEqual(O.prove_view(a, t, subject="nb:LEM-9")["violations"], [], tail)
 
     def test_a_wrong_declared_list_is_marked_as_such(self):
         for deps in ("[nb:LEM-2]", "[nb:LEM-2, bib:KEY#Theorem 3, nb:GEO-9]"):
@@ -246,6 +279,12 @@ class Cli(unittest.TestCase):
         self.assertEqual([f for f in data["findings"] if f["level"] == "V"], [])
         rc, out, err = self.run_cli("s1:LEM-20", "--json")
         self.assertEqual(rc, 0, out + err)
+        # written without its namespace, it is the same undeclared id once the home has it
+        TS.write(self.nb / "objects" / "claim" / "LEM-21.md", TS.NB_RECORD.replace("LEM-20", "LEM-21"))
+        TS.write(self.att, t[:j] + "By LEM-21, done.\n" + t[j:])
+        rc, out, err = self.run_cli("s1:LEM-20", "--json", "--prove")
+        self.assertEqual([v["message"].split(" ")[0] for v in json.loads(out)["prove"]["violations"]],
+                         ["s1:LEM-21"], out + err)
 
 
 if __name__ == "__main__":

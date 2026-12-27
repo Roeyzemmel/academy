@@ -811,6 +811,7 @@ if (preFix(o) && dc.gaps.length) {
   }
   out.notes.push(fx === null ? 'the dependencies fix round returned nothing: the attempt stays undeclared'
     : !o2 || !o2.exists ? 'the attempt could not be read again after the dependencies fix round'
+    : sp.stepped && !sp.sv ? 'whether the dependencies fix round declared them is not known: the step tree was not read again'
     : dc.gaps.length ? `one fix round left the dependencies undeclared: ${dc.gaps.join('; ')}`
     : 'one fix round declared the dependencies')
 }
@@ -819,7 +820,8 @@ const depGaps = dc.gaps
 const completeNoGaps = x => x.outcome === 'complete' && !classify(x, deps).blocking.length
 if (sp.stepped && sp.sv) {
   const only = clean(o.inputs_listed).filter(x => !clean(o.inputs_not_used).concat(deps, dc.used).some(d => sameRef(d, x)))
-  if (only.length) out.notes.push(`named only in the attempt's Inputs section, declared by no BY, DEF or dependencies: no input of the proof (#188): ${only.join(', ')}`)
+  if (only.length) out.notes.push('named in the attempt\'s Inputs section and in no BY, DEF or dependencies: read as no input of the proof (#188; checked in the steps\' words: ' +
+    `ids and bib: references, not a citation written without bib:): ${only.join(', ')}`)
 }
 const gc = classify(o, deps)
 const gapText = g => (g.class ? `[${g.class}] ` : '') + g.text

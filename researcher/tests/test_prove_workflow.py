@@ -1356,7 +1356,6 @@ class StepFormTests(unittest.TestCase):
         self.assertIn("s1:GEO-9 is cited in the step but declared nowhere", calls[-1]["prompt"])
         self.assertIn("s1:GEO-9", res["dependency_gaps"][0])
 
-    @unittest.expectedFailure
     def test_a_lost_parse_after_the_fix_round_is_not_noted_as_declared(self):
         """Review of 9bb6636: the second steps stage returns nothing; the attempt is rightly
         incomplete, but the notes say "one fix round declared the dependencies"."""
@@ -1366,6 +1365,14 @@ class StepFormTests(unittest.TestCase):
                                                       "steps (after fix)": [None]}))
         self.assertEqual(res["outcome"], "attempt-incomplete")
         self.assertFalse([n for n in res["notes"] if "declared the dependencies" in n], res["notes"])
+        self.assertTrue([n for n in res["notes"] if "the step tree was not read again" in n], res["notes"])
+
+    def test_the_inputs_note_says_what_was_checked(self):
+        o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS + self.CHAIN)
+        res, _l, _c = self.run_wf(self.plan(o, dict(STEPS_CLEAN, inputs=self.DEPS, dependencies=self.DEPS)))
+        n = [x for x in res["notes"] if self.CHAIN[0] in x]
+        self.assertEqual(len(n), 1, res["notes"])
+        self.assertIn("not a citation written without bib:", n[0])
 
     def test_a_dropped_violation_or_kind_never_passes(self):
         o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS)

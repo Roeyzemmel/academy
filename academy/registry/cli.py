@@ -340,6 +340,20 @@ def assessor(own_ns, repo):
     return assess
 
 
+def _own_id(own, repo):
+    """``name -> ns:name`` of an id a step writes without its namespace (#188): a record of
+    exactly that id in the repo's home (where the attempt is), else in the claim's; None
+    when neither has it or can be read."""
+    stores = []
+    for ns in dict.fromkeys(x for x in (workspace.repo_ns(repo), own) if x):
+        try:
+            stores.append((ns, federation.store_from(ns, repo)))
+        except Exception:            # noqa: BLE001 -- no home to ask
+            continue
+    return lambda name: next(("%s:%s" % (ns, name) for ns, st in stores
+                              if st is not None and name in st.records), None)
+
+
 def _steps_cmd(repo, a):
     """``steps ID [--attempt PATH] [--json] [--closure] [--hashes]`` (#127, phase 3b)."""
     state, rec, detail = federation.resolve(a.id, repo)
@@ -372,7 +386,8 @@ def _steps_cmd(repo, a):
             stmt = str(rec.fields.get("statement") or "") if rec is not None else ""
             data["prove"] = steps_ops.prove_view(an, path.read_text(encoding="utf-8"),
                                                  hyp_texts, stmt, subject,
-                                                 set(workspace.namespaces()) or None)
+                                                 set(workspace.namespaces()) or None,
+                                                 _own_id(own, repo))
         print(json.dumps(data, indent=2, ensure_ascii=False))
         return 1 if an.violations or (a.prove and data["prove"]["violations"]) else 0
     print(f"steps: {subject} ({rel}), form: {an.form or '(none)'}, {len(an.steps)} steps")

@@ -46,6 +46,12 @@ RE_GAP_TEXT = re.compile(r"^\s*[-*]\s*\[([^\]]*)\]\s*(<[0-9]+>[0-9]+(?:\.<[0-9]+
 RE_BIB_IN_TEXT = re.compile(r"(?<![\w:])bib:([A-Za-z0-9][\w+-]*)(#[^\s,;`)\]]*[^\s,;.:`)\]])?")
 #: prefixes that look like a namespace in a step's words and are none
 NOT_NS = ("bib", "file", "http", "https", "standard", "arxiv", "doi", "fig", "eq", "sec")
+#: what continues a pinpoint past a declared one: ``Theorem 3`` is not ``Theorem 30``,
+#: ``Theorem 3.1``, ``Theorem 3(ii)`` or ``Theorem 3'``; nor is ``bib:EMM1`` ``bib:EMM15``
+RE_PIN_GOES_ON = re.compile(r"[\w\u2032(\[]|'(?![A-Za-z])|[.:\-\u2013]\w")
+RE_KEY_GOES_ON = re.compile(r"[\w+]|-\w")
+#: a claim id written without its namespace (``GEO-135``)
+RE_BARE_IN_TEXT = re.compile(r"(?<![\w:#/.-])([A-Z][A-Z0-9]*-[0-9]+)(?![\w-])")
 RE_ID_IN_TEXT = re.compile(r"(?<![\w:])([a-z][a-z0-9]*:[A-Za-z][\w.:-]*[\w])")
 
 
@@ -152,13 +158,29 @@ def conjecture(a, name, hyp_texts=None, statement=""):
             "prove": prove, "text": text}
 
 
-def undeclared_in_text(a, subject="", namespaces=None):
+def _covers(declared, words, at):
+    """Whether the declared ``bib:`` reference stands at ``words[at:]`` as a whole: the same
+    pinpoint, or a bare ``bib:KEY``, which covers every pinpoint of that key."""
+    if not words.startswith(declared, at):
+        return False
+    rest = words[at + len(declared):]
+    if "#" not in declared:
+        return not RE_KEY_GOES_ON.match(rest)
+    if rest[:1] == "'" and words[at - 1:at] == "'":      # the reference stands in quotes
+        return True
+    return not RE_PIN_GOES_ON.match(rest)
+
+
+def undeclared_in_text(a, subject="", namespaces=None, own_id=None):
     """``[{"id", "step", "line"}]``: the registry ids and ``bib:`` references a step's
     assertion or body cites that are declared nowhere: in no ``BY``, no ``DEF`` and not in
     ``dependencies:`` (#188: these three declare a dependency; the prose of ``## Inputs and
     their status`` declares none and is not read). The claim itself (``subject``) is no
     input of its own proof. ``namespaces``: the workspace's, when known; an id of another
-    prefix is then no registry id. One row per id, at the first step citing it."""
+    prefix is then no registry id. ``own_id`` (a bare id -> its qualified id in the home of
+    the claim, or None): an id written without its namespace (``GEO-135``) is one too when
+    that home has it. A literature citation without ``bib:`` (``[EMM15] Theorem 2.1``) is not
+    looked for. One row per id, at the first step citing it."""
     norm = lambda x: S._dep_key(x)  # noqa: E731
     known = {norm(d) for d in a.dependencies}
     for s in a.steps:
@@ -180,17 +202,22 @@ def undeclared_in_text(a, subject="", namespaces=None):
                     or ref in known:
                 continue
             add(ref, s)
+        for m in RE_BARE_IN_TEXT.finditer(words) if own_id else ():
+            ref = own_id(m.group(1))
+            if ref and ref != own and not {ref, m.group(1)} & known:
+                add(ref, s)
         for m in RE_BIB_IN_TEXT.finditer(words):
             key, pin = "bib:" + m.group(1), m.group(2)
             # a pinpoint may hold spaces: a declared one is recognised where it stands
-            if any(words.startswith(b, m.start()) for b in bibs) or \
+            if any(_covers(b, words, m.start()) for b in bibs) or \
                     (not pin and any(b.split("#", 1)[0] == key for b in bibs)):
                 continue
             add(m.group(0), s)
     return out
 
 
-def prove_view(a, text, hyp_texts=None, statement="", subject="", namespaces=None):
+def prove_view(a, text, hyp_texts=None, statement="", subject="", namespaces=None,
+               own_id=None):
     """What the prove workflow reads (module docstring): ``{"form", "stepped",
     "composite", "violations", "gap_steps", "gaps", "inputs", "dependencies"}``.
     ``violations`` are the parse's and, for a step tree, one per id of
@@ -209,7 +236,7 @@ def prove_view(a, text, hyp_texts=None, statement="", subject="", namespaces=Non
                          if st else ""))
     viol = [{"step": f.step, "line": f.line, "message": f.message, "kind": f.kind}
             for f in a.violations]
-    for u in undeclared_in_text(a, subject, namespaces):
+    for u in undeclared_in_text(a, subject, namespaces, own_id):
         viol.append({"step": u["step"], "line": u["line"], "kind": "dependencies",
                      "message": "%s is cited in the step but declared nowhere: in its BY and "
                                 "in dependencies: when the step uses it, in its DEF when it is "
