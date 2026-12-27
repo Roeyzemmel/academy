@@ -94,6 +94,13 @@ class Workspace(unittest.TestCase):
         os.environ["ACADEMY_WORKSPACE"] = self.ws_path
         os.environ["ACADEMY_CALLER_DIR"] = os.path.join(self.tmp, "callers")
 
+    def no_board(self):
+        """The same workspace with a board that answers for no ticket: its workspace.json."""
+        with open(self.ws_path, encoding="utf-8") as fh:
+            ws = json.load(fh)
+        ws["board"] = self.tmp.replace("\\", "/") + "/no-board"
+        return write(os.path.join(self.tmp, "no-board.json"), json.dumps(ws))
+
     def tearDown(self):
         for k, v in self._env.items():
             if v is None:

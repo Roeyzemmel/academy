@@ -259,6 +259,25 @@ class TestPendingDecisions(DecisionsCase):
         self.assertEqual(it["instance"], "expert@main")        # the stuck receiver
         self.assertEqual(it["kind"], "mechanical")           # kind: other
 
+    def test_a_blocked_tickets_question_opens_with_its_reason(self):
+        self.ticket(to="expert@main", kind="other")
+        bd.transition_ticket(self.board, "T-0001", "blocked", waiting_on=["human"], reason="an older one",
+                             as_instance="expert@main", date=DATE)
+        bd.transition_ticket(self.board, "T-0001", "accepted", as_instance="human", date=DATE)
+        bd.transition_ticket(self.board, "T-0001", "blocked", waiting_on=["human"],
+                             reason="run A is at /x/audits/2026-A.md: move it", as_instance="expert@main", date=DATE)
+        it = dc.pending_decisions(self.board)[0]
+        self.assertTrue(it["question"].startswith("Blocked: run A is at /x/audits/2026-A.md: move it. The ask: "), it["question"])
+        self.assertNotIn("an older one", it["question"])
+        self.assertIn("Cancel the ticket", it["options"][1]["description"])
+        dc.record(self.board, "T-0001", "decline")
+        self.assertEqual(bd.get_ticket(self.board, "T-0001")[1]["status"], "cancelled")
+
+    def test_a_ticket_blocked_without_a_reason_asks_as_before(self):
+        self.ticket(to="expert@main", kind="other")
+        bd.transition_ticket(self.board, "T-0001", "blocked", waiting_on=["human"], as_instance="expert@main", date=DATE)
+        self.assertNotIn("Blocked:", dc.pending_decisions(self.board)[0]["question"])
+
     def test_blocked_waiting_on_a_ticket_not_human_is_excluded(self):
         self.ticket(title="first")
         self.ticket(title="second", to="researcher@r1", as_instance="human")

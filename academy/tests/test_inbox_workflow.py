@@ -458,6 +458,7 @@ class InboxWorkflowTests(unittest.TestCase):
             "check T-1": [DONE]}, models={"expert:rigor-reviewer": "fable"})
         wf = next(c for c in calls if c["label"] == "workflow verify.js")
         self.assertEqual(wf["args"], {"nested": True, "root": "/academy", "claim": "paper:lem:x", "ticket": "T-1",
+                                      "home": "/h/expert@t", "instance": "expert@t",
                                       "models": {"expert:rigor-reviewer": "fable"}})   # the map passed on
         rows = [row("T-2", how="skill", target="researcher:review-experiment",
                     kind="review-experiment", to="researcher@u", refs=["lab:x", "P-0009"])]
@@ -471,6 +472,43 @@ class InboxWorkflowTests(unittest.TestCase):
         self.assertEqual(wfs[1]["args"]["mode"], "settle-audit")        # settle chained, no hand-back
         self.assertEqual([w["args"]["models"] for w in wfs], [{}, {}])   # {} given: no override, passed on
         self.assertNotIn("models", labels)
+        for w in wfs:                                                    # #184: never left to a guess
+            self.assertEqual((w["args"]["home"], w["args"]["instance"]), ("/h/researcher@u", "researcher@u"))
+        self.assertEqual(wfs[1]["args"]["candidates"], "/h/researcher@u/.academy/settle-lab-x.json")
+
+    def test_every_nested_child_is_given_the_home_and_the_instance(self):
+        """#184: review-experiment, settle, verify, cite, domain, referee and the experiment's design
+        leg were given none, and with two instances of the role the child's clerk guessed."""
+        cases = [("expert:verify", "expert", "verify", "verify.js", ["paper:lem:x"]),
+                 ("expert:cite", "expert", "cite", "cite.js", []),
+                 ("expert:domain", "expert", "notation", "domain.js", []),
+                 ("expert:referee", "expert", "referee", "referee.js", []),
+                 ("researcher:prove", "researcher", "prove", "prove.js", ["s1:X-1"]),
+                 ("researcher:explore", "researcher", "question", "explore.js", ["DIR-1"]),
+                 ("researcher:generalize", "researcher", "generalize", "generalize.js", ["P-0001"]),
+                 ("researcher:review-experiment", "researcher", "review-experiment", "review-experiment.js", ["lab:x"]),
+                 ("experimenter", "scientist", "experiment", "experiment.js", ["s1:X-1"])]
+        for target, role, kind, script, refs in cases:
+            with self.subTest(target=target):
+                name = role + "@two"
+                r = row("T-1", how="agent" if target == "experimenter" else "skill", target=target, kind=kind, to=name, refs=refs)
+                _, _, calls = self.run_wf({"list": [{"instances": [inst(name, [r])]}], "workflow " + script: [{"outcome": "x"}],
+                                           "check T-1": [DONE]})
+                a = next(c for c in calls if c["label"] == "workflow " + script)["args"]
+                self.assertEqual((a["nested"], a["root"], a["home"]), (True, "/academy", "/h/" + name))
+                # referee.js's instance is the Author instance it referees: never this Expert
+                self.assertEqual(a.get("instance"), None if target == "expert:referee" else name)
+
+    def test_a_review_that_stopped_says_why_and_settle_takes_the_home_it_settled(self):
+        r = row("T-2", how="skill", target="researcher:review-experiment", kind="review-experiment", to="researcher@u", refs=["lab:x"])
+        plan = {"list": [{"instances": [inst("researcher@u", [r])]}], "check T-2": [{"exit": 3, "status": "accepted", "detail": ""}]}
+        res, _, _ = self.run_wf(dict(plan, **{"workflow review-experiment.js": [{"outcome": "not-started", "reason": "no args.home", "notes": []}]}))
+        self.assertIn("no args.home", res["taken"][0]["detail"])
+        nohome = dict(inst("researcher@u", [r]), home="")              # a listing that lost the home
+        res, _, calls = self.run_wf(dict(plan, **{"list": [{"instances": [nohome]}],
+                                                  "workflow review-experiment.js": [{"outcome": "needs-settle", "home": "/h/u"}, {"outcome": "cleared"}]}))
+        a = [c for c in calls if c["label"] == "workflow review-experiment.js"][1]["args"]
+        self.assertEqual((a["home"], a["candidates"]), ("/h/u", "/h/u/.academy/settle-lab-x.json"))
 
     def test_a_run_without_the_map_resolves_it_once_and_passes_it_down(self):
         """#83: the 2026-11-20 run was started without args.models; the inbox passed {} down

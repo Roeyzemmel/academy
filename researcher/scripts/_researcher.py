@@ -11,6 +11,8 @@ Homes
                                         instance whose home contains ``path``
     notebook_paths(home, cfg)           objects/proofs/journal/audits/views dirs
     registry_homes(ws)                  every instance with a claim namespace
+    listed_homes(ws)                    the Researcher homes of workspace.json
+    review_homes(home, ws)              every home a review can have landed in
     record_roots(home, cfg)             where that home's registry records live
     record_for(path, ws)                the registry record ``path`` is, or None
 Frontmatter (tolerant, line based: registry records are richer than the ticket subset)
@@ -147,6 +149,26 @@ def researcher_home(path, ws=None):
     cfg = _config_or_none(best[0]) if os.path.isfile(
         os.path.join(best[0], ac.CONFIG_REL)) else None
     return best[0], cfg, best[1]
+
+
+def listed_homes(ws):
+    """``{instance: home}``: the Researcher homes of workspace.json, by instance name."""
+    return {n: i["home"] for n, i in sorted(((ws or {}).get("instances") or {}).items())
+            if i.get("role") == "researcher" and i.get("home")}
+
+
+def review_homes(home=None, ws=None):
+    """``[(home, config|None, instance)]``, each once: ``home``, the Researcher homes of
+    workspace.json, and the one holding the cwd (where the land_review hook lands a review
+    whose ticket it cannot read)."""
+    ws = ws if ws is not None else workspace_or_none()
+    out, seen = [], set()
+    for h in ([home] if home else []) + list(listed_homes(ws).values()) + [os.getcwd()]:
+        found, cfg, instance = researcher_home(h, ws) if h and os.path.isdir(h) else (None, None, None)
+        if found and os.path.realpath(found) not in seen:
+            seen.add(os.path.realpath(found))
+            out.append((found, cfg, instance))
+    return out
 
 
 def _first(pat):

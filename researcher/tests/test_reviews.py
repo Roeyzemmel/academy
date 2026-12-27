@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import unittest
 
 from _fixtures import Workspace, write
@@ -184,6 +185,79 @@ class LandReviewTests(Workspace):
         rc, out = self.run_hook("land_review.py", self.event(report(), cwd=self.L))
         self.assertIn("NOT landed", out["systemMessage"])
 
+    # ---- the ticket chooses the home, the cwd only without one (#184, #174) ----
+
+    def checkout(self):
+        """A second checkout of researcher@t's home, which workspace.json does not list."""
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
+        shutil.copytree(self.R, second)
+        return second
+
+    def landed_under(self, path, home):
+        self.assertTrue(path.replace("\\", "/").startswith(home + "/audits/"), path)
+        return ac.read_frontmatter(rs.read_text(path))[0]
+
+    def test_the_tickets_home_wins_over_the_cwd(self):
+        self.put_ticket("T-0003", "researcher@t")
+        for cwd in (self.O, self.checkout(), self.R, self.L):
+            with self.subTest(cwd=cwd):
+                meta = self.landed_under(land_review.land(self.event(report(), cwd=cwd))[1], self.R)
+                self.assertEqual((meta["instance"], meta.get("home_note")), ("researcher@t", None))
+        # a report with no verdict but a ticket is kept there too
+        action, path = land_review.land(self.event(report(verdict="?"), cwd=self.O, stop_hook_active=True))
+        self.assertEqual(action, "unparsed")
+        self.landed_under(path, self.R)
+
+    def test_a_checkout_stands_for_its_listed_home_when_the_ticket_is_no_researchers(self):
+        self.put_ticket("T-0003", "scientist@t")
+        self.landed_under(land_review.land(self.event(report(), cwd=self.checkout()))[1], self.R)
+        self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+
+    def test_without_a_ticket_the_cwd_chooses_as_it_is(self):
+        second = self.checkout()
+        for cwd in (second, self.O):
+            text = report().replace("Ticket: T-0003", "Ticket: none")
+            meta = self.landed_under(land_review.land(self.event(text, cwd=cwd))[1], cwd)
+            self.assertNotIn("home_note", meta)
+
+    def test_a_board_that_cannot_be_read_falls_back_to_the_cwd_and_says_so(self):
+        self.put_ticket("T-0003", "researcher@t")
+        second = self.checkout()
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        for cwd in (self.O, second):
+            for text, extra in ((report(), {}), (report(verdict="?"), {"stop_hook_active": True})):
+                with self.subTest(cwd=cwd, extra=extra):
+                    meta = self.landed_under(land_review.land(self.event(text, cwd=cwd, **extra))[1], cwd)
+                    self.assertIn("T-0003 could not be read", meta["home_note"])
+        out = self.run_hook("land_review.py", self.event(report(), cwd=self.O))[1]["systemMessage"]
+        self.assertIn("landed at", out)
+        self.assertIn("T-0003 could not be read", out)
+
+    def test_a_board_that_raises_or_hangs_loses_no_review(self):
+        import time
+        orig, wait = ac.open_store, land_review.BOARD_DEADLINE
+        land_review.BOARD_DEADLINE = 0.3
+
+        def broken(ws):
+            raise RuntimeError("no network")
+        try:
+            for fail in (broken, lambda ws: time.sleep(3)):
+                ac.open_store = fail
+                meta = self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+                self.assertIn("could not be read", meta["home_note"])
+        finally:
+            ac.open_store, land_review.BOARD_DEADLINE = orig, wait
+
+    def test_a_tickets_home_that_is_not_on_this_machine_falls_back(self):
+        self.put_ticket("T-0003", "researcher@old")
+        shutil.rmtree(self.O)
+        meta = self.landed_under(land_review.land(self.event(report()))[1], self.R)
+        self.assertIn("is not there", meta["home_note"])
+        self.assertFalse(os.path.exists(self.O))
+        action, why = land_review.land(self.event(report(), cwd=self.L))
+        self.assertEqual(action, "nohome")
+        self.assertIn("is not there", why)
+
     def test_legacy_researcher_home_lands_under_default_audits(self):
         action, path = land_review.land(self.event(report(), cwd=self.O))
         self.assertEqual(action, "landed")
@@ -304,6 +378,69 @@ class PairDecisionTests(Workspace):
         self.assertEqual(json.loads(out)["state"], "need-B")
         rc, out, _ = self.run_script("reviews.py", "brief", "lab:ew-check", "--run", "B")
         self.assertIn("run B", out)
+
+
+class HomeTests(Workspace):
+    """#184, #174: which home a pass decides in, where the table was read, what landed where."""
+
+    def setUp(self):
+        super().setUp()
+        meta = {"id": "T-0003", "title": "Review lab:ew-check", "kind": "review-experiment",
+                "from": "scientist@t", "to": "researcher@t", "status": "in-progress", "priority": "normal",
+                "ask": "a", "deliverable": "d", "refs": ["lab:ew-check"], "blocks": [], "waiting_on": [],
+                "budget": {"runs": 1}, "packets": [], "created": "2026-09-28", "updated": "2026-09-28"}
+        meta, body = ac.read_frontmatter(ac.new_ticket(meta))
+        ac.as_store(self.B).save(meta, body)
+
+    def land(self, run, verdict="SOUND", home=None, agent_id="a", date="2026-09-27"):
+        return land_review.land({"agent_type": "researcher:experiment-reviewer", "cwd": home or self.R, "agent_id": agent_id,
+                                 "last_assistant_message": report(run=run, verdict=verdict)},
+                                ws=ac.load_workspace(self.no_board()) if home else None, date=date)[1]
+
+    def test_home_is_the_receivers_or_an_error(self):
+        ok = {"home": self.R, "instance": "researcher@t"}
+        for args in (["--ticket", "T-0003"], ["--instance", "researcher@t"], ["--ticket", "T-0003", "--instance", "researcher@t"]):
+            rc, out, err = self.run_script("reviews.py", "home", *args, cwd=self.O)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual({k: json.loads(out)[k] for k in ok}, ok)
+        for args in ([], ["--ticket", "T-0099"], ["--ticket", "x"], ["--instance", "scientist@t"], ["--instance", "researcher@no"],
+                     ["--ticket", "T-0003", "--instance", "researcher@old"]):
+            rc, out, err = self.run_script("reviews.py", "home", *args, cwd=self.O)
+            self.assertEqual((rc, out), (2, ""), args)
+            self.assertIn("reviews.py: ", err)
+
+    def test_decide_says_where_it_looked_and_what_has_landed_anywhere(self):
+        self.land("A", agent_id="a1")
+        self.land("B", home=self.O, agent_id="b-elsewhere")
+        d = json.loads(self.run_script("reviews.py", "--home", self.R, "decide", "lab:ew-check", "--json", cwd=self.O)[1])
+        self.assertEqual((d["state"], d["home"], d["instance"]), ("need-B", self.R, "researcher@t"))
+        self.assertEqual(sorted(d["landed"]), ["a1", "b-elsewhere"])
+        d = json.loads(self.run_script("reviews.py", "decide", "lab:ew-check", "--json", cwd=self.O)[1])
+        self.assertEqual((d["state"], d["home"], d["instance"]), ("need-A", self.O, "researcher@old"))
+
+    def test_landed_leaves_out_the_known_runs_and_says_which_home(self):
+        self.land("A", agent_id="a1")
+        self.land("A", home=self.O, agent_id="a2")
+        run = lambda *k: json.loads(self.run_script("reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A",
+                                                    "--json", *k)[1])["found"]
+        self.assertEqual([(f["run_id"], f["here"], f["instance"]) for f in run()],
+                         [("a1", True, "researcher@t"), ("a2", False, "researcher@old")])
+        self.assertEqual([f["run_id"] for f in run("--known", "a1")], ["a2"])
+        self.assertEqual(run("--known", "a1", "a2"), [])
+
+    def test_uncounted_runs_change_no_decision(self):
+        def d():
+            runs = reviews.load_runs(reviews.audits_dir(self.R), "lab:ew-check")
+            return reviews.decide(runs)["state"], reviews.uncounted(runs)
+        self.assertEqual(d(), ("need-A", []))
+        self.land("A", agent_id="a1")
+        self.assertEqual(d(), ("need-B", []))
+        self.land("A", "SOUND MODULO x", agent_id="a2")
+        self.assertEqual(d(), ("need-B", ["run A SOUND MODULO (2026-09-27-A-2.md)"]))
+        self.land("B", agent_id="b1", date="2026-09-28")
+        self.assertEqual(d(), ("cleared", ["run A SOUND MODULO (2026-09-27-A-2.md)"]))
+        self.land("A", agent_id="a3", date="2026-09-29")      # a new round leaves the old one behind
+        self.assertEqual(d(), ("need-B", []))
 
 
 class SettleTests(Workspace):
