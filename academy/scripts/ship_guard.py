@@ -176,7 +176,8 @@ def advice(action, target):
     if action == "tag":
         return ("py scripts/ship.py checkpoint --ticket <id> ...  makes the tag ticket/<id>/<n> "
                 "on each ticket's commit and pushes it with the branch; a ticket tag is never "
-                "made, moved or deleted by hand ('py scripts/ship.py tickets %s' lists them)" % target)
+                "made, moved or deleted by hand ('py scripts/ship.py tickets %s' lists them, "
+                "'tags %s' those only this clone has)" % (target, target))
     if action == "push":
         return ("py scripts/ship.py push %s  (it runs the push gate; 'ship' is commit + push, "
                 "'stack %s' names the pull requests of a stack)" % (target, target))

@@ -7,6 +7,7 @@
     py scripts/ship.py push   <sub> [--no-gate]
     py scripts/ship.py stack  <sub> [--json]                         # the branch's stack and the PRs to open
     py scripts/ship.py tickets <sub> [<branch>] [--json]             # a run branch's ticket commits and tags
+    py scripts/ship.py tags   <sub> [--push | --drop-merged]         # the ticket tags only this clone has
     py scripts/ship.py accept-baseline <sub>                         # Author homes: rewrite the gate baseline
     py scripts/ship.py ship   <sub> -m MSG (--paths P... | --all)    # commit + push
     py scripts/ship.py merge  <sub> <branch> --sha TIP [-m MSG] [--bump]   # reviewed branch -> local main
@@ -118,9 +119,15 @@ board ticket (``T-NNNN``; a standalone skill's ``--ticket <topic>`` gets none) g
 annotated tag ``ticket/<TICKET>/<n>`` (n = 1, 2, ... over that ticket's tags here and on the
 remote: a WIP and then the finish are /1 and /2), pushed with the branch in one ``--atomic``
 push; a tag whose push failed goes with the branch's next push. When that push fails the
-branch is pushed alone and the tags are reported as not pushed (#148);
-``"shipPushTags": false`` in workspace.json keeps them local. ``tickets <sub> [<branch>]``
-lists a branch's ticket commits, oldest first, to review a run branch per issue. A ticket
+branch is pushed alone and the tags are reported as not pushed (#148). When the remote
+*refused* them (a cloud session's git proxy answers every tag ref with 403, #160), that is
+recorded in this clone (``<git dir>/ship-tags-refused.json``), said once, and no later
+checkpoint offers the remote a tag again: they stay local until ``tags <sub> --push``
+succeeds, or ``tags <sub> --drop-merged`` drops the ones on the published main; ``status``
+counts them. ``"shipPushTags": false`` in workspace.json keeps them local from the start.
+``tickets <sub> [<branch>]`` lists a branch's ticket commits, oldest first, to review a run
+branch per issue, before and after its merge: a commit whose tag this clone lacks is found
+by its subject (``<TICKET>: ...``). A ticket
 tag is made only here: the shell guard (``ship_guard``) denies a raw ``git tag`` of one.
 
 **Stacks.** ``start`` branches from where the checkout is, so a second ``start`` on a
@@ -169,6 +176,7 @@ Standard library only.
 import argparse
 import copy
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -556,6 +564,161 @@ def tag_ticket(repo, ticket, commit, message, branch, remote, run=None):
     return name
 
 
+#: a push answered by a refusal of the ref (a policy), not cut by the network (#160)
+TAG_REFUSAL = re.compile(r"HTTP 403|returned error: 403|\bforbidden\b|permission\b.*\bdenied|"
+                         r"not allowed|\bprotected\b|hook declined", re.I)
+#: pushes the tags failed for no stated reason, the branch alone going through each time,
+#: before that counts as a refusal too (a proxy may cut the connection and say nothing)
+TAG_STRIKES = 2
+
+
+def push_reason(text):
+    """A failed push's stderr on one line: its last two lines, with the line that states a
+    refusal put first when it is above them (git prints the HTTP 403 before the hang-up)."""
+    lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
+    said = [l for l in lines[:-2] if TAG_REFUSAL.search(l)][:1]
+    return " / ".join(said + lines[-2:])
+
+
+def _refusal_file(repo):
+    return os.path.join(common_dir(repo), "ship-tags-refused.json")
+
+
+def _remote_key(repo, remote):
+    """The remote's url hashed (a url can carry a token): a changed url is asked afresh."""
+    url = git(repo, "remote", "get-url", "--push", remote, check=False)
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+
+
+def tag_refusal(repo, remote):
+    """This clone's record of failed tag pushes to ``remote``: ``{url, strikes, reason}``,
+    ``strikes`` >= ``TAG_STRIKES`` meaning refused; {} when there is none."""
+    try:
+        with open(_refusal_file(repo), encoding="utf-8") as f:
+            rec = json.load(f).get(remote)
+    except (OSError, ValueError, AttributeError, Refuse):
+        return {}
+    return rec if isinstance(rec, dict) and rec.get("url") == _remote_key(repo, remote) else {}
+
+
+def tags_refused(repo, remote):
+    return tag_refusal(repo, remote).get("strikes", 0) >= TAG_STRIKES
+
+
+def note_tag_push(repo, remote, failure=None):
+    """Record how a push of tags to ``remote`` ended: ``failure`` is its stderr when the tags
+    failed and the branch alone went through, None when they landed (the record is cleared).
+    Returns True when the remote now counts as refusing tags."""
+    path = _refusal_file(repo)
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        doc = {}
+    doc = doc if isinstance(doc, dict) else {}
+    if failure is None:
+        if remote not in doc:
+            return False
+        doc.pop(remote)
+        strikes = 0
+    else:
+        strikes = TAG_STRIKES if TAG_REFUSAL.search(failure) else \
+            tag_refusal(repo, remote).get("strikes", 0) + 1
+        doc[remote] = {"url": _remote_key(repo, remote), "strikes": strikes,
+                       "reason": push_reason(failure)}
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+            json.dump(doc, f, indent=1)
+        os.replace(path + ".tmp", path)
+    except OSError as e:                    # unrecorded: the next push tries the tags again
+        print("ship: warning: %s not written: %s" % (path, e), file=sys.stderr)
+    return strikes >= TAG_STRIKES
+
+
+#: seconds ``status`` waits for a remote's list of tags
+TAG_LIST_TIMEOUT = 10
+
+
+def local_only_tags(repo, remote):
+    """``(rows, asked)``: the ticket tags of ``repo`` that ``remote`` does not have, each
+    ``{tag, sha, merged}`` (``merged``: its commit is on the *published* main,
+    ``refs/remotes/<remote>/main``); with ``asked`` False the remote gave no answer and the
+    rows are every ticket tag. No network when the repo has no ticket tag."""
+    tags = ticket_tags(repo)
+    if not tags:
+        return [], True
+    try:                # stderr not piped: a transport helper holding it would outlive the timeout
+        p = subprocess.run(["git", "-C", repo, "ls-remote", "--tags", remote, TAG_ROOT + "*"],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                           env=git_env(), stdin=subprocess.DEVNULL, timeout=TAG_LIST_TIMEOUT)
+        asked = p.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        asked = False
+    have = {l.split("\t", 1)[1] for l in p.stdout.splitlines() if "\t" in l} if asked else set()
+    ref = "refs/remotes/%s/%s" % (remote, main_branch(repo))
+    published = git(repo, "rev-parse", "--verify", "--quiet", ref, check=False)
+    on_main = {t for t, _ in ticket_tags(repo, merged=published)} if published else set()
+    return [{"tag": t, "sha": c, "merged": t in on_main} for t, c in tags
+            if "refs/tags/" + t not in have], asked
+
+
+def local_tag_report(repos, remote):
+    """``status``'s lines on the ticket tags the remote lacks (#160), one per repo that has
+    any; the remotes are asked side by side."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool:
+        found = list(pool.map(lambda r: local_only_tags(r[1], remote), repos))
+    out = []
+    for (label, repo), (rows, asked) in zip(repos, found):
+        if not rows:
+            continue
+        sub = label if label != SUPERPROJECT else (BOARD if BOARD in root_dirs() else WORKSPACE)
+        if asked:
+            what = "%d ticket tag(s) not on %s, %d of them on main%s" % (
+                len(rows), remote, sum(1 for r in rows if r["merged"]),
+                "; it refuses tags" if tags_refused(repo, remote) else "")
+        else:
+            what = "%d ticket tag(s) here; %s could not be asked which it has" % (len(rows), remote)
+        out.append("  %-26s %s ('tags %s' lists them)" % (label, what, sub))
+    return out
+
+
+def cmd_tags(a):
+    """``tags <sub>``: the ticket tags only this clone has (#160). ``--push`` offers them to
+    the remote once more, refused before or not; ``--drop-merged`` deletes those whose
+    commit is on the published main, naming each. Nothing else ever deletes one."""
+    repo, remote = repo_of(a.sub, a.repo), ship_remote()
+    rows, asked = local_only_tags(repo, remote)
+    if not asked:
+        raise Refuse("%s could not be asked which tags it has; nothing is pushed or dropped" % remote)
+    if a.push and rows:
+        p = subprocess.run(["git", "-C", repo, "push", "-q", "--no-follow-tags", remote]
+                           + ["refs/tags/%s:refs/tags/%s" % (r["tag"], r["tag"]) for r in rows],
+                           capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
+        left, asked = local_only_tags(repo, remote)     # what landed is what the remote now has
+        why = push_reason(p.stderr or p.stdout or "no reason given")
+        if not asked:
+            raise Refuse("the push of %d ticket tag(s) ended (%s), and %s could not be asked which "
+                         "it now has; run 'tags %s'" % (len(rows), why, remote, a.sub))
+        if left:
+            raise Refuse("%d of %d ticket tag(s) still not on %s: %s" % (len(left), len(rows), remote, why))
+        note_tag_push(repo, remote)
+        for r in rows:
+            print("  pushed %s @ %s" % (r["tag"], r["sha"][:9]))
+        return
+    if a.drop_merged:
+        for r in [r for r in rows if r["merged"]]:
+            obj = git(repo, "rev-parse", "refs/tags/" + r["tag"])
+            git(repo, "update-ref", "-d", "refs/tags/" + r["tag"], obj)
+            print("  dropped %s @ %s, on main (undo: git update-ref refs/tags/%s %s)"
+                  % (r["tag"], r["sha"][:9], r["tag"], obj))
+        rows = [r for r in rows if not r["merged"]]
+    print("%s: %d ticket tag(s) only in this clone, not on %s%s" % (
+        a.sub, len(rows), remote, " (it refused them)" if tags_refused(repo, remote) else ""))
+    for r in rows:
+        print("  %s @ %s  %s" % (r["tag"], r["sha"][:9], "on main" if r["merged"] else "not on main"))
+
+
 def current(repo):
     return git(repo, "branch", "--show-current")
 
@@ -682,12 +845,37 @@ def cmd_stack(a):
             print("     %s @ %s" % (f["branch"], f["sha"][:7]))
 
 
+#: the subject of a commit that is a ticket's: ``T-0001: ...``, ``WIP: T-0001 unfinished (...)``
+TICKET_SUBJECT = re.compile(r"^(?:WIP: )?(T-\d+)(?::| unfinished \()")
+
+
+def merged_base(repo, tip, main):
+    """What ``main`` was before it took ``tip`` in: the first parent of the oldest merge on
+    main's first-parent line that contains ``tip``. '' when ``tip`` is not in ``main``, and
+    None when no merge brought it in (a fast-forward, a branch with no commit of its own)."""
+    if not main or not _is_ancestor(repo, tip, main):
+        return ""
+    line = git(repo, "rev-list", "--first-parent", "--reverse", main, "^" + tip, check=False).splitlines()
+    lo, hi = 0, len(line)            # containing tip is monotone along the line: bisect
+    while lo < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if _is_ancestor(repo, tip, line[mid]) else (mid + 1, hi)
+    if lo == len(line):
+        return None
+    before = git(repo, "rev-parse", line[lo] + "^1", check=False)
+    return None if _is_ancestor(repo, tip, before) else before
+
+
 def branch_tickets(repo, branch=None):
     """The ticket commits of ``branch`` (default: the current one; a local branch, else
     ``origin/<branch>``) over main, oldest first: ``[{tag, ticket, n, sha, subject,
-    files}]``, one row per ticket tag (``ticket/<T-NNNN>/<n>``, #102) on a commit of the
-    branch that main lacks. ``(rows, others, tip)``: ``others`` counts the branch's
-    commits that carry no ticket tag (merges of other branches, commits made by hand)."""
+    files}]``: one row per ticket tag (``ticket/<T-NNNN>/<n>``, #102) on a commit of the
+    branch that main lacks, and one, with ``tag`` '' and ``n`` 0, per commit without a tag
+    here whose subject names its ticket (#160: a tag the remote refused exists only in the
+    clone that made it). A branch already merged is listed over what main was before its
+    merge (``merged_base``). ``(rows, others, tip, merged)``: ``others`` counts the branch's
+    commits of no ticket (merges of other branches, commits made by hand); ``merged`` is
+    '' or how main holds the branch."""
     b = branch or current(repo)
     if not b:
         raise Refuse("%s is on no branch; name the branch" % repo)
@@ -699,25 +887,26 @@ def branch_tickets(repo, branch=None):
     if not tip:
         raise Refuse("%r is not a branch of %s" % (b, repo))
     main = _main_ref(repo)
-    order = git(repo, "rev-list", "--reverse", tip, *(["--not", main] if main else []),
-                check=False).splitlines()
-    pos = {c: i for i, c in enumerate(order)}
-    rows = []
-    for tag, commit in ticket_tags(repo, merged=tip):
-        if commit not in pos:
-            continue
-        tid = tag[len("ticket/"):].rsplit("/", 1)[0]
-        rows.append({"tag": tag, "ticket": tid, "n": _tag_number(tag), "sha": commit[:12],
-                     "subject": git(repo, "log", "-1", "--format=%s", commit),
-                     "files": git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
-                                  "--root", commit, check=False).splitlines(),
-                     "_pos": pos[commit]})
-    rows.sort(key=lambda r: (r["_pos"], r["n"]))
-    for r in rows:
-        del r["_pos"]
-    tagged = {r["sha"] for r in rows}
-    others = sum(1 for c in order if c[:12] not in tagged)
-    return rows, others, tip
+    base = merged_base(repo, tip, main)
+    merged = "merged into main" if base else "" if base == "" else \
+        "in main with no merge of its own, so no commit is told apart as the branch's"
+    log = git(repo, "log", "--reverse", "--format=%H%x09%s", tip,
+              *(["--not", base or main] if main else []), check=False).splitlines()
+    subjects = dict(l.split("\t", 1) for l in log if "\t" in l)
+    pos = {c: i for i, c in enumerate(subjects)}
+    found = [(commit, tag, tag[len("ticket/"):].rsplit("/", 1)[0], _tag_number(tag))
+             for tag, commit in ticket_tags(repo, merged=tip) if commit in pos]
+    tagged = {f[0] for f in found}
+    for commit, subject in subjects.items():
+        m = TICKET_SUBJECT.match(subject)
+        if m and commit not in tagged:
+            found.append((commit, "", m.group(1), 0))
+    found.sort(key=lambda f: (pos[f[0]], f[3]))
+    rows = [{"tag": tag, "ticket": tid, "n": n, "sha": commit[:12], "subject": subjects[commit],
+             "files": git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                          "--root", commit, check=False).splitlines()}
+            for commit, tag, tid, n in found]
+    return rows, len(subjects) - len({f[0] for f in found}), tip, merged
 
 
 def cmd_tickets(a):
@@ -725,18 +914,20 @@ def cmd_tickets(a):
     with its tag, subject and files, oldest first (#102)."""
     repo = repo_of(a.sub, a.repo)
     branch = a.branch or current(repo)
-    rows, others, tip = branch_tickets(repo, branch)
+    rows, others, tip, merged = branch_tickets(repo, branch)
     if a.json:
         print(json.dumps(rows, indent=1))
         return
-    print("%s: %s @ %s: %d ticket commit(s) over main, oldest first%s"
-          % (a.sub, branch, tip[:9], len(rows),
+    print("%s: %s @ %s%s: %d ticket commit(s) over main%s, oldest first%s"
+          % (a.sub, branch, tip[:9], " (%s)" % merged if merged else "", len(rows),
+             " as it was before it" if merged.startswith("merged") else "",
              "; %d other commit(s) (merges, work by hand)" % others if others else ""))
     for r in rows:
-        print("  %s @ %s  %s  (%d file%s)" % (r["tag"], r["sha"][:9], r["subject"], len(r["files"]),
+        print("  %s @ %s  %s  (%d file%s)" % (r["tag"] or r["ticket"] + " (no tag here)", r["sha"][:9],
+                                             r["subject"], len(r["files"]),
                                              "" if len(r["files"]) == 1 else "s"))
     if rows:
-        print("  (one ticket's change: git show <tag>; its files: git show --stat <tag>)")
+        print("  (one ticket's change: git show <tag or commit>; its files: git show --stat)")
 
 
 # ----------------------------------------------------------------------------
@@ -1247,6 +1438,16 @@ def cmd_merge(a):
         raise
     merged = git(repo, "rev-parse", "HEAD")
     print("main @ %s (local only; 'publish %s --sha %s' pushes it)" % (merged[:9], a.sub, merged[:9]))
+    of_branch = {t for t, _ in ticket_tags(repo, merged=tip)} \
+        - {t for t, _ in ticket_tags(repo, merged=main_before)}
+    rows, asked = local_only_tags(repo, ship_remote()) if of_branch else ([], True)
+    n = len([r for r in rows if r["tag"] in of_branch])
+    if n:           # #160: no later push of this branch will take them along
+        print("%d ticket tag(s) of this branch are %s: 'tags %s --push' offers them again; once main "
+              "is published, 'tags %s --drop-merged' drops them. 'tickets %s %s' lists its tickets "
+              "either way" % (n, "only in this clone" if asked else
+                              "here, and the remote could not be asked for its own", a.sub, a.sub,
+                              a.sub, branch))
     if a.bump:
         try:
             short = git(repo, "rev-parse", "--short", merged)
@@ -1626,6 +1827,11 @@ def cmd_status(a):
                  "holding work not on a remote (--all: the clean ones too)"))
         for row in rows:
             print(row)
+    rows = local_tag_report(status_repos(), ship_remote())
+    if rows:
+        print("ticket tags only in this clone (their commits name the tickets too: 'tickets <sub> <branch>'):")
+        for row in rows:
+            print(row)
 
 
 TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
@@ -1913,11 +2119,16 @@ def push_tip(repo, name, tip, remote, res):
     When that atomic push fails, the branch is pushed alone (#148: a remote or proxy that
     refuses tag refs must not fail every later checkpoint of a branch carrying an unpushed
     tag); the push then counts as done and ``res["tags_not_pushed"]`` lists the tags, with
-    the first push's error in ``res["tags_detail"]``. ``"shipPushTags": false`` in
-    workspace.json keeps ticket tags local (``tickets`` reads them there)."""
+    the first push's error in ``res["tags_detail"]``. A failure that is a refusal is
+    recorded (``note_tag_push``, #160; ``res["tags_refused"]`` 'now'): from then on no tag is
+    offered to that remote ('before'). ``"shipPushTags": false`` in workspace.json keeps
+    ticket tags local from the start (``tickets`` reads them there)."""
     main = _main_ref(repo)
     on_main = {t for t, _ in ticket_tags(repo, merged=main)} if main else set()
-    mine = [] if workspace_json().get("shipPushTags") is False else \
+    off = workspace_json().get("shipPushTags") is False
+    if not off and tags_refused(repo, remote):
+        off, res["tags_refused"] = True, "before"
+    mine = [] if off else \
         [t for t, _ in ticket_tags(repo, merged=tip) if t not in on_main]
     missing = []
     if mine or not res["files"]:
@@ -1942,8 +2153,7 @@ def push_tip(repo, name, tip, remote, res):
                             "--recurse-submodules=no"] + (["--atomic"] if atomic else [])
                            + [remote] + refs,
                            capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
-        lines = (p.stderr or p.stdout or "exit %d" % p.returncode).strip().splitlines()
-        return p.returncode, " / ".join(l.strip() for l in lines[-2:])
+        return p.returncode, p.stderr or p.stdout or "exit %d" % p.returncode
 
     code, detail = push(branch + ["refs/tags/%s:refs/tags/%s" % (t, t) for t in missing],
                         bool(missing))
@@ -1952,12 +2162,16 @@ def push_tip(repo, name, tip, remote, res):
         # for the next push
         code2, detail2 = push(branch, False)
         if not code2:
-            res["tags_not_pushed"], res["tags_detail"] = missing, detail
+            res["tags_not_pushed"], res["tags_detail"] = missing, push_reason(detail)
+            if note_tag_push(repo, remote, detail):
+                res["tags_refused"] = "now"
             code = 0
         else:
             detail = detail2
+    elif missing:
+        note_tag_push(repo, remote)
     if code:
-        res.update(status="push-failed", detail=detail)
+        res.update(status="push-failed", detail=push_reason(detail))
     else:
         res["status"] = "pushed"
     return res
@@ -2513,16 +2727,26 @@ def cmd_checkpoint(a):
         for p in r.get("skipped") or []:
             print("    skipped nested repo: %s (not committed)" % p)
         for tag in r.get("tags") or []:
-            print("    tag %s (this ticket's commit; 'tickets %s' lists a branch's)" % (tag, r["sub"]))
-        if r.get("tags_not_pushed"):
-            print("    tags not pushed (%s): %s; the branch is pushed, the tags stay local and "
-                  "go with the branch's next push" % (r.get("tags_detail") or "refused",
-                                                      ", ".join(r["tags_not_pushed"])))
+            print("    tag %s (%sthis ticket's commit; 'tickets %s' lists a branch's)"
+                  % (tag, "local only; " if r.get("tags_refused") else "", r["sub"]))
+        kept = r.get("tags_not_pushed") or []
+        if kept:
+            print("    tags not pushed (%s): %s%s; the branch is pushed, the tags stay local%s" % (
+                r.get("tags_detail") or "refused", ", ".join(kept[:NAMES_SHOWN]),
+                " +%d more" % (len(kept) - NAMES_SHOWN) if len(kept) > NAMES_SHOWN else "",
+                "" if r.get("tags_refused") else " and go with the branch's next push"))
         for b in r.get("merged") or []:
             print("    merged %s (stacked, not forked; #130)" % b)
         for f in r.get("forks") or []:
             print("    FORK: %s holds commits %s lacks (%s); merge it in by hand"
                   % (f["branch"], r["branch"], f["why"]), file=sys.stderr)
+    refused = [r["sub"] for r in results if r.get("tags_refused") == "now"]
+    if refused:     # said once: the refusal is recorded, and later checkpoints offer no tag
+        print("ticket tags stay in this clone: the remote refused them (%s), and they are not offered "
+              "to it again. Nothing is lost at the merge: every ticket's commit names it, and "
+              "'py scripts/ship.py tickets <sub> <branch>' lists a merged branch's tickets by those "
+              "subjects where the tags are missing. 'py scripts/ship.py tags <sub> --push' tries "
+              "once more." % ", ".join(refused))
     if bad:
         raise Refuse("checkpoint incomplete (commits made are kept locally); see the lines above")
 
@@ -2565,6 +2789,13 @@ def parser():
     c.add_argument("sub"); c.add_argument("branch", nargs="?", help="default: the current branch")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_tickets)
+    c = sp.add_parser("tags", help="the ticket tags only this clone has (#160): list, push, or drop")
+    c.add_argument("sub")
+    g = c.add_mutually_exclusive_group()
+    g.add_argument("--push", action="store_true", help="offer them to the remote again")
+    g.add_argument("--drop-merged", action="store_true",
+                   help="delete those whose commit is on the published main, naming each")
+    c.set_defaults(fn=cmd_tags)
     c = sp.add_parser("merge", help="merge a reviewed branch into local main (no push)")
     c.add_argument("sub"); c.add_argument("branch")
     c.add_argument("--sha", required=True, help="the reviewed tip of origin/<branch> (>= 7 hex chars)")

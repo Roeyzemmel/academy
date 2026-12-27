@@ -75,11 +75,21 @@ branches to merge after each night. Now:
   the branch's next push. When that atomic push fails, the branch is pushed alone and the
   checkpoint reports `tags not pushed (<reason>)`, not a failed push (#148: a proxy that
   refuses tag refs); `"shipPushTags": false` in workspace.json keeps the tags local, where
-  `tickets` reads them. The tag stays on the ticket's commit when a later merge (forks,
+  `tickets` reads them. A **refused** tag push (HTTP 403, a declined hook; or twice cut off
+  with no reason while the branch went through, #160: a cloud session's git proxy refuses
+  every tag ref) is recorded in the clone (`<git dir>/ship-tags-refused.json`, per remote
+  url), said once, and never repeated by a checkpoint: later tags are marked `local only`.
+  `status` counts the ticket tags the remote lacks; `ship.py tags <sub>` lists them, `tags
+  <sub> --push` offers them again (and clears the record when they land), `tags <sub>
+  --drop-merged` deletes those whose commit is on the published `main`, naming each with the
+  command that restores it. The last two change refs, so `tags` always prompts. The tag stays on the ticket's commit when a later merge (forks,
   below) moves the branch on. A ticket tag is made only by `ship.py`: the shell guard denies
   a raw `git tag` that makes, moves or deletes one.
 - **Review per issue.** `py scripts/ship.py tickets <sub> [<branch>]` lists a branch's
   ticket commits over `main`, oldest first: tag, commit, subject, files (`--json` too).
+  A commit whose tag this clone lacks is listed by its subject (`no tag here`), and a branch
+  already merged is listed over what `main` was before its merge, so the review per issue
+  needs neither the tags nor an unmerged branch.
   `git show ticket/T-NNNN/1` is one ticket's change. Like `stack`, it is allowlisted (it only reads). The run branch merges as any template
   branch (`merge <sub> <branch> --sha <tip>`); `stack` and `status` treat it as one.
 - **Code tickets** keep a branch of their own: the developer works in a worktree it
@@ -230,6 +240,7 @@ allowlist matches; `py scripts/ship.py --help` lists the flags):
     py scripts/ship.py ship <sub> -m "..." --paths P...     # commit + push (or `commit` and `push` separately)
     py scripts/ship.py start <sub> <next topic>             # on a template branch: stacked on it (--on BRANCH names the base)
     py scripts/ship.py stack <sub>                          # the chain, bottom first, and each pull request's head and base
+    py scripts/ship.py tags <sub> [--push | --drop-merged]  # the ticket tags only this clone has (prompts)
     py scripts/ship.py sync <sub> [--from main]             # origin/main into the work branch (ledgers resolved); then push
     py scripts/ship.py sync <sub> --continue                # after resolving a conflict it stopped on: record the merge
     (human)  py scripts/ship.py merge <sub> <branch> --sha <tip> [-m MSG] [--bump]
