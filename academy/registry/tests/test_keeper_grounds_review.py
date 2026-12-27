@@ -9,7 +9,7 @@ import test_items_keeper as K
 import test_stale as S
 
 import registry
-from registry.core import discharge, federation, itemedit
+from registry.core import discharge, federation
 
 PRIMARY = "claude-opus-5-5"
 
