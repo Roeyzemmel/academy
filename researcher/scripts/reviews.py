@@ -32,9 +32,10 @@ The decision table (run B only after a positive run A; neither run sees the othe
 
 The commit is the hash a run's ``Commit:`` line opens with (#192): a short hash stands for a
 longer one it begins, and what follows it is a remark, never another commit. The remarks are
-reported with the outcome (``commit_remarks``) and kept in the grounds' note. A remark that
-names a different hash leaves the pair unresolved: which commit the script was read at is then
-a question for a reader. A run that names no hash gives a grounds problem, never a status.
+reported with the outcome (``commit_remarks``) and kept in the grounds' note. Only a remark
+accepted as harmless (``RE_COMMIT_HARMLESS``: "unchecked", "clean", "no uncommitted changes")
+leaves the pair as it is: any other, and one that names a different hash, leaves it unresolved
+with the reason said. Which commit the script was read at is then a question for a reader. A run that names no hash gives a grounds problem, never a status.
 
 ``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
 run of the subject in any Researcher home (``landed``) and of the reports kept unparsed
@@ -216,14 +217,21 @@ def _ref(path):
 RE_COMMIT = re.compile(r"^[\s`'\"(\[]*([0-9a-f]{6,40})(?![0-9A-Za-z])", re.I)
 RE_NAMED_COMMIT = re.compile(r"(?<![0-9A-Za-z])(?!(?:decade|facade|accede|acceded|deface|defaced|"
                              r"efface|effaced)(?![0-9A-Za-z]))[0-9a-f]{6,40}(?![0-9A-Za-z])", re.I)
-#: a remark that says the script read may not be the one of the commit. The human has not
-#: ruled on it, so the pair stays unresolved, as it was before #192; a remark that only says
-#: the match was not checked ("unchecked", "not matched to the file read") is reported
-RE_COMMIT_DOUBT = re.compile(
-    r"^\+|(?<![A-Za-z])(?:dirty|edit(?:s|ed)|modif(?:ied|ications?)|chang(?:es?|ed)|alter(?:s|ed)|"
-    r"amended|patched|rewritten|uncommitted|untracked|unstaged|postdat(?:es?|ed)|differs?|different|"
-    r"mismatch\w*|does not match|do not match|did not match|not the (?:same|one|commit|script|"
-    r"version)|not at (?:this|that) commit|after the run|newer|later|older|stale|wrong)(?![A-Za-z])", re.I)
+#: the remarks accepted as harmless, clause by clause (the clauses of a remark are separated
+#: by ``,`` ``;`` ``:``): the match was not checked, or there was nothing to find. The human
+#: has not ruled on any other, so it leaves the pair unresolved, as before #192: a list of
+#: doubtful words let "working tree not clean" or "script updated since" through
+_READ = r"(?:the )?(?:files?|scripts?|code|working[- ](?:copy|tree))(?: (?:i )?(?:read|reviewed))?"
+RE_COMMIT_HARMLESS = re.compile(
+    r"(?:the match |identity )?(?:unchecked|unverified|not (?:checked|verified|matched|compared|diffed))"
+    r"(?: (?:to|against|with) " + _READ + r")?"
+    r"|(?:a )?clean(?: (?:working )?tree| checkout)?(?: at (?:the )?run(?: start| time)?)?"
+    r"|(?:with )?no (?:uncommitted |local |unstaged )?(?:changes?|edits?|diff)"
+    r"|(?:(?:the )?(?:script|file|code) )?(?:is )?unchanged(?: since(?: (?:then|the run|{hash}))?)?"
+    r"|no (?:shell|git|(?:queue |job |queue job |run )?(?:job|record|log))"
+    r"|from the (?:result|result's|run's|job's) (?:provenance|stamp|json|record)(?: only)?"
+    r"|(?:as )?committed|(?:checked|verified|matched|read) at (?:{hash}|this commit|that commit)"
+    .replace("{hash}", "[0-9a-f]{6,40}"), re.I)
 
 
 def commit_of(run):
@@ -237,6 +245,16 @@ def commit_of(run):
     if rest.startswith("(") and rest.endswith(")"):
         rest = rest[1:-1]
     return m.group(1).lower(), rest.strip()
+
+
+def _unaccepted(remark):
+    """The first clause of a commit's ``remark`` that is no accepted harmless one ('' when
+    every clause is)."""
+    for clause in re.split(r"[,;:]", " ".join(remark.split())):
+        c = clause.strip(" .()[]`'\"")
+        if c and not RE_COMMIT_HARMLESS.fullmatch(c):
+            return c
+    return ""
 
 
 def _same_commit(x, y):
@@ -259,11 +277,11 @@ def compare_commits(a, b):
             problems.append("no commit hash in %s's review record%s"
                             % (name, " (%s)" % remark if remark else ""))
             continue
-        doubt = RE_COMMIT_DOUBT.search(remark)
+        doubt = _unaccepted(remark)
         if doubt:
-            reasons.append("%s's remark on commit %s says the script may not be that commit's "
-                           "(%r): settle which script the run and the review used"
-                           % (name, h, doubt.group(0)))
+            reasons.append("%s's remark on commit %s is none of those accepted as harmless "
+                           "(%r), so the script may not be that commit's: settle which script "
+                           "the run and the review used" % (name, h, doubt))
         other = [o.lower() for o in RE_NAMED_COMMIT.findall(remark)
                  if not _same_commit(o.lower(), h)]
         if other:

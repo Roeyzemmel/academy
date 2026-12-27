@@ -1037,6 +1037,20 @@ class AmendPaperStatementTests(unittest.TestCase):
             if am is out:
                 self.assertIn("do not file it again", p)
 
+    def test_no_new_pass_after_a_counterexample(self):
+        """Review of f9be7ac: with a repair of A's suggestion out, a DISPROVED blind B still
+        filed a verify ticket that waited on the repairs alone."""
+        out = dict(self.NO_AM, request="T-0003", request_status="open")
+        for outcome, verdict, want in (("disproved", "DISPROVED", False), ("degraded", "PLAUSIBLE", True)):
+            prep = dict(PREP, amendment=out, snapshot=snap(),
+                        landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+            _o, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "table B": dict(tab(verdict, outcome, run="B"), run_mode=""),
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, want, p)
+            self.assertEqual("File no new verify ticket" in p, not want, p)
+
     def test_a_snapshot_without_a_proof_is_no_record(self):
         prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
                     snapshot=snap(current_hash="3333cccc4444dddd", has_proof=False, kept=True))

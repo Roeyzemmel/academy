@@ -154,6 +154,15 @@ RE_REVIEW_REFUSED = re.compile(
     r"(?i)\bdisprov(?:ed|es)\b|\bdisagree(?:s|ment)?\b|\bsingle-negative\b|\bcounterexample\b"
     r"|\bgaps?\b|\bnot cleared\b|\binvalid-(?:amend|pair|base)\b|\bdegraded\b|\bincomplete\b"
     r"|\bnew-pass-after-amendment\b|\bawaiting-amendment\b|\bfull-pass-needed\b")
+#: the pair's word for the proof it read, and the words that beside it are said of something
+#: else: the inputs the runs list, an input's status, a remark
+RE_CONFIRMED_PAIR = re.compile(r"\bCONFIRMED\s*x\s*2\b|\b[Bb]oth (?:runs )?CONFIRMED\b")
+RE_NOT_CONFIRMED_PAIR = re.compile(r"(?i)\b(?:not|never|no longer|earlier|previous|former)\b[^.;:]{0,20}$")
+RE_BESIDE_A_PAIR = re.compile(r"(?i:\bdisagree(?:s|ment)?\b|\bnot proved\b|\bunproved\b"
+                              r"|\bgap (?:remains|stands|is still open)\b)|\bgaps?\b")
+#: ... but a gap that a run or an item has is its verdict, in any case
+RE_LABELLED_GAP = re.compile(r"(?i)(?:\b(?:[AB]|C\d+|items?\s+\S+)|\([ivx]+\)),?\s+(?:is\s+)?(?:an?\s+)?gaps?\b"
+                             r"|\bgaps?(?=\s*(?:by\b|at\s+<|x\s*2))")
 #: a review that has said what it found: delivered, or partial (#100)
 REVIEWED_STATUSES = ("delivered", "closed", "partial")
 #: words before "<who>'s decision" that say it is still wanted, not taken
@@ -374,8 +383,15 @@ def named_attempt(meta, ticket_of=None):
 
 
 def _review_refuses(t):
-    """Whether a ``verify`` ticket's result refuses what it reviewed."""
+    """Whether a ``verify`` ticket's result refuses what it reviewed. A result that says the
+    pair is CONFIRMED x2 is read without its brackets (an input's state, an earlier pass) and
+    without the words of ``RE_BESIDE_A_PAIR``: a disagreement is then one on the inputs, and
+    "not proved" the status. A GAP of a run or an item beside it still refuses."""
     res = str(t.get("result") or "")
+    bare = re.sub(r"\((?=[^()]*\s)[^()]*\)", " ", res)
+    pair = RE_CONFIRMED_PAIR.search(bare)
+    if pair and not RE_NOT_CONFIRMED_PAIR.search(bare[:pair.start()]):
+        res = RE_BESIDE_A_PAIR.sub(" ", RE_LABELLED_GAP.sub(" GAP ", bare))
     return bool(RE_NOT_DELIVERED.search(res) or RE_REVIEW_REFUSED.search(res))
 
 
@@ -417,12 +433,32 @@ def _refused(path, ticket_of, insts):
     return str(after.get("id")) if after and _review_refuses(after) else ""
 
 
+#: a claim a title names: a label or an id, with or without its namespace
+RE_TITLE_CLAIM = re.compile(r"(?<![\w:#/.-])(?:[a-z][a-z0-9]*:)?(?:(?:lem|thm|prop|cor|defn?|fact|rmk|obs|ex|"
+                            r"claim|conj|eq|sec|nota|assm|hyp):[\w-]+|[A-Z][A-Z]+-\d+|(?<=:)[A-Za-z][\w-]*)")
+#: where a title turns from what is verified to what uses it or what it uses
+RE_TITLE_USE = re.compile(r"(?i)\b(?:inputs?\s+(?:of|to|for)|(?:used|needed|cited|wanted)\s+(?:in|by|for)|uses|"
+                          r"using|modulo|for|under|given|assuming|from|which|that|because|since|behind)\b")
+
+
 def _names_claim(t, claim):
-    """Whether a ``verify`` ticket is about ``claim``: its title names it, or its first ref."""
+    """Whether a ``verify`` ticket is about ``claim``: the title names it as what is verified,
+    not in brackets, nor after "input of", "used by", "modulo" and the like (a review of an
+    input or of a user of ``claim`` is none of ``claim``). The first ref counts when the title
+    names no claim there, or one that no ref holds (another spelling) and not ``claim`` itself."""
     refs = [str(x).split("#", 1)[0].strip() for x in _as_list(t.get("refs"))]
     label = claim.split(":", 1)[1] if claim.count(":") else claim
-    return refs[:1] == [claim] or bool(re.search(
-        r"(?<![\w-])%s(?![\w-])" % re.escape(label), str(t.get("title") or "")))
+    whole = str(t.get("title") or "")
+    title = re.sub(r"\((?:then|and)\s+([^()]*)\)", r" and \1 ", whole)
+    while re.search(r"\([^()]*(?:\)|$)", title):
+        title = re.sub(r"\([^()]*(?:\)|$)", " ", title)
+    named = [m.group(0) for m in RE_TITLE_CLAIM.finditer(RE_TITLE_USE.split(title, maxsplit=1)[0])]
+    if any(n in (claim, label) or n.endswith(":" + label) for n in named):
+        return True
+    known = {r.split(":", 1)[-1] for r in refs} | set(refs)
+    if any(n in known or n.split(":", 1)[-1] in known for n in named) or named and label in whole:
+        return False
+    return refs[:1] == [claim]
 
 
 def _attempt_subject(path):

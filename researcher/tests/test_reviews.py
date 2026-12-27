@@ -404,7 +404,11 @@ class PairDecisionTests(Workspace):
                 ("d4b7f1a (script untracked at run time)", True),
                 ("d4b7f1a (the Result line postdates it)", True),
                 ("d4b7f1a (the working copy differs)", True),
-                ("d4b7f1a (unchecked)", False),
+                ("d4b7f1a (working tree not clean)", True), ("d4b7f1a (script not committed)", True),
+                ("d4b7f1a (script updated since)", True), ("d4b7f1a (script replaced afterwards)", True),
+                ("d4b7f1a (unchecked, but see the note)", True),
+                ("d4b7f1a (unchecked)", False), ("d4b7f1a (clean)", False),
+                ("d4b7f1a (no uncommitted changes)", False),
                 ("d4b7f1a (clean tree; not matched to the file read: no queue job)", False),
                 ("d4b7f1a (script unchanged since)", False))):
             with self.subTest(b=cb):
@@ -414,6 +418,12 @@ class PairDecisionTests(Workspace):
                 self.assertEqual(len(d["commit_remarks"]), 1)
                 self.assertEqual(any("may not be that commit's" in r for r in d["reasons"]), held)
 
+    def test_two_runs_with_the_same_harmless_remark_clear(self):
+        for i, (remark, state) in enumerate((("(unchecked)", "cleared"), ("(clean)", "cleared"),
+                                             ("(dirty)", "unresolved"))):
+            d = self.pair("d4b7f1a " + remark, "d4b7f1a " + remark, date="2026-11-%02d" % (i + 1))
+            self.assertEqual(d["state"], state, d)
+
     def test_a_second_hash_of_six_characters_or_of_letters_only_is_caught(self):
         for i, (cb, held) in enumerate((("d4b7f1a (read at b3fce8)", True),
                                         ("d4b7f1a (read at abcdef)", True),
@@ -422,7 +432,8 @@ class PairDecisionTests(Workspace):
                                         ("d4b7f1a (a facade of the module, one decade)", False))):
             with self.subTest(b=cb):
                 d = self.pair("d4b7f1a", cb, date="2026-10-%02d" % (i + 1))
-                self.assertEqual(d["state"], "unresolved" if held else "cleared", d)
+                # words that are no hash are still a remark nobody accepted
+                self.assertEqual(d["state"], "unresolved" if held or "facade" in cb else "cleared", d)
                 self.assertEqual(any("second commit" in r for r in d["reasons"]), held)
 
     def test_a_short_hash_stands_for_the_longer_one_it_begins(self):

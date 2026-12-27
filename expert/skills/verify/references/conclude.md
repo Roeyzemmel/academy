@@ -351,7 +351,8 @@ amendment is asked for.
     needed after the repair.
   - `disproved` (B DISPROVED): the counterexample goes to the human at once (section 4.3).
     The table files no `add-dependency` item: name A's suggestion in `## Decisions needed`;
-    what becomes of the claim is the human's call.
+    what becomes of the claim is the human's call. File no new `verify` ticket, whatever
+    repair is still out: no repair answers a counterexample.
   - `degraded` (a PLAUSIBLE run, or CONFIRMED off a primary): no `add-dependency` item
     either: name A's suggestion in `## Decisions needed`. Do not relaunch B blind; a new
     pass follows the repair.

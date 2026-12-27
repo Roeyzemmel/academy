@@ -318,6 +318,44 @@ class NamedAttemptTests(unittest.TestCase):
             board = {"T-2650": dict(claim, id="T-2650", updated=day)}
             self.assertEqual(self.lands(meta, board), lands, day)
 
+    def test_a_review_of_an_input_or_a_user_of_the_claim_is_none_of_it(self):
+        """Review of f9be7ac: any title that named the claim counted as a review of it."""
+        claim = "paper:prop:normal-coverings"
+        for title, refs, want in (
+                ("Verify prop:normal-coverings", [], True),
+                ("Verify paper:prop:normal-coverings (input of thm:main)", [claim], True),
+                ("Verify lem:x and prop:normal-coverings", [], True),
+                ("Verify the new proof", [claim, "paper:lem:x"], True),
+                ("Verify lem:x after reword and prop:normal-coverings", [], True),
+                ("Verify lem:x (then prop:normal-coverings)", ["paper:lem:x"], True),
+                ("Verify prop:normal-covering", [claim], True),         # an alias of it
+                ("Verify lem:x (modulo input of prop:normal-coverings)", ["paper:lem:x"], False),
+                ("Verify lem:x (modulo input of prop:normal-coverings)", [claim, "paper:lem:x"], False),
+                ("Verify lem:x, an input of prop:normal-coverings", ["paper:lem:x"], False),
+                ("Verify thm:main (uses prop:normal-coverings)", ["paper:thm:main"], False),
+                ("Verify thm:main modulo prop:normal-coverings", ["paper:thm:main"], False),
+                ("Verify flat:FND-85 (needed by prop:normal-coverings (T-2694))", [claim], False),
+                ("Verify prop:normal-coverings-2", ["paper:prop:normal-coverings-2"], False)):
+            self.assertEqual(routes._names_claim({"title": title, "refs": refs}, claim), want, title)
+
+    def test_a_confirmed_pair_is_no_refusal(self):
+        """Review of f9be7ac: words said of the inputs or of the status."""
+        for res, want in (
+                ("CONFIRMED x2 modulo flat:FND-85; proved-modulo proposed, not proved", False),
+                ("CONFIRMED x2 but table outcome disagreement (input lists differ); no status", False),
+                ("Disagreement on the modulo label only: CONFIRMED x2", False),
+                ("CONFIRMED x2 modulo lem:x (sketch, GAP T-0025); proved-modulo proposed", False),
+                ("CONFIRMED x2 (supersedes the pass of A CONFIRMED/B GAP), modulo none", False),
+                ("Both CONFIRMED; the 'gap' on l. 73 is about generalisations not claimed", False),
+                ("A CONFIRMED, B GAP (disagreement)", True), ("disagreement (A, B)", True),
+                ("C1 CONFIRMED x2, proved proposed; C3 GAP by run A", True),
+                ("(i) CONFIRMED x2; (ii), (iii) GAP (A) at the path lift", True),
+                ("C1 CONFIRMED x2; C3 gap by run A", True), ("C1 CONFIRMED x2; C3 is a gap", True),
+                ("CONFIRMED x2 but invalid-amend: no status", True),
+                ("not CONFIRMED x2: disagreement", True),
+                ("DISPROVED; the earlier CONFIRMED x2 falls", True), ("not proved", True)):
+            self.assertEqual(routes._review_refuses({"result": res}), want, res)
+
     def test_research_says_what_it_found_missing(self):
         r = routes.route({"kind": "write", "ask": "Fill the gap in step 2 of lem:x",
                           "refs": ["paper:lem:x"]}, ticket_of=lambda _t: None)
