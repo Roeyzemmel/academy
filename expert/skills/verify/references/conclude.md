@@ -253,7 +253,7 @@ The human's design (2026-11-20). A reviewer whose only objection is an input the
 relies on but does not list says CONFIRMED with `add_dependency: <ids or
 bib:key#pinpoint>` (a missing argument is still GAP). On run A alone the table then gives
 `awaiting-amendment` (no `launch_b`), with an `add-dependency` item routed as a `prove`
-ticket in mode `repair`. A counterexample already on record (section 1a) spends no
+ticket in mode `repair` (for a paper statement, an `apply` ticket to its Author, #179). A counterexample already on record (section 1a) spends no
 amendment; no falsifier is waited for. Each suggested dependency must be an existing result (a registry id
 `ns:id` the registry knows, or `bib:key[#pinpoint]`, the pinpoint with its items where
 it names some: `#Prop1.40(a)-(c)`, however it is spaced, #168); anything else (a lemma still to be
@@ -261,9 +261,9 @@ proved, a statement in words) makes the run GAP for this route, with an anomaly,
 amendment is asked for.
 
 - **The amendment** (stage *amendment*): launch no B. File one repair: `tickets_create`
-  kind `prove` to the Researcher that owns the claim's namespace (a `paper:` or `lab:`
-  claim: the Researcher of the claim's domain, as in section 4.3; a `lab:` claim with
-  `final_to: scientist`), `parent` and `refs` the verify ticket and the claim, asking (mode
+  kind `prove` to the Researcher that owns the claim's namespace (a `lab:` claim: the
+  Researcher of the claim's domain, as in section 4.3, with `final_to: scientist`; a
+  statement whose proof is a paper's tex: the next item), `parent` and `refs` the verify ticket and the claim, asking (mode
   repair) to add **exactly** those dependencies to the proof and to the claim's
   `depends_on` (a `bib:` key to its `cites`, cited at its pinpoint), and nothing else, as a
   new attempt. It names the dependencies only, never A's verdict or report. Its ask ends
@@ -283,8 +283,14 @@ amendment is asked for.
   block note name, and on the rerun its `changed` says whether the tex proof was amended.
   The snapshot is rewritten on a rerun until a run lands, then kept; only an open pass
   takes one. A `paper:` claim whose prepare stage returns no snapshot stops before run A
-  (an anomaly). The repair asks for the tex proof amended (the Author lands it), not a new
-  attempt file; a repair delivered before the tex proof is amended leaves the human to wait
+  (an anomaly). Its repair, the amendment and the declaration repair of a settled pass alike,
+  is kind `apply` to the Author instance that owns the namespace (#179), with the same marker
+  and the same `run A reviewed` line: only that Author edits the tex, its inbox rejects a
+  `prove` ticket, and citing an existing input argues nothing new. It asks for the tex proof
+  amended and the record's `depends_on`, and for a word instead of a citation where the
+  argument does not use an input (the dependency is then missing, and the human decides). A
+  gap found in a paper's proof is still the Researcher's (section 4.3). A repair delivered
+  before the tex proof is amended leaves the human to wait
   for the Author to land it and rerun (the pass resumes), or another repair, or a fresh pass.
   A statement with no proof environment (a definition whose check lives in its text, #164)
   has no proof to amend: citing the inputs in it rewords the statement, and declaring them in
@@ -327,7 +333,9 @@ amendment is asked for.
   A suggested nothing) that is CONFIRMED with its own `add_dependency` is
   `new-pass-after-amendment`: no status, and no item's status either when A was GAP on some
   items and CONFIRMED on others (A's repair is filed too); file the `add-dependency` item to the producer as
-  a repair (no marker: it files its own verify ticket), and say that run B, not A,
+  a repair (no marker: it files its own verify ticket; an `apply` ticket to an Author files
+  none, so file the new pass's `verify` ticket to this Expert instance yourself and block it,
+  `waiting_on` the repair, #179), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
 - **A blind B landed after A's suggestion** (a pass opened before #182, resumed). Nothing
@@ -335,7 +343,8 @@ amendment is asked for.
   repair of this pass for A's suggestion that is still out is named, not filed again. Else
   it depends on what the table gives:
   - `invalid-amend` (B CONFIRMED or GAP): file the table's `add-dependency` item (A's
-    suggestion) to the producer as a repair without the marker; a refused `tickets_create`
+    suggestion) to the producer as a repair without the marker (to an Author, with the new
+    pass's `verify` ticket blocked on it, as above); a refused `tickets_create`
     puts the suggestion in the packet's `## Decisions needed` for the human. A new pass is
     needed after the repair.
   - `disproved` (B DISPROVED): the counterexample goes to the human at once (section 4.3).
@@ -410,8 +419,8 @@ The settler's record is the fenced `json` block of its report (format:
    twice is a `disagreement` with an anomaly.
 3. `confirmed-settled`: stage *settle-file* files one declaration repair for the
    `declarations` (section 1b's repair: kind `prove` to the Researcher `reviews.py
-   researcher-for` names, marked `amendment for verify T-NNNN pass P`, so it files no
-   verify ticket), carrying the `routine` notes (and, outside a paper, the `remark`
+   researcher-for` names, or `apply` to the Author for a paper's tex proof, #179; marked
+   `amendment for verify T-NNNN pass P`, so it files no verify ticket), carrying the `routine` notes (and, outside a paper, the `remark`
    ones); a `cite` ticket per `cite` entry; for a `paper:` claim with a remark (case 3), a
    `write` ticket to the Author. **Nothing waits on them**: the verify ticket is not
    blocked and nothing is parked on the human. The concluder proposes apply's
@@ -472,6 +481,8 @@ LF, Markdown, written by you:
      included): kind `prove`, to the Researcher of the claim's domain, with the
      falsifier the run gave. **Never an Author `apply` or `write` ticket**: the
      Researcher proves, the Author only lands what comes back;
+   - an `add-dependency` item (section 1b): as routed, `prove` in mode repair, or `apply` to
+     the Author when the proof is a paper's tex (#179: an input that exists, no argument);
    - a `wording` finding alone: kind `question`, to the statement's owner (the
      Author for a `paper:` claim). A pinned statement (`author/scripts/pinned.py`)
      is not edited for wording: the ticket says it waits for the human's batch;

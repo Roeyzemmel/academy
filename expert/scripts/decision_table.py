@@ -571,7 +571,8 @@ def follow_up(item, subject="", producer_role="", rec=None):
     """The ticket a ``file_items`` entry becomes: ``{kind, to_role, final_to, gap_class,
     why}``. roster-rules.md "Role cut", rule 3: hypothesis-level findings, statement
     changes and missing arguments go to the Researcher as ``prove`` tickets with the
-    falsifier; a counterexample goes to the human; a ``wording`` finding alone goes back
+    falsifier (an existing input the proof only fails to cite is no missing argument: for a
+    paper's tex proof, an ``apply`` ticket to its Author, #179); a counterexample goes to the human; a ``wording`` finding alone goes back
     to the statement's owner."""
     kind = item.get("kind")
     gc = item.get("gap_class") or gap_class(rec)
@@ -618,6 +619,15 @@ def follow_up(item, subject="", producer_role="", rec=None):
     if kind == "add-dependency":
         # 2026-11-20: the producer adds exactly these to the proof and its depends_on; the
         # verify ticket waits on it, and run B then reviews the amended proof (amend mode)
+        if producer_role == "author":
+            # #179: the proof is the paper's tex, which no Researcher edits, and the Author's
+            # inbox rejects a prove ticket; citing an existing input is an edit already
+            # decided, no new argument
+            return {"kind": "apply", "to_role": "author", "final_to": None,
+                    "mode": "repair", "gap_class": "proof",
+                    "why": "a dependency the paper's proof relies on but does not cite: its "
+                           "Author cites it in the tex proof and adds it to depends_on (an "
+                           "apply ticket: no new argument); it files no verify ticket"}
         return {"kind": "prove", "to_role": "researcher",
                 "final_to": "scientist" if producer_role == "scientist" else None,
                 "mode": "repair", "gap_class": "proof",
@@ -2999,7 +3009,7 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
 
     | Run A | Run B | Outcome |
     |---|---|---|
-    | CONFIRMED + add_dependency X | not yet run | ``awaiting-amendment``: no B yet; the producer adds X to the proof and depends_on (``add-dependency`` item, a prove ticket, mode repair) |
+    | CONFIRMED + add_dependency X | not yet run | ``awaiting-amendment``: no B yet; the producer adds X to the proof and depends_on (``add-dependency`` item: a prove ticket, mode repair; for a paper's own proof an apply ticket to its Author, #179) |
     | CONFIRMED + X | amend, CONFIRMED, amended_with X, modulo Y | ``confirmed-modulo`` on A's modulo, Y and X (propose proved-modulo); ``confirmed`` (proved) when every one is established |
     | CONFIRMED + X | amend, GAP | ``disagreement``: no status; file B's blocking step |
     | CONFIRMED + X | amend, DISPROVED | ``disproved``: no status; the counterexample goes to the human |

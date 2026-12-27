@@ -38,6 +38,11 @@ its lines). Read anything else with `offset` and `limit` from those numbers.
 - **`apply`**: the edit the ticket states, exactly, nothing more. When the ticket has a
   `decision_choice` (the alternative the human chose on `/academy:decide`, #86), the edit
   is that alternative, not the others its ask names.
+- **An `apply` from the Expert, "add dependencies"** (#179; marked `amendment for verify T
+  pass P`): cite exactly the inputs it names in the proof, at the step that uses them, and
+  add them to `depends_on` of the claim's record (the paper's `claims/`); the statement and
+  the argument stay as they are. An input the argument does not use is not cited: say so in
+  the result. File no `verify` ticket: the Expert's pass resumes when yours is delivered.
 - **Mechanical `write`**: a `\cref`, the author's words wrapped in an environment,
   a `\cite` whose key and pinpoint have a card (`library_lookup`), a statement or
   proof split with the text unchanged.

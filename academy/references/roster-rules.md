@@ -87,7 +87,9 @@ the campaigns:
 3. **Hypothesis-level findings go to the Researcher.** A review finding that touches a
    hypothesis or the statement, or needs a new argument, is a `prove` ticket to the
    Researcher with the falsifier, never an Author `apply` or `write` ticket
-   (`expert/scripts/decision_table.py` `follow_up`).
+   (`expert/scripts/decision_table.py` `follow_up`). A review's request to cite an input
+   that exists, in a paper's tex proof, needs no argument: it is an `apply` ticket to the
+   Author (#179).
 4. **Each role files as itself.** A ticket's `from` is the instance whose agent did the
    work, never `human` on an agent's behalf (per-call instance resolution of the MCP
    server). Only the main session acting for the human files as `human`.

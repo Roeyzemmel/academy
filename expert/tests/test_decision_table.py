@@ -1821,8 +1821,21 @@ class AmendTableTests(unittest.TestCase):
         it = r["file_items"][0]
         self.assertEqual((it["kind"], it["text"]), ("add-dependency", "paper:lem:x2"))
         self.assertEqual((it["route"]["kind"], it["route"]["to_role"], it["route"]["mode"]),
-                         ("prove", "researcher", "repair"))
+                         ("apply", "author", "repair"))
         self.assertIn("awaiting-amendment", dt.OUTCOMES)
+
+    def test_the_suggestion_goes_to_who_can_edit_the_proof(self):
+        """#179: the Author for a paper's tex proof, the Researcher for a notebook's; a gap in
+        a paper's proof stays the Researcher's."""
+        for role, want in (("author", ("apply", "author", None)),
+                           ("researcher", ("prove", "researcher", None)),
+                           ("scientist", ("prove", "researcher", "scientist")),
+                           ("", ("prove", "researcher", None))):
+            r = dt.follow_up({"kind": "add-dependency", "text": "paper:lem:x2"}, "x", role)
+            self.assertEqual((r["kind"], r["to_role"], r["final_to"]), want)
+        for gc in ("proof", "hypothesis", "statement"):
+            r = dt.follow_up({"kind": "repair", "gap_class": gc}, "paper:lem:x", "author")
+            self.assertEqual((r["kind"], r["to_role"]), ("prove", "researcher"))
 
     def test_a_without_a_suggestion_is_unchanged(self):
         r = dt.decide(rec("CONFIRMED"))
@@ -1999,7 +2012,7 @@ class AmendReviewFixTests(unittest.TestCase):
         it = r["file_items"][0]
         self.assertEqual((it["run"], it["kind"], it["text"]), ("B", "add-dependency", "paper:lem:x2"))
         self.assertEqual((it["route"]["kind"], it["route"]["to_role"], it["route"]["mode"]),
-                         ("prove", "researcher", "repair"))
+                         ("apply", "author", "repair"))
         self.assertIn("run B", r["summary"])
         self.assertIn("not run A", r["summary"])
         self.assertIn("new pass", r["summary"])
@@ -2715,7 +2728,9 @@ class AmendReviewTests(unittest.TestCase):
         self.assertEqual([(i["run"], i["kind"], i["text"]) for i in r["file_items"]],
                          [("B", "add-dependency", "paper:lem:x2"),
                           ("A", "repair", "C2: the lift is not proved")])
-        self.assertTrue(all(i["route"]["to_role"] == "researcher" for i in r["file_items"]))
+        # the suggestion to who edits the tex (#179), the gap to who proves
+        self.assertEqual([(i["route"]["kind"], i["route"]["to_role"]) for i in r["file_items"]],
+                         [("apply", "author"), ("prove", "researcher")])
         # with no suggestion the items are decided as before (#127)
         b["add_dependency"] = []
         self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved"]})

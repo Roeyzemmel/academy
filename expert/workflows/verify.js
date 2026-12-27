@@ -663,6 +663,18 @@ function depKey(x) {
     .replace(PIN_ITEMS, (_m, items) => items.replace(/\s+/g, '').replace(/[-–—]+/g, '-'))
 }
 const REPAIR_DONE = /^(delivered|closed)$/
+// #179: the proof of a paper statement is its tex, which a Researcher cannot edit and whose Author
+// takes no prove ticket: its repair, citing inputs that exist and arguing nothing new, is an apply
+// ticket to that Author. The amendment is recognised as before (amendmentIn)
+const repairTo = researcher => TEX
+  ? `kind apply, to the Author instance that owns the namespace of ${A.claim} (workspace_get; the proof is that paper's tex, #179)`
+  : `kind prove, to ${researcher}`
+const repairMode = () => TEX ? 'an edit already decided, no new argument' : 'mode repair, researcher prove.js'
+const repairDeps = () => TEX ? 'to the depends_on of the claim\'s registry record' : 'to the claim\'s depends_on'
+const repairProof = reviewed => TEX
+  ? `the proof is the paper's (${SNAP.current || reviewed}): amend that tex proof; if the argument does not use one of them, say so instead of citing it. `
+  : 'write the amended proof as a new attempt. '
+const repairResult = () => TEX ? 'the amended tex proof' : 'the amended proof attempt'
 const NO_ATTEMPT = /^\(?\s*(none|no attempt( reported)?|unknown|n\/a)\s*\)?$/i
 function amendmentIn(deps) {
   const am = prep.amendment || {}
@@ -722,13 +734,13 @@ async function requestAmendment(deps, st) {
                 : (st.texUnchanged ? `wait for the Author to land the amended proof, then rerun ${T} (the pass resumes); ` : '') +
                   `another repair${TEX ? ' (the amendment counts once the tex proof cites them)' : ''}, or a fresh pass`) + ')".'
             : 'There is no verify ticket to block.')]
-      : [`File one repair with tickets_create: kind prove, to the Researcher instance that owns the namespace of ${A.claim} ` +
-         `(for a claim of another namespace, paper: or lab:, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist), ` +
+      : [`File one repair with tickets_create: ` + repairTo(`the Researcher instance that owns the namespace of ${A.claim} ` +
+           `(for a claim of another namespace, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist)`) + ', ' +
          `refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; title "Repair: add dependencies to ${A.claim}"; ` +
-         `ask (mode repair, researcher prove.js): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; ` +
-         (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+         `ask (${repairMode()}): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; ` +
+         repairProof(reviewed) +
          (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}" and its detail says "run A reviewed ${reviewed}": this repair files no verify ticket (run B of ${T}'s pass, on the amended proof, is the second verdict) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
-         `deliverable: the amended proof attempt and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
+         `deliverable: ${repairResult()} and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
          T ? `Then block ${T}: tickets_update status blocked, waiting_on [<the repair's id>], note "amendment requested: <id> (add ${list}); run A reviewed ${reviewed}; the pass ${prep.pass} stays open and resumes when it is back". ` +
              `If tickets_create refuses, block ${T} waiting_on [human] with the refusal as the reason, and return the refusal.`
            : 'There is no verify ticket: block nothing.']
@@ -927,7 +939,8 @@ async function settleDependencies(b) {
 }
 
 // confirmed-settled: one declaration repair (the dependency amendment's marker and machinery:
-// researcher-for, for_verify, so prove.js files no verify ticket), carrying the routine and
+// researcher-for, for_verify, so prove.js files no verify ticket; to the Author for a paper
+// statement, as the amendment, #179), carrying the routine and
 // remark notes; a cite ticket per missing source; an Author ticket for a remark in paper text.
 // Nothing blocks the verify ticket and nothing is parked on the human.
 async function fileSettled(st) {
@@ -940,20 +953,20 @@ async function fileSettled(st) {
   const noteText = n => n.kind === 'routine'
     ? `the step resting on ${n.dependency} is routine: name every source (${strs(n.sources).join(', ')}) in the proof, ${n.dependency} the one kept`
     : `a remark naming the other sources (${strs(n.sources).filter(x => x !== n.dependency).join(', ')}) for ${n.dependency}: ${n.text || ''}`
-  const to = researcherTo()
+  const to = TEX ? { instance: `the Author owning ${A.claim}`, why: '' } : researcherTo()
   const asks = []
   if (decl.length || repairNotes.length) {
     if (!to.instance) notes.push(`no declaration repair filed${decl.length ? ' for ' + decl.join(', ') : ''}: no Researcher to ask (${to.why}); the record and the packet name it as an open item`)
     else {
       const reviewed = TEX ? TEX_REC : String((prep.amendment || {}).attempt || '').trim()
-      asks.push(`One declaration repair with tickets_create: kind prove, to ${to.instance} (${to.why}; reviews.py researcher-for), refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
-        `title "Repair: declare dependencies of ${A.claim}"; ask (mode repair, researcher prove.js): ` +
-        (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
+      asks.push(`One declaration repair with tickets_create: ${repairTo(`${to.instance} (${to.why}; reviews.py researcher-for)`)}, refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
+        `title "Repair: declare dependencies of ${A.claim}"; ask (${repairMode()}): ` +
+        (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
         (repairNotes.length ? `and in the proof: ${repairNotes.map(noteText).join('; ')}; ` : '') +
         'change nothing else, not the statement; ' +
-        (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+        repairProof(reviewed) +
         (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
-        'deliverable: the amended proof attempt and the record\'s depends_on. The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
+        `deliverable: ${repairResult()} and the record's depends_on. ` + 'The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
     }
   }
   for (const c of st.cite) {
@@ -1016,7 +1029,8 @@ const done = await launch(STAGE('conclude', [
               : blindOutcome === 'degraded' ? 'Do not relaunch B blind, whatever the table says of re-running a run: a blind B is no second verdict here. ' : '') +
             (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
               : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
-              : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: it files its own verify ticket); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+              : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: ' +
+                (TEX ? 'an apply ticket to the Author, who files no verify ticket: file the new pass\'s verify ticket to this Expert instance too, and block it at once, waiting_on [<the repair\'s id>]' : 'it files its own verify ticket') + '); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
             'Say in the record, the packet and the ticket result that B was blind and that ' +
             (blindOutcome === 'disproved' ? 'what becomes of the claim is the human\'s call. Then: ' : 'a new pass is needed after the repair. Then: ')
           : amending && runs.some(r => r.run === 'B' && !r.lost)

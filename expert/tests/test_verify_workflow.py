@@ -851,7 +851,7 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertNotIn("not on record", p)
         self.assertIn("run A reviewed sections/a.tex lines 3-5, proof lines 6-9 "
                       "(proof hash 1111aaaa2222bbbb)", p)
-        self.assertIn("sections/a.tex", p.split("ask (mode repair")[1])   # amend the tex proof
+        self.assertIn("sections/a.tex", p.split("ask (an edit already decided")[1])   # amend the tex proof
         self.assertEqual(out["result"]["amendment_request"], "T-0003")
 
     def test_a_changed_tex_proof_with_the_dependency_launches_the_amend_b(self):
@@ -977,6 +977,44 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertIn("sections/a.tex", f)
         self.assertIn("run A reviewed sections/a.tex lines 3-5", f)
         self.assertIn("the amended tex proof landed", f)
+        # #179: the Researcher cannot edit the tex, the Author takes no prove ticket
+        self.assertIn("kind apply", f)
+        self.assertIn("the Author instance", f)
+        self.assertNotIn("kind prove", f)
+        self.assertNotIn("researcher@", f)
+        self.assertIn("amendment for verify T-0001 pass 2026-10-31-T-0001", f)
+        # and no Researcher is needed to file it
+        plan = S.plan(S(), prep=dict(PREP, snapshot=snap(), researcher="human", researcher_why="several"))
+        out, labels, calls = self.run_wf(plan)
+        self.assertIn("kind apply", next(c for c in calls if c["label"] == "settle-file")["prompt"])
+        self.assertFalse(any("no declaration repair filed" in n for n in out["result"]["notes"]))
+
+    def test_the_amendment_of_a_paper_statement_is_an_apply_ticket_to_its_author(self):
+        """#179, T-2643 -> T-2644: a prove ticket to a Researcher could never land."""
+        prep = dict(PREP, amendment=self.NO_AM, snapshot=snap())
+        _o, _l, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
+                                     "amendment": self.FILED})
+        p = calls[-1]["prompt"]
+        for want in ("kind apply", "the Author instance", "paper:lem:lift", "depends_on",
+                     "amendment for verify T-0001 pass 2026-10-31-T-0001",
+                     "run A reviewed sections/a.tex lines 3-5", "files no verify ticket",
+                     "the amended tex proof landed", "not the statement", "say so instead of citing it",
+                     "never run A's verdict"):
+            self.assertIn(want, p)
+        for no in ("kind prove", "mode repair", "Researcher", "new attempt. "):
+            self.assertNotIn(no, p)
+
+    def test_a_blind_bs_suggestion_on_a_paper_statement_gets_its_new_pass(self):
+        """#179: the Author's apply ticket files no verify ticket, so the chair files it."""
+        for sn, want in ((snap(), True), (NOTEX, False)):
+            prep = dict(PREP, amendment=self.NO_AM, landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}],
+                        snapshot=sn)
+            _o, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                             "table B": tab("CONFIRMED", "invalid-amend", run="B"),
+                                             "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual("waiting_on [<the repair's id>]" in p, want, p)
+            self.assertEqual("it files its own verify ticket" in p, not want, p)
 
     def test_a_snapshot_without_a_proof_is_no_record(self):
         prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
