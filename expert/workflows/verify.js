@@ -541,9 +541,10 @@ const tableStage = (run, label) => launch(STAGE('table', [
 // #166: a re-hash that gives no hash says nothing of the statement: asked once more, then the
 // run is marked (no_hash), and nothing that needs an unmoved statement goes on
 async function table(run) {
-  let t = await tableStage(run, `table ${run}`)
+  const t = await tableStage(run, `table ${run}`)
   if (t && t.landed && !RE_HASH.test(String(t.hash_now || '').trim())) {
-    t = await tableStage(run, `table ${run} (hash again)`) || t
+    const again = await tableStage(run, `table ${run} (hash again)`)     // its hash only
+    if (again) t.hash_now = again.hash_now
     if (!RE_HASH.test(String(t.hash_now || '').trim())) {
       t.no_hash = true
       notes.push(`run ${run}: hashing the statement as it stands gave no hash twice (${JSON.stringify(String(t.hash_now || '').slice(0, 80))}): whether it changed since the pass opened is not known`)

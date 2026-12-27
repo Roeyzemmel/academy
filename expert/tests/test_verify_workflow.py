@@ -134,6 +134,12 @@ class GateTests(unittest.TestCase):
             "prepare": PREP, "run A": "report", "table A": none, "table A (hash again)": tab("CONFIRMED", "awaiting-b", True),
             "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done})
         self.assertEqual(labels, ["prepare", "run A", "table A", "table A (hash again)", "run B", "table B", "conclude"])
+        # only the hash is taken from the second reading: a landed run is never launched again on it
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": none,
+            "table A (hash again)": dict(tab("GAP", "single-negative"), landed=False),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done})
+        self.assertEqual(labels, ["prepare", "run A", "table A", "table A (hash again)", "run B", "table B", "conclude"])
         for h in ("", "unknown", "refused: no record"):
             out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report", "table A": none,
                                           "table A (hash again)": dict(none, hash_now=h)})
