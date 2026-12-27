@@ -95,6 +95,11 @@ counts **against** the record's verdict only when all of this holds:
   whole ``modulo`` of a run that gives no word on the item are each in the grounds'
   ``modulo`` or established now.
 
+Two CONFIRMED records are not the end of it (#194): for ``proved`` and ``proved-modulo`` the
+callers also ask the decision table about the same runs (:mod:`core.tabled`), so an open
+input a run names is never left out of the grounds' ``modulo``, and a run on a model that is
+not a primary confirms nothing.
+
 An ``items:`` line that mentions the item in any form but one ``KEY VERDICT [modulo a,
 b]`` entry is refused, whatever the record's verdict (``academy_common._verdicts``, the
 reader the decision table and the landing hook use too, #195).

@@ -56,6 +56,7 @@ Because.
 """
 
 RUN = ("---\nsubject: flat:{s}\nrun: {r}\nrun_id: rv-{r}\nverdict: CONFIRMED\n"
+       "model: claude-opus-5-5\nstatement_hash: 0123456789abcdef\n"
        "landed_by: expert/land_verdict\n---\nreport\n")
 
 

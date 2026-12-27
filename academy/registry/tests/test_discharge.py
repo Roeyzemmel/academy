@@ -128,7 +128,8 @@ class Discharge(unittest.TestCase):
     def claim(self, cid, status, modulo=(), kind="claim", tags=()):
         for r in "AB":
             write(self.lab / "reviews" / cid / (r + ".md"),
-                  "---\nsubject: lab:%s\nrun: %s\nrun_id: rv-%s-%s\nverdict: CONFIRMED\n"
+                  "---\nsubject: lab:%s\nrun: %s\nrun_id: rv-%s-%s\nmodel: claude-opus-5-5\n"
+                  "verdict: CONFIRMED\n"
                   "agent: expert:rigor-reviewer\n---\nreview\n" % (cid, r, r.lower(), cid))
         return write(self.lab / "claims" / "lab" / (cid + ".md"), LAB.format(
             id=cid, status="status: %s\n" % status if status else "", hstatus=status or "",

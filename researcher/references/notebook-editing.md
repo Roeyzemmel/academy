@@ -83,6 +83,9 @@ the item on them; then every input the runs name for it
 (with its steps' inputs) must be in the grounds' `modulo` or be established already. An
 `items:` line that speaks of the item in any form but `KEY VERDICT [modulo a, b]`, entries
 separated by `;`, is refused.
+On every route to `proved` or `proved-modulo` on a proof review (one item, or the whole
+record) the keeper also asks the decision table about the same runs (#194): the status is
+no stronger than the table's, and an input it leaves open is in the grounds' `modulo`.
 In the paper an item key is its `\label{it:KEY}` without the `it:` prefix, its text is
 the `\item` that carries the label, and the hypotheses' texts are the frontmatter's.
 The migration is lazy: a new or reworded claim takes the form; an old record keeps its

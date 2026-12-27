@@ -464,6 +464,7 @@ class TestExpertReviewRefs(Homes):
 
     def test_landed_review_runs_in_the_library_count_as_a_pair(self):
         run = ("---\nsubject: s1:CEX-2\nrun: {r}\nrun_id: rv-{r}\nverdict: CONFIRMED\n"
+               "model: claude-opus-5-5\nstatement_hash: 0123456789abcdef\n"
                "landed_by: expert/land_verdict\n---\nreport\n")
         d = self.papers / "reviews" / "s1" / "CEX-2" / "p1"
         write(d / "A.md", run.format(r="A"))

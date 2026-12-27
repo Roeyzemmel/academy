@@ -66,6 +66,7 @@ history:
 """
 
 REVIEW = ("---\nsubject: lab:{id}\nrun: {run}\nrun_id: rv-{run}-{id}\nverdict: CONFIRMED\n"
+          "model: claude-opus-5-5\n"
           "statement_hash: {h}\nagent: expert:rigor-reviewer\n---\nreview\n")
 
 
@@ -326,7 +327,6 @@ class ItemWordsOfTheRuns(KeeperFixture):
     C1 CONFIRMED; C2 CONFIRMED modulo ..; C3 GAP`; run B CONFIRMED on every item. The keeper
     refused C1 and C2, which the decision table had proposed."""
 
-    MODEL = "claude-opus-5-5"
     A_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
     B_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
     #: run A's items where the GAP of its record is on the item not asked about
@@ -344,8 +344,6 @@ class ItemWordsOfTheRuns(KeeperFixture):
                                                       "verdict: " + word)
             if items is not None:
                 t = t.replace("agent:", "items: %s\nagent:" % items)
-            if getattr(self, "MODEL", None):
-                t = t.replace("agent:", "model: %s\nagent:" % self.MODEL)
             p.write_text(t, encoding="utf-8")
         g.update(over)
         return g

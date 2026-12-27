@@ -42,6 +42,7 @@ from pathlib import Path
 
 from ..core import fm, legacy_fm, workspace, federation, projection, schema, grounds as _grounds
 from ..core import stale as _stale
+from ..core import tabled as _tabled
 from ..core import structure
 from ..core.edit import Doc
 from ..core.model import Record, Store, strip_marks
@@ -1178,6 +1179,10 @@ def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=Fa
         why = _grounds.check_verdict_refs(grounds, lambda ref: resolve_ref(ref, repo), cid,
                                           supersedes=claim.fields.get("supersedes"),
                                           supersedes_of=lambda i: _supersedes_of(repo, i))
+        if not why:             # the table on the same runs: their inputs, their models (#194)
+            ns, name = cid.split(":", 1)
+            why = _tabled.grounds_problems(federation.store(ns, repo), name, status, grounds,
+                                           lambda ref: resolve_ref(ref, repo))
         ok = not why
     if not ok:
         raise Refused("the grounds do not support %s -> %s:\n- %s"

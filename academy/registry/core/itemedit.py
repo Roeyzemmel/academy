@@ -23,7 +23,7 @@ import datetime
 from pathlib import Path
 
 from . import discharge as _dis
-from . import federation, itemread, schema, structure
+from . import federation, itemread, schema, structure, tabled
 from . import grounds as _grounds
 from .edit import Doc
 from .fm import format_scalar_single
@@ -114,6 +114,8 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
         item=key if on_item else None,
         runs=itemread.Runs(st, rec, key, status, _grounds.modulo_list(g))
         if on_item else None)
+    if not refs:
+        refs = tabled.grounds_problems(st, rec.id, status, g, _resolver(st.home), key)
     return (not refs), (refs or why)
 
 

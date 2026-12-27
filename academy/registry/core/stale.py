@@ -272,13 +272,27 @@ def settled(d, table):
     """Whether a ``settle-dependencies`` pass was settled to a confirmed outcome: its
     settler record, checked and applied by ``settle_deps.py``, decides; without one, the
     outcome decision.md records."""
+    if _settler_record(d) is None:
+        return recorded_confirmed(d)
+    return settlement(d, table) is not None
+
+
+def settlement(d, table):
+    """``{"modulo": the settled inputs}`` of a ``settle-dependencies`` pass whose settler
+    record, checked and applied by ``settle_deps.py``, settles it; None when it has none, or
+    one that does not. A pass settled before those records existed has only its decision.md:
+    its modulo is then every input either run names."""
     rec = _settler_record(d)
     if rec is None:
-        return recorded_confirmed(d)
+        return {"modulo": list(table.get("modulo") or []) + [
+            str(x.get("input")) for x in table.get("differing_inputs") or ()]} \
+            if recorded_confirmed(d) else None
     sd = settle_deps()
     if sd is None or not isinstance(rec, dict) or sd.check(rec, table):
-        return False
-    return _outcome(sd.apply(rec, table)).startswith("confirmed")
+        return None
+    out = sd.apply(rec, table)
+    return {"modulo": list(out.get("modulo") or [])} \
+        if _outcome(out).startswith("confirmed") else None
 
 
 #: The recorded passes (``<ns>/<id-slug>/<pass>`` under the library's ``reviews/``) that the

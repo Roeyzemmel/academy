@@ -22,8 +22,10 @@ class KeeperRefusals(K.KeeperFixture):
     def add(self, run, text):
         """Further frontmatter lines of one run's record."""
         p = self.lab / "reviews" / "s" / (run + ".md")
-        p.write_text(p.read_text(encoding="utf-8").replace("agent:", text + "\nagent:"),
-                     encoding="utf-8")
+        t = p.read_text(encoding="utf-8")
+        if text.startswith("model:"):
+            t = t.replace("model: claude-opus-5-5\n", "")
+        p.write_text(t.replace("agent:", text + "\nagent:"), encoding="utf-8")
 
     # -- refusals that hold ---------------------------------------------------
     def test_a_sibling_item_named_as_input_is_not_lost(self):
@@ -80,7 +82,6 @@ class KeeperRefusals(K.KeeperFixture):
 class KeeperSecondRound(K.KeeperFixture):
     """Second round (ec2a0c3..67829d2), every run on a primary model."""
 
-    MODEL = PRIMARY
     A_ITEMS = K.ItemWordsOfTheRuns.A_ITEMS
     B_ITEMS = K.ItemWordsOfTheRuns.B_ITEMS
     runs = K.ItemWordsOfTheRuns.runs

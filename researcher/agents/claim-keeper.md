@@ -89,6 +89,13 @@ An input may be one item of a structured record: write it in `modulo` as the run
 `bib:KEY#PIN` goes in `modulo` in every registry, `paper:` included (#181): pass the
 grounds' list whole, unless the human's ruling on the ticket says otherwise.
 
+For `proved` and `proved-modulo` on a proof review the server asks the Expert's decision
+table about the same two runs (#194), on every route (one item, the whole record, a
+notebook): it refuses a status the table does not propose on them (a run on a model that is
+not a primary, runs still to be settled), and an input the table leaves open that the
+grounds' `modulo` does not name and that is not established now. Add the input it names to
+`modulo` and set `proved-modulo`; never drop it to get `proved`.
+
 A capped verdict (`capped: true` in the landed file), a PLAUSIBLE, a single run, a
 disagreement, or grounds you cannot find: **no status change**. Attach what exists
 as evidence (`claims_attach_evidence`, a row `type | ref | verdict | run_id | note`)

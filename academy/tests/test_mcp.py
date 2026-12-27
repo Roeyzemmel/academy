@@ -1927,7 +1927,7 @@ class TestRegistryBackend(McpTestBase):
             ref = "reviews/pm/%s.md" % r
             write(os.path.join(lab, *ref.split("/")),
                   "---\nsubject: lab:pm\nrun: %s\nrun_id: r%s\nverdict: CONFIRMED\n"
-                  "statement_hash: %s\nagent: expert:rigor-reviewer\n---\nreview\n"
+                  "model: claude-opus-5-5\nstatement_hash: %s\nagent: expert:rigor-reviewer\n---\nreview\n"
                   % (r, r, h))
             rows.append({"verdict": "CONFIRMED", "run_id": "r" + r, "statement_hash": h,
                          "grader_role": "rigor-reviewer", "ref": ref})
