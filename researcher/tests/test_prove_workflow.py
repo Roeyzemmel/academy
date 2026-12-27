@@ -338,6 +338,17 @@ class ProveTests(unittest.TestCase):
         self.assertLess(p.index("prove_inputs.py subject"), p.index("open -> accepted"))
         self.assertNotIn("subject_ok", calls[0]["schema"]["required"])
 
+    def test_an_item_is_proved_as_an_item_of_its_record(self):
+        """#198: the ref s1:GEO-143#C2 threw ("must be a registry id")."""
+        for args in ({"claim": "flat:GEO-3#C2"}, {"claim": "flat:GEO-3", "item": "C2"}):
+            res, _l, calls = self.run_wf(self.COMPLETE, **args)
+            self.assertEqual((res["claim"], res["item"], res["outcome"]), ("flat:GEO-3", "C2", "verify-filed"))
+            self.assertIn("asks for item C2 of flat:GEO-3", next(c for c in calls if c["label"] == "attempt")["prompt"])
+            self.assertIn("--claim flat:GEO-3 --ticket", calls[0]["prompt"])
+        res, _l, calls = self.run_wf(self.COMPLETE, claim="flat:GA-2T′")
+        self.assertIsNone(res["item"])
+        self.assertNotIn("asks for item", next(c for c in calls if c["label"] == "attempt")["prompt"])
+
     def test_the_subject_check_needs_a_ticket_and_its_absence_is_noted(self):
         res, _l, calls = self.run_wf(self.COMPLETE, ticket=None)
         self.assertNotIn("prove_inputs.py subject", calls[0]["prompt"])

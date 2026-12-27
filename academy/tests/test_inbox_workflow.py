@@ -42,7 +42,9 @@ async function workflow(ref, a) {
   calls.push({ label: 'workflow ' + name, args: a })
   const q = plan['workflow ' + name]
   if (!Array.isArray(q) || !q.length) throw new Error('unplanned workflow ' + name)
-  return q.shift()
+  const v = q.shift()
+  if (v && v.__throw) throw new Error(v.__throw)
+  return v
 }
 const body = new Function('args', 'agent', 'phase', 'log', 'workflow', 'return (async () => {' + src + '})()')
 body(plan.__args, agent, () => {}, () => {}, workflow).then(
@@ -104,7 +106,44 @@ class InboxWorkflowTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         out = json.loads(p.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", out, out.get("error"))
+        # a route that throws no longer ends the run (#198): a call the plan lacks still fails here
+        self.assertEqual([n for n in out["result"].get("notes") or [] if "unplanned" in n], [])
         return out["result"], [c["label"] for c in out["calls"]], out["calls"]
+
+    def test_a_prove_tickets_item_and_the_refs_before_its_claim(self):
+        """#198: s1:GEO-143#C2 threw in prove.js and ended the run; file: was taken as the claim."""
+        for refs, want in ((["s1:GEO-143#C2"], ("s1:GEO-143", "C2")),
+                           (["file:e@t/r/A.md", "arxiv:2101.1", "paper:lem:x#it:flat"], ("paper:lem:x", "flat")),
+                           (["T-0009", "GEO-3"], ("GEO-3", None))):
+            r = row("T-1", how="skill", target="researcher:prove", kind="prove", to="researcher@u", refs=refs)
+            _, _, calls = self.run_wf({"list": [{"instances": [inst("researcher@u", [r])]}],
+                                       "workflow prove.js": [{"outcome": "x"}], "check T-1": [DONE]})
+            a = next(c for c in calls if c["label"] == "workflow prove.js")["args"]
+            self.assertEqual((a["claim"], a.get("item")), want)
+
+    def test_a_route_that_throws_is_not_the_runs_end(self):
+        rows = [row("T-1", how="skill", target="researcher:prove", kind="prove", to="researcher@u", refs=["s1:X-1"]),
+                row("T-2", how="reject", target=None, kind="prove", to="researcher@u")]
+        res, labels, _ = self.run_wf({
+            "list": [{"instances": [inst("researcher@u", rows)]}],
+            "workflow prove.js": [{"__throw": "args.claim must be a registry id"}],
+            "check T-1": [{"exit": 3, "status": "in-progress", "detail": ""}],
+            "T-2 reject": [OK], "check T-2": [DONE]})
+        self.assertIn("T-2 reject", labels)
+        self.assertIn("route threw: args.claim", res["taken"][0]["detail"])
+        self.assertTrue(any("ANOMALY: T-1: its route threw" in n for n in res["notes"]))
+
+    def test_the_lead_registers_the_new_claim_of_a_new_ref(self):
+        """#198: "the claim is in refs" pointed it at an input of the new claim."""
+        for refs, new in ((["new:s1", "s1:GEO-143"], True), (["s1:GEO-143"], False)):
+            r = row("T-1", target="lead-researcher", kind="prove", to="researcher@u", refs=refs)
+            _, _, calls = self.run_wf({"list": [{"instances": [inst("researcher@u", [r])]}], "T-1 start": [OK],
+                                       "lead-researcher T-1": [LEAD_DONE], "check T-1": [DONE]})
+            p = next(c for c in calls if c["label"] == "lead-researcher T-1")["prompt"]
+            self.assertEqual("the claim is in refs" in p, not new)
+            self.assertEqual("wants a NEW claim of s1, and every other ref is an input" in p, new)
+            self.assertEqual("write its id on the ticket's thread" in p, new)
+            self.assertIn("does not wait for a falsifier", p)
 
     def test_snapshot_before_each_ticket_that_launches_an_agent(self):
         # #101 part 1: the run's claim is recorded before the ticket; a clerk-only route has none

@@ -285,6 +285,14 @@ class Cli(unittest.TestCase):
         rc, out, err = self.run_cli("s1:LEM-20", "--json", "--prove")
         self.assertEqual([v["message"].split(" ")[0] for v in json.loads(out)["prove"]["violations"]],
                          ["s1:LEM-21"], out + err)
+        # an assumption is a hypothesis the step names, not an input it relies on (#198)
+        (self.nb / "objects" / "claim" / "LEM-21.md").unlink()
+        rec = TS.NB_RECORD.replace("LEM-20", "PA-6").replace("kind: claim", "kind: assumption")
+        self.assertIn("kind: assumption", rec)
+        TS.write(self.nb / "objects" / "assumption" / "PA-6.md", rec)
+        TS.write(self.att, t[:j] + "By PA-6, done.\n" + t[j:])
+        rc, out, err = self.run_cli("s1:LEM-20", "--json", "--prove")
+        self.assertEqual(json.loads(out)["prove"]["violations"], [], out + err)
 
 
 if __name__ == "__main__":

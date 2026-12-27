@@ -343,7 +343,8 @@ def assessor(own_ns, repo):
 def _own_id(own, repo):
     """``name -> ns:name`` of an id a step writes without its namespace (#188): a record of
     exactly that id in the repo's home (where the attempt is), else in the claim's; None
-    when neither has it or can be read."""
+    when neither has it or can be read, and for an assumption (``PA-6``, #198): a step names
+    one as a hypothesis, no result it relies on."""
     stores = []
     for ns in dict.fromkeys(x for x in (workspace.repo_ns(repo), own) if x):
         try:
@@ -351,7 +352,8 @@ def _own_id(own, repo):
         except Exception:            # noqa: BLE001 -- no home to ask
             continue
     return lambda name: next(("%s:%s" % (ns, name) for ns, st in stores
-                              if st is not None and name in st.records), None)
+                              if st is not None and name in st.records
+                              and st.records[name].type != "assumption"), None)
 
 
 def _steps_cmd(repo, a):

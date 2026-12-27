@@ -742,7 +742,7 @@ function verifyClaim(row) {
 //    session as for_main, with its args. The ticket stays in-progress: prove.js takes it and
 //    delivers it. Every hand-back carries handback: 'lead-researcher' (workplan.js ends a
 //    campaign's rounds on it: every later round would re-run the lead on the same ticket).
-const CLAIM_ID = /^([a-z][a-z0-9]*:)?[A-Za-z][\w.:-]*$/             // prove.js's own check of args.claim
+const CLAIM_ID = /^([a-z][a-z0-9]*:)?[A-Za-z][\w.:′-]*$/            // prove.js's own check of args.claim
 const TICKET_ID = /^T-\d+$/
 const LEAD_OUT = { type: 'object', properties: {
   decision: { type: 'string', enum: ['delivered', 'blocked', 'prove'], description: 'what you did with the ticket: delivered it, blocked it (for a reason other than the missing prover), or left it in-progress for a proof attempt' },
@@ -759,17 +759,21 @@ const oneLine = (x, n) => String(x || '').replace(/\s+/g, ' ').trim().replace(/"
 
 async function leadResearcher(row, i) {
   const inst = i.name
+  const isNew = firstRef(row, /^new:[a-z][a-z0-9]*$/)       // #189: a new claim, the other refs its inputs
   const st = await move(row, inst, 'start: move it to in-progress')
   if (!st || !st.ok) return { outcome: 'blocked', detail: 'could not start: ' + (st ? st.detail || 'no reason given' : 'lost') }
   const r = await launch(
     `WORKFLOW INBOX: ticket ${row.id} for ${inst} (home ${i.home}); it is already in-progress, so make no move to accepted or in-progress. ` +
-    'Work it per your agent definition (the claim is in refs, the agenda entry in agenda). ' + chosen(row) +
+    (isNew ? `Work it per your agent definition (the agenda entry in agenda). Its refs hold ${isNew}: it wants a NEW claim of ${isNew.slice(4)}, and every other ref is an input of it, never the claim to prove. ` +
+        `First look in its thread for a claim an earlier run registered for it; if there is none, register the new claim (claims_new, status open, the statement as the ticket asks it) and write its id on the ticket's thread (tickets_update note "registered <ns>:<id> for this ticket"). `
+      : 'Work it per your agent definition (the claim is in refs, the agenda entry in agenda). ') + chosen(row) +
     `An earlier run may have worked this ticket already: first read the ticket's thread (tickets_get ${row.id}), the tickets filed for it (tickets_list parent ${row.id}) ` +
     'and the journal, and go on from there; never file a falsifier, lookup or cite ticket a second time. ' +
     'You run inside a workflow: the Agent and Workflow tools are not available here, so you cannot launch prover or run /researcher:prove, ' +
     'and you never block the ticket for that. When the item needs a proof attempt: ' +
-    'make sure the statement to prove is a registry claim of this instance (if the ticket names none, register it first with claims_new, status open, ' +
-    'the statement as the ticket asks it); a proof attempt does not wait for a falsifier (a failed attempt or a GAP verdict triggers one): ' +
+    (isNew ? 'the claim to return is the new one you registered; a proof attempt'
+      : 'make sure the statement to prove is a registry claim of this instance (if the ticket names none, register it first with claims_new, status open, ' +
+        'the statement as the ticket asks it); a proof attempt') + ' does not wait for a falsifier (a failed attempt or a GAP verdict triggers one): ' +
     'report the falsifier on record if there is one (empty if none), name any open falsifier tickets in pending, and file no new one for the attempt; ' +
     `write the prover brief in today's journal (\`py ${ROOT}/researcher/scripts/notebook.py --home ${i.home} journal --create\`), make no status move on the ticket, ` +
     `and return decision prove with the claim id (<ns>:<id>), where the brief is, the falsifier on record (empty if none yet) and pending: ` +
@@ -940,12 +944,14 @@ async function handle(row, i) {
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.reason || '') : 'lost', nested: r }
     }
     if (rt.target === 'researcher:prove') {
-      const claim = firstRef(row, /^[a-z][a-z0-9]*:\S+$/) || firstRef(row, /^[A-Z][A-Z0-9]*-\S+$/)
+      // the first claim ref, as academy_common claim_refs reads them (#198: a file or a paper before
+      // it is none); an item ref is its record, the item passed on (prove.js takes a registry id)
+      const [claim, item] = (firstRef(row, /^(?!(?:bib|file|https?|doi|arxiv|check|new):)[a-z][a-z0-9]*:\S+$/) || firstRef(row, /^(?![TP]-\d+$)[A-Z][A-Z0-9]*-\S+$/)).split('#')
       if (!claim) return { for_main: { why: 'a prove ticket whose refs name no claim', ticket: row.id, instance: inst } }
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { claim, ticket: row.id }))
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, Object.assign({ claim, ticket: row.id }, item ? { item: item.replace(/^it:/, '') } : {})))
       if (r && r.already_proved) return { for_main: { why: `${claim} is proved and the ticket was not read as a repair (#85): if it asks for one, run prove.js with these args (mode repair); else deliver ${row.id} with a result starting "already proved: " (the marker --check accepts for a delivery with no attempt, #100) or cancel it (still in-progress)`,
         ticket: row.id, instance: inst, skill: 'researcher:prove', claim, mode: 'repair', handback: 'prove',
-        args: { claim, ticket: row.id, home: i.home, instance: inst, root: ROOT, mode: 'repair' } } }
+        args: Object.assign({ claim, ticket: row.id, home: i.home, instance: inst, root: ROOT, mode: 'repair' }, item ? { item: item.replace(/^it:/, '') } : {}) } }
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.verify_ticket || r.reason || '') : 'lost', nested: r }
     }
     if (rt.target === 'expert:verify') {
@@ -1056,7 +1062,12 @@ for (let pass = 1; pass <= MAX_PASSES; pass++) {
       spent += need
       // a route that is clerk moves only (cost 0) writes no file: no snapshot for it
       const snapped = SNAPSHOT && need > 0 && !LAUNCH_LIMIT.stopped ? await snapshot(row) : false
-      const res = await handle(row, i)
+      let res
+      try { res = await handle(row, i) } catch (e) {     // #198: one ticket's route is not the run's end
+        const what = oneLine((e && e.message) || e, 300)
+        notes.push(`ANOMALY: ${row.id}: its route threw (${what}); the ticket is left where it stood and the run goes on`)
+        res = { outcome: 'unfinished', detail: 'its route threw: ' + what }
+      }
       if (LAUNCH_LIMIT.stopped) {         // #115: a limit, whatever this ticket's stages made of it
         taken.push({ instance: i.name, id: row.id, route: row.route, outcome: 'stopped (usage limit?)' })
         out.stopped = `${row.id}: ` + LIMIT_WHY
