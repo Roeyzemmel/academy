@@ -10,7 +10,7 @@ import os
 import re
 import unittest
 
-from test_deep_dive_page import PageCase, body_of, rp, write
+from test_deep_dive_page import PageCase, rp, write
 
 
 class TestReviewHonesty(PageCase):
