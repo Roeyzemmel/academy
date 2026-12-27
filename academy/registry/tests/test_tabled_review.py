@@ -8,9 +8,11 @@ intersection") and #196 (one theorem's card does not establish another)."""
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import test_items_keeper as K
 from _util import write
+from registry.core import stale
 from registry.core.common import ac
 from registry.profiles import fsl
 
@@ -64,6 +66,42 @@ class Rulings(K.KeeperFixture):
              "statement_hash": r["statement_hash"], "modulo": ["lab:in-b"]}
         with self.assertRaises(fsl.Refused):
             fsl.set_status(self.lab, "lab:s", "proved-modulo", g)
+
+
+class ListedPasses(K.KeeperFixture):
+    """#182 / ``core.stale.TABLED_PER_ITEM``: the passes the table confirmed when they were
+    concluded and gives ``invalid-amend`` today still count as reviews ("the repaired table
+    does not un-review those claims"), so their status can be grounded again."""
+
+    def listed_pass(self):
+        self.plain("in-c", "proved")
+        self.lab_claim(c1="sketch", c2="sketch", status="sketch", modulo=())
+        g = self.grounds("s", "C1")
+        g.pop("item"), g.pop("item_hash", None)
+        for run in "AB":
+            p = self.lab / "reviews" / "s" / (run + ".md")
+            add = "items: C1 CONFIRMED; C2 CONFIRMED\n"
+            if run == "A":
+                add += "add_dependency: [lab:in-c]\n"
+            text = p.read_text(encoding="utf-8").replace("agent:", add + "agent:")
+            write(self.lab / "reviews" / "s" / "p1" / (run + ".md"), text)
+        write(self.lab / "reviews" / "s" / "p1" / "decision.md", "- outcome: `confirmed`\n")
+        for r in g["verdicts"]:
+            r["ref"] = r["ref"].replace("reviews/s/", "reviews/s/p1/")
+        d = self.lab / "reviews" / "s" / "p1"
+        patch = mock.patch.object(stale, "TABLED_PER_ITEM",
+                                  frozenset(["/".join(d.parts[-3:])]))
+        patch.start()
+        self.addCleanup(patch.stop)
+        dt = stale.decision_table()
+        a, b = (dt.read_record(str(d / (r + ".md"))) for r in "AB")
+        self.assertTrue(stale.tabled_per_item(d, a, b))     # the staleness reader counts it
+        return g
+
+    @unittest.expectedFailure       # finding: the keeper does not consult the list
+    def test_a_listed_pass_grounds_its_status_again(self):
+        fsl.set_status(self.lab, "lab:s", "proved", self.listed_pass())
+        self.assertEqual(self.store().records["s"].status, "proved")
 
 
 class Cards(unittest.TestCase):
