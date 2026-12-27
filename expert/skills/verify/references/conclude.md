@@ -334,8 +334,9 @@ amendment is asked for.
   `new-pass-after-amendment`: no status, and no item's status either when A was GAP on some
   items and CONFIRMED on others (A's repair is filed too); file the `add-dependency` item to the producer as
   a repair (no marker: it files its own verify ticket; an `apply` ticket to an Author files
-  none, so file the new pass's `verify` ticket to this Expert instance yourself and block it,
-  `waiting_on` the repair, #179), and say that run B, not A,
+  none, so file the new pass's one `verify` ticket to this Expert instance yourself, after the
+  repairs, and block it `waiting_on` **every** repair of the pass, A's `prove` for a gap as
+  well as the `apply`, #179), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
 - **A blind B landed after A's suggestion** (a pass opened before #182, resumed). Nothing
@@ -344,7 +345,8 @@ amendment is asked for.
   it depends on what the table gives:
   - `invalid-amend` (B CONFIRMED or GAP): file the table's `add-dependency` item (A's
     suggestion) to the producer as a repair without the marker (to an Author, with the new
-    pass's `verify` ticket blocked on it, as above); a refused `tickets_create`
+    pass's `verify` ticket blocked on every repair of the pass, as above: the `prove` for B's
+    gap, the `apply`, and a repair of A's suggestion already out); a refused `tickets_create`
     puts the suggestion in the packet's `## Decisions needed` for the human. A new pass is
     needed after the repair.
   - `disproved` (B DISPROVED): the counterexample goes to the human at once (section 4.3).

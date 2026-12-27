@@ -1013,8 +1013,29 @@ class AmendPaperStatementTests(unittest.TestCase):
                                              "table B": tab("CONFIRMED", "invalid-amend", run="B"),
                                              "conclude": dict(DONE, run_files=["A.md", "B.md"])})
             p = calls[-1]["prompt"]
-            self.assertEqual("waiting_on [<the repair's id>]" in p, want, p)
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, want, p)
             self.assertEqual("it files its own verify ticket" in p, not want, p)
+
+    def test_the_new_pass_waits_for_every_repair_of_the_pass(self):
+        """Review of 5a50a09: B was GAP, so the table also routes a prove repair for its gap.
+        The new pass's one verify ticket waits for it, for the Author's apply and for a repair
+        of A's suggestion already out."""
+        out = dict(self.NO_AM, request="T-0003", request_status="open")
+        for am, sn, paper in ((self.NO_AM, snap(), True), (out, snap(), True),
+                              (self.NO_AM, NOTEX, False), (out, NOTEX, False)):
+            prep = dict(PREP, amendment=am, snapshot=sn,
+                        landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+            _o, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "table B": tab("GAP", "invalid-amend", run="B"),
+                                         "falsifier": {"ticket": "T-0009"},
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual(calls[-1]["label"], "conclude")
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, paper, p)
+            self.assertEqual("the prove ticket for a gap of B as well as the apply ticket" in p, paper)
+            self.assertEqual("T-0003 included" in p, paper and am is out, p)
+            if am is out:
+                self.assertIn("do not file it again", p)
 
     def test_a_snapshot_without_a_proof_is_no_record(self):
         prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],

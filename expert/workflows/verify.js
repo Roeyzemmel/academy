@@ -1030,7 +1030,10 @@ const done = await launch(STAGE('conclude', [
             (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
               : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
               : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: ' +
-                (TEX ? 'an apply ticket to the Author, who files no verify ticket: file the new pass\'s verify ticket to this Expert instance too, and block it at once, waiting_on [<the repair\'s id>]' : 'it files its own verify ticket') + '); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+                (TEX ? 'an apply ticket to the Author, who files no verify ticket' : 'it files its own verify ticket') + '); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+            (TEX && (blindRepair || blindOutcome === 'invalid-amend')
+              ? 'File the new pass\'s one verify ticket to this Expert instance too, after the repairs, and block it at once, waiting_on [<the id of every repair of this pass>]: ' +
+                `the prove ticket for a gap of B as well as the apply ticket${blindRepair ? `, ${blindRepair} included` : ''}, so that it never reviews a proof only half repaired. ` : '') +
             'Say in the record, the packet and the ticket result that B was blind and that ' +
             (blindOutcome === 'disproved' ? 'what becomes of the claim is the human\'s call. Then: ' : 'a new pass is needed after the repair. Then: ')
           : amending && runs.some(r => r.run === 'B' && !r.lost)
