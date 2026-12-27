@@ -269,7 +269,8 @@ hypotheses_used: <the H's the proof of some item uses, comma-separated, or none>
 ```
 
 for example `items: C1 CONFIRMED; C2 CONFIRMED modulo paper:lem:x; C3 GAP`. Every item
-gets an entry; an item's `modulo` lists only the inputs its own proof uses. The
+gets one entry, with no remark after its word (a line in another shape gives no item a
+status); an item's `modulo` lists only the inputs its own proof uses. The
 whole-run `verdict` is the weakest of the items' (GAP if any item is GAP) and `modulo`
 the union of theirs; `blocking` names the item (`C3: step 4 ...`). A hypothesis no
 item's proof uses is a finding (step 1): name it in the report, and give `gap_class:

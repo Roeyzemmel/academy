@@ -4,8 +4,8 @@ Expert's own decision table (#180 and its review).
 Nothing here is a second reading of the runs: the ``steps:`` words against the pass's
 ``steps.json``, the primary models, the pair's outcome per item are the table's
 (``decision_table.read_record``, ``check_steps``, ``is_primary``, ``decide``; loaded by
-``core.stale.decision_table``). Only the ``items:`` line has its own reader
-(``core.grounds.item_word``), stricter than the table's: it refuses what the table skips.
+``core.stale.decision_table``). The ``items:`` line has one reader, the table's own
+(``academy_common._verdicts``, #195), which ``core.grounds.item_word`` asks about one item.
 """
 from __future__ import annotations
 
@@ -116,7 +116,10 @@ class Runs:
 
 
 def _word(dt, path, rec, key):
-    """The run's word on item ``key`` with its steps counted, or None."""
+    """The run's word on item ``key`` with its steps counted, or None; "unreadable" when its
+    ``items:`` line has a problem (#195: what it meant to say of the item is not known)."""
+    if rec.get("item_problems"):
+        return "unreadable"
     data = dt.steps_beside(str(path))
     read = dt.check_steps(rec, None, data)[0] if data else rec
     return ((read.get("items") or {}).get(key) or {}).get("verdict")

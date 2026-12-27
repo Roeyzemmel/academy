@@ -2477,6 +2477,86 @@ class ItemTests(unittest.TestCase):
         self.assertNotIn("item_hash", r["items"]["C1"]["grounds"])
 
 
+class StrictItemsLineTests(unittest.TestCase):
+    """#195: the ``items:`` line has one strict reader, the one the registry's keeper and the
+    landing hook use; a line with a problem gives no item a status."""
+
+    GOOD = {
+        "C1 CONFIRMED": ("CONFIRMED", []), "C1: confirmed": ("CONFIRMED", []),
+        "it:C1 GAP": ("GAP", []), "C1 CONFIRMED modulo none": ("CONFIRMED", []),
+        "C1 CONFIRMED modulo [lab:x, lab:y]": ("CONFIRMED", ["lab:x", "lab:y"]),
+        "C1 CONFIRMED modulo lab:x (a; b), lab:y": ("CONFIRMED", ["lab:x (a; b)", "lab:y"]),
+        "C1 CONFIRMED modulo bib:K12 [Thm 11]": ("CONFIRMED", ["bib:K12 [Thm 11]"])}
+    BAD = ("C1 CONFIRMED (on fable)", "C1 CONFIRMED but see", "C1 CONFIRMED, modulo lab:x",
+           "C1 CONFIRMED modulo", "C1 CONFIRMED modulo lab:x (a", "C1 CONFIRMED; C1 CONFIRMED",
+           "C1", "[C1 CONFIRMED]", "C1 CONFIRMED modulo lab:x, C2 CONFIRMED",
+           "- C1 CONFIRMED", "C1-C3 CONFIRMED but")
+    ONE = {"hash": "abc123", "items": {"C1": {"hash": "h1" * 8, "status": "sketch"}}}
+
+    def pair(self, items, verdict="CONFIRMED"):
+        ok = "C1 CONFIRMED"
+        return dt.decide(irec(verdict, items, blocking="none" if verdict == "CONFIRMED"
+                              else "C2: step 4"), irec("CONFIRMED", ok, run="B"),
+                         items_of=lambda _q: self.ONE)
+
+    def test_the_keeper_and_the_table_read_the_same(self):
+        for line, (word, mod) in self.GOOD.items():
+            with self.subTest(line=line):
+                self.assertEqual(dt.parse_items(line), ({"C1": {"verdict": word, "modulo": mod}},
+                                                        []))
+                self.assertEqual(ex.ac.item_word(line, "C1"), (word, mod, None))
+        for line in self.BAD:
+            with self.subTest(line=line):
+                self.assertTrue(dt.parse_items(line)[1])
+                self.assertTrue(ex.ac.item_word(line, "C1")[2])
+
+    def test_a_line_with_a_problem_gives_no_item_a_status(self):
+        for line in self.BAD:
+            with self.subTest(line=line):
+                r = self.pair(line)
+                self.assertEqual(r["outcome"], "incomplete")
+                self.assertFalse(r.get("proposed_items"))
+                self.assertIsNone(r["proposed_status"])
+                self.assertIn("cannot be read", " ".join(r["anomalies"]))
+                self.assertFalse(dt.should_launch_b(irec("CONFIRMED", line)))
+
+    def test_its_weaker_word_is_not_lost(self):
+        # the whole verdict says CONFIRMED, the unreadable line says GAP of some item
+        for line in ("C1 CONFIRMED; **C2** GAP", "C1 CONFIRMED, C2 GAP", "C1 CONFIRMED; C1 GAP"):
+            with self.subTest(line=line):
+                self.assertEqual(self.pair(line)["outcome"], "single-negative")
+        r = self.pair("C1 CONFIRMED but see; C2 DISPROVED")
+        self.assertEqual(r["outcome"], "disproved")
+        # a readable GAP keeps its route
+        r = self.pair("C1 CONFIRMED but see", verdict="GAP")
+        self.assertEqual((r["outcome"], r["file_items"][0]["text"]),
+                         ("single-negative", "C2: step 4"))
+
+    def test_an_unreadable_run_b_is_relaunched(self):
+        r = dt.decide(irec("CONFIRMED", "C1 CONFIRMED"),
+                      irec("CONFIRMED", "C1 CONFIRMED, fine", run="B"),
+                      items_of=lambda _q: self.ONE)
+        self.assertEqual(r["outcome"], "incomplete")
+        self.assertFalse(r.get("proposed_items"))
+
+    def test_every_layout_of_the_landed_line_is_read(self):
+        head = "---\nsubject: paper:lem:x\nverdict: CONFIRMED\n%s\n---\n"
+        for items in ("items:\n  - C1 CONFIRMED\n  - C2 GAP", "items:\n  C1: CONFIRMED\n  C2: GAP",
+                      "items: C1 CONFIRMED\nitems: C2 GAP"):
+            with self.subTest(items=items):
+                r = dt.parse_record(head % items)
+                self.assertTrue(r["problems"] or r["item_problems"] or
+                                r["items"]["C2"]["verdict"] == "GAP")
+        r = dt.parse_record("VERDICT\nverdict: CONFIRMED\nitems: C1 GAP\nitems: C1 CONFIRMED\n")
+        self.assertEqual(r["items"]["C1"]["verdict"], "GAP")
+        self.assertTrue(r["item_problems"])
+
+    def test_a_steps_line_keeps_its_weaker_word(self):
+        words, probs = dt.parse_steps("<1>1 GAP; <1>1 CONFIRMED; <1>2 GAP but")
+        self.assertEqual([words[k]["verdict"] for k in ("<1>1", "<1>2")], ["GAP", "GAP"])
+        self.assertEqual(len(probs), 2)
+
+
 ALL3 = "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED"
 
 

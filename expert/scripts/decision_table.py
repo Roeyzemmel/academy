@@ -401,7 +401,9 @@ def parse_verdict_block(text):
         if not m:
             break
         last = m.group(1).lower()
-        out[last] = m.group(2)
+        # a second ``items:`` line is read too (#195): the reader names an item given twice
+        out[last] = "%s; %s" % (out[last], m.group(2)) if last == "items" and out.get(last) \
+            else m.group(2)
     return out or None
 
 
@@ -456,7 +458,9 @@ def parse_record(text):
     rec["mode"] = rec["mode"].strip().lower()
     sc = rec["reword_scope"].strip().lower()
     rec["reword_scope"] = sc if sc in REWORD_SCOPES else ""
-    rec["items"], rec["item_problems"] = parse_items(rec["items"])
+    line = ac.items_line(text) or rec["items"]
+    rec["items_line"] = "" if isinstance(line, dict) else str(line)
+    rec["items"], rec["item_problems"] = parse_items(line)
     rec["steps"], rec["step_problems"] = parse_steps(rec["steps"])
     hu = rec["hypotheses_used"]
     rec["hypotheses_used"] = [] if str(hu).strip().lower() in NONE_WORDS \
@@ -464,13 +468,11 @@ def parse_record(text):
     return rec
 
 
-RE_ITEM_MODULO = re.compile(r"(?i)^modulo\b\s*")
-
-
 def parse_items(v):
     """``({key: {"verdict": W, "modulo": [...]}}, problems)`` of a VERDICT block's
     ``items:`` line (#127): entries separated by ``;``, each ``KEY VERDICT [modulo a, b]``
-    (``KEY:`` and an ``it:`` prefix on a paper label are read past). Empty for none."""
+    (``KEY:`` and an ``it:`` prefix on a paper label are read past). Empty for none. A line
+    with a problem gives no item a status (:func:`_unread_items`)."""
     return _entries(v, "items")
 
 
@@ -489,51 +491,32 @@ def parse_steps(v):
 
 
 def _entries(v, what, key_ok=None, key_hint=""):
-    """The ``KEY VERDICT [modulo ids]`` entries of an ``items:`` or ``steps:`` line."""
-    if isinstance(v, dict):
+    """The ``KEY VERDICT [modulo ids]`` entries of an ``items:`` or ``steps:`` line, by the
+    academy's one strict reader (``academy_common._verdicts``, #195: the keeper and the
+    landing hook read the line with it too)."""
+    if isinstance(v, dict) and all(isinstance(e, dict) and e.get("verdict") for e in v.values()):
         return v, []
-    s = str(v or "").strip()
-    if s.lower() in NONE_WORDS:
-        return {}, []
-    out, probs = {}, []
-    depth, cur, parts = 0, [], []
-    for ch in s:
-        if ch in _OPEN:
-            depth += 1
-        elif ch in _CLOSE:
-            depth = max(0, depth - 1)
-        elif ch == ";" and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-            continue
-        cur.append(ch)
-    parts.append("".join(cur))
-    for part in parts:
-        toks = part.strip().split(None, 2)
-        if not toks:
-            continue
-        key = toks[0].rstrip(":")
-        if what == "items" and key.startswith("it:"):
-            key = key[3:]
-        word = norm_verdict(toks[1]) if len(toks) > 1 else ""
-        if not key or not word:
-            probs.append("%s entry %r is not `KEY VERDICT [modulo ids]`" % (what, part.strip()))
-            continue
-        if key_ok is not None and not key_ok(key):
-            probs.append("%s entry %r: %s is not %s" % (what, part.strip(), key, key_hint))
-            continue
-        rest = toks[2] if len(toks) > 2 else ""
-        mod = []
-        if rest.strip():
-            if not RE_ITEM_MODULO.match(rest.strip()):
-                probs.append("%s entry %r: after the verdict only `modulo ids`"
-                             % (what, part.strip()))
-            else:
-                mod = _split_list(RE_ITEM_MODULO.sub("", rest.strip(), count=1))
-        if key in out:
-            probs.append("%s entry %s is given twice" % (what, key))
-        out[key] = {"verdict": word, "modulo": mod}
-    return out, probs
+    return ac.verdict_entries(v, what, key_ok, key_hint)
+
+
+def _unread_items(rec):
+    """``(rec, note)``: a run whose ``items:`` line has a problem gives no item a word
+    (#195): what the line meant to say of any item is not known, so the run is read on the
+    whole statement, no stronger than any verdict word the line holds. One that is still
+    CONFIRMED then has no readable verdict (``problems``: the outcome is ``incomplete`` and
+    the run is relaunched); a GAP or a DISPROVED keeps its route."""
+    if not rec or rec.get("problems") or not rec.get("item_problems"):
+        return rec, ""
+    said = [v["verdict"] for v in (rec.get("items") or {}).values()]
+    said += ac.line_words(rec.get("items_line") or "; ".join(rec["item_problems"]))
+    word = ac.weakest_word([rec["verdict"]] + said)
+    why = "its items line cannot be read (%s)" % "; ".join(rec["item_problems"])
+    out = dict(rec, items={}, verdict=word)
+    if word == "CONFIRMED":
+        out["problems"] = [why + ": it confirms nothing; relaunch the run"]
+        return out, ""
+    return out, "run %s: %s: no item gets a word from it, and the run is read as %s" % (
+        rec.get("run") or "?", why, word)
 
 
 def is_reword(rec):
@@ -1365,7 +1348,9 @@ def effective(rec, primary=None):
 def should_launch_b(rec_a, primary=None):
     """Run B is launched only after a positive run A (CONFIRMED on a primary): on a
     structured record (#127), A CONFIRMED on at least one item, unless its whole verdict is
-    weaker than every item (#190: that word decides)."""
+    weaker than every item (#190: that word decides) or its ``items:`` line cannot be read
+    (#195: it is relaunched, or its weaker word filed)."""
+    rec_a, _note = _unread_items(rec_a)
     if not rec_a or rec_a["problems"] or _whole_weaker(rec_a):
         return False
     if effective(rec_a, primary)[0] == "CONFIRMED":
@@ -1476,7 +1461,7 @@ def _canon_rec(rec, canon):
 
 def _canon_chain(rec, canon, depth=0):
     """``_canon_rec`` on ``rec`` and on every record of its reword chain (``_base``)."""
-    out = _canon_rec(rec, canon)
+    out = _unread_items(_canon_rec(rec, canon))[0]
     if out and out.get("_base") and depth < MAX_CHAIN:
         ba, bb, notes = out["_base"]
         out = dict(out)
@@ -1530,6 +1515,9 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     gives what is left its admissibility facts (``exists`` reads existence there, and a
     None from it is "not shown"); without it nothing is dropped.
 
+    A run whose ``items:`` line has a problem gives no item a word (:func:`_unread_items`,
+    #195).
+
     ``items_of`` (qid -> ``{"hash": whole hash, "items": {key: {"hash", "status"}}}`` or
     None; the CLI passes ``registry_items``) names a structured record's items (#127):
     a blind pass whose runs carry ``items:`` is then decided per item
@@ -1547,9 +1535,9 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     against the items (#127, phase 3c: :func:`check_steps`); ``steps_file`` is its path,
     for the result. Without it (a proof without steps, a pass opened before 3c) nothing
     changes. A reword or amend pass is not checked."""
-    rec_a = _canon_rec(rec_a, canon)
-    rec_b = _canon_rec(rec_b, canon)
-    dep_notes = []
+    rec_a, ua = _unread_items(_canon_rec(rec_a, canon))
+    rec_b, ub = _unread_items(_canon_rec(rec_b, canon))
+    dep_notes = [n for n in (ua, ub) if n]
     rec_a = _check_deps(rec_a, exists, dep_notes)
     rec_b = _check_deps(rec_b, exists, dep_notes)
     if base:
@@ -1729,8 +1717,8 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     the runs' statement hash is the record's current one, ``item_hash`` (the keeper
     checks it against the item's hash)."""
     recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
-    if not recs:
-        return res
+    if len(recs) < sum(r is not None for r in (rec_a, rec_b)) or not recs:
+        return res              # a run without a readable verdict: no item is decided (#195)
     subject = (rec_a or {}).get("subject") or ""
     reg = items_of(subject) if items_of is not None and subject else None
     with_items = [r for r in recs if r.get("items")]

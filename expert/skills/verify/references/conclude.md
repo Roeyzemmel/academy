@@ -144,7 +144,10 @@ the table decides on the whole statement and says so (`items_note`). There, in a
 and in a reword's base, a run is read no stronger than its weakest item and modulo its items'
 inputs too: CONFIRMED over a GAP item reads as GAP, with an anomaly (`it says CONFIRMED but
 item C2 is GAP`), and the pair gives no status. An item weaker than CONFIRMED that only one
-run names is not dropped either. The other way round (#190), a run whose whole verdict is
+run names is not dropped either. An `items:` line that is not in its shape
+(`KEY VERDICT [modulo ids]` entries separated by `;`, #195: the landing hook asks the reviewer
+once) gives no item a status: the run is read on the whole statement, no stronger than any
+verdict word in the line, and one still CONFIRMED is `incomplete` (relaunch it). The other way round (#190), a run whose whole verdict is
 weaker than every item it gives (all items CONFIRMED, the whole GAP) names a doubt no item
 carries: the whole verdict decides, with an anomaly and `items_note`, no item gets a status,
 and B is not launched after such an A. An input of a run's `modulo` line that none of its
