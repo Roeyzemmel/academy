@@ -133,6 +133,8 @@ const STAGE = (name, lines) => `WORKFLOW STAGE ${name} of the academy-prove work
 
 const STATE = { type: 'object', properties: {
   ok: { type: 'boolean' }, stop_reason: { type: 'string' },
+  subject_ok: { type: 'boolean', description: 'the ok field prove_inputs.py subject printed (only with a ticket)' },
+  subject_why: { type: 'string', description: 'its why, verbatim' },
   status: { type: 'string', description: 'the claim\'s registry status' },
   unsettled_inputs: { type: 'array', items: { type: 'string' }, description: 'depends_on / modulo inputs that are not proved' },
   attempts: { type: 'array', items: { type: 'string' }, description: 'earlier attempt paths' },
@@ -393,7 +395,10 @@ const deliver = async (result, note) => {
 // ---- State ---------------------------------------------------------------------------
 phase('State')
 const st = await launch(STAGE('prove-state', [
-  T ? `First take ${T}: open -> accepted -> in-progress (leave it if it is in progress already).` : '',
+  // #189: a ticket that wants a new claim, worked as a repair of the first claim in its refs
+  T ? `First run \`py ${AR}/researcher/scripts/prove_inputs.py subject --claim ${A.claim} --ticket ${T}\` (python3 where there is no py) and return its ok and why (subject_ok, subject_why). ` +
+    'When its ok is false, stop there: leave the ticket as it is, do nothing below, and return ok false with that why as stop_reason.' : '',
+  T ? `Then take ${T}: open -> accepted -> in-progress (leave it if it is in progress already).` : '',
   `Then return: the claim's status (claims_show), its unsettled inputs (depends_on and modulo that are not proved), earlier attempts ` +
   `(notebook.py ls / the object's proof: field), whether a falsifier counts and its source (#117: one that attacked this claim, an experiment or test of the Scientist (proofs/<id>/attack.md, the prover's own attack step, is not a falsifier); or one recorded on a declared input, or on the parent lead or ` +
   `direction item, whose class or statement covers this claim, saying how; or the ticket thread records one; or the human waived it on the ticket or the claim: then quote that thread line verbatim), with the evidence, and the declared inputs, ` +
@@ -405,6 +410,9 @@ const st = await launch(STAGE('prove-state', [
   'and whether it is a repair answering a GAP verdict of an Expert review of this claim (gap_verdict: its ask, or the verify ticket it answers, names a GAP run), with that run\'s blocking line verbatim (gap_blocking). Write nothing else.',
 ]), { label: 'state', phase: 'State', agentType: CLERK, schema: STATE, effort: 'low' })
 if (!st) return Object.assign(out, { outcome: 'not-started', reason: 'the state stage returned nothing' })
+if (T && st.subject_ok === false) return Object.assign(out, { outcome: 'not-started', subject_refused: true,
+  reason: `${A.claim} is not what ${T} asks to have proved (#189): ${st.subject_why || st.stop_reason || 'prove_inputs.py subject says so'}` })
+if (T && st.subject_ok !== true) out.notes.push(`the ticket's subject was not checked (prove_inputs.py subject gave no answer): make sure ${T} asks for ${A.claim}`)
 if (!st.ok) return Object.assign(out, { outcome: 'not-started', reason: st.stop_reason || 'no reason given' })
 // #85: a repair (args.mode 'repair', or a ticket that asks for one) goes on whatever the status; a
 // proved claim with no repair asked is handed back, never delivered (nothing was done)

@@ -225,6 +225,20 @@ class TestTickets(McpTestBase):
         self.assertEqual(got["problems"], [])
         self.assertIn("reopened: a Prym construction", got["body"])
 
+    def test_create_refuses_a_prove_ticket_with_an_unclear_subject(self):
+        """#189: T-2772 asked for a new claim, and its first ref was repaired instead."""
+        s, w = self.server("expert@t"), "expert:review-chair"
+        args = dict(title="Register and prove: finitely many families", kind="prove",
+                    to="researcher@t", ask="Register one s1 claim and prove it.",
+                    deliverable="A new s1 claim with a complete attempt")
+        err, msg = s.call("tickets_create", caller=w, refs=["s1:GEO-143", "s1:GEO-135"], **args)
+        self.assertTrue(err)
+        self.assertIn("new:s1", str(msg))
+        err, t = s.call("tickets_create", caller=w, refs=["new:s1", "s1:GEO-143"], **args)
+        self.assertFalse(err, t)
+        err, msg = s.call("tickets_create", caller=w, refs=["new:paper"], **args)
+        self.assertTrue(err)                                   # another registry's namespace
+
     def test_create_campaign_field(self):
         author = self.server("author@t")
         w = "author:math-writer"

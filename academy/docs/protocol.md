@@ -312,6 +312,21 @@ section 5.1 restricts to the receiver's neighbours in the chain (or the same rol
   `bib:LMW16#Thm1.3`.
 - `file:<instance>/<path relative to that home>`, with forward slashes.
 - A plain `https://` URL.
+- `new:<ns>` (`new:s1`), in the refs of a `prove` ticket only: it wants a **new** claim in
+  that registry (#189).
+
+**The subject of a `prove` ticket** is read from its refs and title, never guessed
+(`academy_common.prove_subject`):
+
+- a new claim: `new:<ns>`, the receiver's namespace, once; every other ref is then an input.
+  `lead-researcher` registers the claim (`claims_new`, `open`) and its proof is handed back;
+- a claim that exists: it is the first ref, and when refs hold several claims the title names it.
+
+Anything else is ambiguous: no claim in refs, several and none named in the title, one named
+that is not first, or words that ask to register a claim (the word "register"; "new claim" in the
+title, or in the ask when the title names no claim) with no `new:<ns>`. Such a ticket is refused at filing (`tickets_create`, `board.py new`)
+with what to write; one filed before is parked on the human by the inbox. `prove.js` asks the
+same of the claim it is given before it takes the ticket (`prove_inputs.py subject`).
 
 ### Body
 

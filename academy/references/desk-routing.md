@@ -27,6 +27,9 @@ more than one clerk lookup.
   workspace.json is `<ns>` (e.g. `paper:…` to an Author, `nb:…` to a Researcher, `lab:…`
   to a Scientist).
 
+- A `prove` ticket says which claim it is about: `new:<ns>` in refs for a new one, else the
+  claim first in refs (`docs/protocol.md` section 3, "Ref forms"; filing refuses the rest).
+
 ## The card
 
 ```

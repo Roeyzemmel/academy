@@ -172,6 +172,25 @@ class TestTickets(BoardCase):
         self.assertEqual(meta["final_to"], "researcher")
         self.assertIn("author@main/main: opened", body)
 
+    def test_a_prove_ticket_with_an_unclear_subject_is_refused_at_filing(self):
+        """#189 (T-2772): a new claim is asked for with new:<ns>, never read off the refs."""
+        def new(refs, title="Register and prove: finitely many families", kind="prove",
+                ask="Register one claim and prove it"):
+            return self.new(to="researcher@r1", title=title, ask=ask,
+                            deliverable="A new claim", kind=kind, refs=refs,
+                            as_instance="expert@main", agent="review-chair")
+        before = os.listdir(self.board)
+        for refs in (["s1:GEO-143", "s1:GEO-135"], [], None):
+            with self.assertRaises(ac.AcademyError) as cm:
+                new(refs)
+            self.assertIn("new:<ns>", str(cm.exception))
+        self.assertEqual(os.listdir(self.board), before)              # nothing written
+        meta, _b = bd.read_ticket(new(["new:%s" % self.ws["instances"]["researcher@r1"].get("ns", "s1"),
+                                       "s1:GEO-143"]))
+        self.assertEqual(ac.prove_subject(meta)["mode"], "new")
+        new(["s1:GEO-143"], title="Prove s1:GEO-143", ask="Take it to a proof")
+        new(["s1:GEO-143", "s1:GEO-135"], kind="research")            # prove tickets only
+
     def test_a_reply_back_toward_the_origin_starts_a_fresh_hop_count(self):
         # the T-1722 shape: two hops out (author -> expert -> researcher, final_to
         # researcher), then a reply relayed back (researcher -> expert -> author); the

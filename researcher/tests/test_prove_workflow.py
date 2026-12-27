@@ -323,6 +323,30 @@ class ProveTests(unittest.TestCase):
 
     # ---- #124: a state stage that leaves out attack_exists costs no run ----------------------
 
+    # -- #189: the claim is checked against the ticket's own words before the ticket is taken
+    def test_a_ticket_whose_subject_is_another_claim_is_not_started(self):
+        why = "refs hold new:s1: register the new claim first (claims_new)"
+        res, labels, calls = self.run_wf({"state": [state(ok=False, subject_ok=False, subject_why=why)]})
+        self.assertEqual(labels, ["state"])
+        self.assertEqual((res["outcome"], res["subject_refused"]), ("not-started", True))
+        self.assertIn("new:s1", res["reason"])
+        # the code decides on the script's word, not on the stage's ok
+        res, labels, _c = self.run_wf({"state": [state(subject_ok=False, subject_why=why)]})
+        self.assertEqual((labels, res["outcome"]), (["state"], "not-started"))
+        p = calls[0]["prompt"]
+        self.assertIn("prove_inputs.py subject --claim flat:GEO-3 --ticket T-0010", p)
+        self.assertLess(p.index("prove_inputs.py subject"), p.index("open -> accepted"))
+        self.assertNotIn("subject_ok", calls[0]["schema"]["required"])
+
+    def test_the_subject_check_needs_a_ticket_and_its_absence_is_noted(self):
+        res, _l, calls = self.run_wf(self.COMPLETE, ticket=None)
+        self.assertNotIn("prove_inputs.py subject", calls[0]["prompt"])
+        self.assertFalse(any("subject" in n for n in res["notes"]))
+        res, _l, calls = self.run_wf(self.COMPLETE)
+        self.assertTrue(any("subject was not checked" in n for n in res["notes"]))
+        res, _l, calls = self.run_wf(dict(self.COMPLETE, state=[state(subject_ok=True)]))
+        self.assertFalse(any("subject was not checked" in n for n in res["notes"]))
+
     def test_the_state_schema_does_not_require_attack_exists(self):
         """#124: 22 review-clerk runs failed 'must have required property attack_exists' (ledger
         since 2026-11-14): the property stays, the stage names it, and it is not required."""

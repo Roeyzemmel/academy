@@ -212,6 +212,9 @@ def create_ticket(board, to, title, ask, deliverable, kind="other", priority="no
     probs = ac.validate_ticket(meta)
     if probs:
         raise ac.AcademyError("invalid ticket: " + "; ".join(probs))
+    why = ac.prove_subject_problem(meta, ws)                # #189: never guessed later
+    if why:
+        raise ac.AcademyError("refused: a prove ticket says what it wants proved: " + why)
     text = ac.new_ticket(meta, detail)
     fm, body = ac.read_frontmatter(text)
     body = ac.append_thread(body, ac.format_who(as_instance, who, via), "opened", date)

@@ -648,6 +648,53 @@ class TicketTests(TempDir):
         self.assertEqual(th[2][1], "expert@main/review-chair")
         self.assertIn("\nRun A dispatched", th[2][2])
 
+    # -- #189: what a prove ticket asks to have proved
+    def subject(self, title, refs, ask="", deliverable="d", ns="s1", kind="prove"):
+        return ac.prove_subject({"kind": kind, "title": title, "refs": refs, "ask": ask,
+                                 "deliverable": deliverable}, ns)
+
+    def test_a_new_claim_is_asked_for_by_its_ref(self):
+        inputs = ["s1:GEO-143", "s1:GEO-135", "bib:LMW16", "bib:EMM15"]
+        t = "Register and prove: finitely many families of dark pairs"        # T-2772
+        self.assertEqual(self.subject(t, ["new:s1"] + inputs), {"mode": "new", "ns": "s1"})
+        self.assertEqual(self.subject(t, inputs + ["new:s1"]), {"mode": "new", "ns": "s1"})
+        s = self.subject(t, inputs)
+        self.assertEqual(s["mode"], "ambiguous")
+        self.assertIn("new:s1", s["why"])                    # the message says what to write
+        for refs, word in ((["new:s1", "new:s1"], "one subject"), (["new:flat"], "namespace s1"),
+                           (["new:"], "is not new:<ns>"), (["new:s1:GEO-1"], "is not new:<ns>")):
+            s = self.subject(t, refs)
+            self.assertEqual(s["mode"], "ambiguous", refs)
+            self.assertIn(word, s["why"])
+
+    def test_an_existing_claim_comes_first_and_the_title_settles_several(self):
+        for title, refs in (("Prove s1:GEO-3", ["s1:GEO-3"]), ("Close the gap", ["s1:GEO-3"]),
+                            ("Repair GEO-3 step 2", ["s1:GEO-3", "s1:GEO-9"]),
+                            ("Repair defn:double", ["paper:defn:double", "file:e@t/r/A.md"]),
+                            ("Repair GEO-3 and GEO-9", ["s1:GEO-3", "s1:GEO-9"]),
+                            ("Close the gap", ["GEO-3", "T-0009"])):
+            self.assertEqual(self.subject(title, refs), {"mode": "claim", "claim": refs[0]}, title)
+        # said of claims that exist
+        self.assertEqual(self.subject("Close the gap", ["s1:GEO-3"],
+                                      ask="Use the registered statement; add a new statement line")["mode"], "claim")
+        self.assertEqual(self.subject("Prove s1:GEO-3", ["s1:GEO-3"],
+                                      ask="Split off a new claim if needed")["mode"], "claim")
+
+    def test_a_subject_that_would_be_guessed_is_ambiguous(self):
+        for title, refs, ask in (
+                ("Unmarked-periodic implies marked-periodic", ["s1:GEO-3", "s1:GEO-9"], ""),      # T-1145
+                ("A shorter route for s1:GEO-9", ["s1:GEO-3", "s1:GEO-9"], ""),                   # T-1540
+                ("Repair GEO-33", ["s1:GEO-3", "s1:GEO-9"], ""),                                  # no prefix match
+                ("Write OPEN-28 Note 5 up as a claim", ["s1:OPEN-28"], "Register it and prove it"),   # T-1200
+                ("A corollary", ["s1:GEO-3"], "Register the corollary and prove it"),
+                ("A corollary", ["s1:GEO-3"], "Prove it as a new s1 claim"),
+                ("Prove GEO-3", ["bib:LMW16", "s1:GEO-3"], "")):
+            s = self.subject(title, refs, ask)
+            self.assertEqual(s["mode"], "ambiguous", title)
+            self.assertIn("put it first in refs", s["why"])
+        self.assertEqual(self.subject("Prove it", ["bib:K"])["mode"], "none")
+        self.assertIsNone(self.subject("Register it", [], kind="research"))
+
     def test_validate_catches(self):
         meta, body = ac.read_frontmatter(protocol_example())
         cases = [

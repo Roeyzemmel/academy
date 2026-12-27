@@ -441,6 +441,99 @@ def apply_blocking(old_meta, meta, new, reason="", waiting_on=None, blocked_by=N
     return lines
 
 
+# ---- the subject of a prove ticket (#189) -------------------------------------------------
+#: the ref that says a prove ticket wants a NEW claim registered in namespace <ns>
+NEW_REF = "new:"
+RE_NEW_REF = re.compile(r"^new:([a-z][a-z0-9]*)$")
+_RE_QUALIFIED = re.compile(r"^[a-z][a-z0-9]*:\S+$")
+_RE_BARE_CLAIM = re.compile(r"^(?![TP]-\d+$)[A-Z][A-Z0-9]*-\S+$")
+_NOT_CLAIM_REF = ("bib:", "file:", "http:", "https:", NEW_REF)
+#: words of a ticket that asks for a new claim; they never decide it, they make a ticket
+#: with no ``new:`` ref ambiguous: "register" wherever it stands (T-1200's title named the
+#: claim its new one came from), "new claim" in the title, or elsewhere when the title names
+#: no claim. "Registered" and "new statement" do not count: they are said of claims that exist
+_RE_REGISTER = re.compile(r"(?i)\bregister\b")
+_RE_NEW_CLAIM = re.compile(r"(?i)\bnew\s+(?:[\w-]+\s+){0,2}claims?\b")
+PROVE_SUBJECT_HOW = (
+    "for a NEW claim put new:<ns> in refs (new:%s: it is registered first, and the other refs "
+    "are its inputs); for a claim that exists put it first in refs, name it in the title when "
+    "refs hold more than one, and ask for a claim to register in a ticket of its own")
+
+
+def claim_refs(meta):
+    """The refs that name a claim, in order: the qualified ones (``bib:``, ``file:``, URLs and
+    ``new:`` are none), else the bare ids."""
+    refs = [str(r).strip() for r in (meta.get("refs") or [])]
+    out = [r for r in refs if _RE_QUALIFIED.match(r) and not r.startswith(_NOT_CLAIM_REF)]
+    return out or [r for r in refs if _RE_BARE_CLAIM.match(r)]
+
+
+def _names_ref(text, ref):
+    """Whether ``text`` names ``ref``, with or without its namespace."""
+    bare = ref.split(":", 1)[1] if ":" in ref else ref
+    return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(bare), str(text or "")) is not None
+
+
+def prove_subject(meta, ns=None):
+    """What a ``prove`` ticket asks to have proved, read from its explicit form, never guessed
+    (#189; docs/protocol.md section 3, "Ref forms"): ``{"mode": "new", "ns"}`` (the ref
+    ``new:<ns>``), ``{"mode": "claim", "claim"}`` (the first claim of ``refs``),
+    ``{"mode": "none"}`` (no ref names a claim) or ``{"mode": "ambiguous", "why"}``. ``ns``:
+    the receiver's namespace, when known. None for a ticket of another kind."""
+    if meta.get("kind") != "prove":
+        return None
+
+    def bad(why):
+        return {"mode": "ambiguous", "why": "%s: %s" % (why, PROVE_SUBJECT_HOW % (ns or "s1"))}
+    news = [r for r in (str(x).strip() for x in (meta.get("refs") or []))
+            if r.startswith(NEW_REF)]
+    claims, title = claim_refs(meta), meta.get("title")
+    if news:
+        if len(news) > 1:
+            return bad("refs hold %s, and a prove ticket has one subject (one ticket per new "
+                       "claim)" % ", ".join(news))
+        m = RE_NEW_REF.match(news[0])
+        if not m:
+            return bad("%s is not new:<ns>" % news[0])
+        if ns and m.group(1) != ns:
+            return bad("%s, but this ticket's receiver keeps namespace %s" % (news[0], ns))
+        return {"mode": "new", "ns": m.group(1)}
+    rest = "%s\n%s" % (meta.get("ask") or "", meta.get("deliverable") or "")
+    if _RE_REGISTER.search("%s\n%s" % (title or "", rest)) or _RE_NEW_CLAIM.search(str(title or "")):
+        return bad("the ticket asks to register a claim, and refs hold no new:<ns>")
+    if not claims:
+        return {"mode": "none", "why": bad("refs name no claim")["why"]}
+    first = next((r for r in (str(x).strip() for x in meta["refs"]) if _RE_QUALIFIED.match(r)),
+                 claims[0])
+    if first != claims[0]:      # the inbox takes the first qualified ref as the claim
+        return bad("the first ref is %s, and the claim is %s" % (first, claims[0]))
+    named = [r for r in claims if _names_ref(title, r)]
+    if not named:
+        if len(claims) > 1:
+            return bad("refs name %d claims (%s) and the title none of them"
+                       % (len(claims), ", ".join(claims)))
+        if _RE_NEW_CLAIM.search(rest):
+            return bad("the ask or deliverable speaks of a new claim, the title does not name %s, "
+                       "and refs hold no new:<ns>" % claims[0])
+    elif claims[0] not in named:
+        return bad("the title names %s, and the first claim in refs is %s"
+                   % (", ".join(named), claims[0]))
+    return {"mode": "claim", "claim": claims[0]}
+
+
+def receiver_ns(meta, workspace):
+    """The registry namespace of the ticket's receiver, or None."""
+    inst = ((workspace or {}).get("instances") or {}).get(meta.get("to")) or {}
+    return inst.get("ns") or None
+
+
+def prove_subject_problem(meta, workspace=None):
+    """Why a ``prove`` ticket may not be filed as it stands: its subject is ambiguous or
+    missing (empty string when it is clear, or for another kind)."""
+    s = prove_subject(meta, receiver_ns(meta, workspace))
+    return s["why"] if s and s["mode"] in ("ambiguous", "none") else ""
+
+
 def validate_ticket(meta, body=None, workspace=None):
     """Return a list of problems with a ticket (empty when valid). See docs/protocol.md.
 

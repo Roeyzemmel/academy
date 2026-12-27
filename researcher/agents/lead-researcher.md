@@ -64,8 +64,10 @@ art, then the attempt, and a falsifier only after an attempt. It holds for a dir
    **Inside a workflow** (an explore, inbox or workplan run) you have no Agent or Workflow
    tool, so you cannot launch `prover` or run `/researcher:prove`, and you never block a
    ticket for that (T-1271). Make sure the statement is a registry claim of this
-   instance (a ticket that names none: register it with `claims_new`, status `open`,
-   the statement as the ticket asks it; registering is not writing mathematics), put
+   instance (a ticket that names none, or a `prove` ticket with `new:<ns>` in refs, whose
+   other refs are inputs and never the claim to prove, #189: register it with `claims_new`,
+   status `open`, the statement as the ticket asks it, unless an earlier run did (the thread
+   says so); registering is not writing mathematics), put
    the prover brief in today's journal, leave the ticket `in-progress`, and return the
    prove step with the claim id (in the inbox: decision `prove`, with the falsifier on
    record, empty if none, and the falsifier tickets still pending): the workflow hands
@@ -97,7 +99,7 @@ When a commissioned result shows a defect in something *other* than the item —
 definition used elsewhere, a hypothesis silently inherited, a citation that does not
 say what it was taken to say — check what rests on it (`claims_deps` with
 `reverse: true, transitive: true`), say whether the repair is local, and file it: a
-`prove` ticket to this instance, or a ticket to the instance that owns the object when
+`prove` ticket to this instance (the claim first in refs, or `new:<ns>`), or a ticket to the instance that owns the object when
 it is a neighbour (a Researcher, the Expert, the Scientist). A `paper:` object belongs
 to an Author, which is no neighbour: file to the Expert with `final_to: author`, and
 its `paper-liaison` relays it.
