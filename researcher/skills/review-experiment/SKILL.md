@@ -43,8 +43,10 @@ by the `review_launch_guard` hook. Pass no model override.
 `outcome: unread` means the table could not be read in this home (`reason` says what was
 read): run `reviews.py --home <home> decide <subject>` yourself, then call the workflow again;
 it resumes where the pair stands. `landed-elsewhere` means the hook landed the run in another
-Researcher's home (`reason` names the file): the human decides whether it counts here.
-Nothing is relaunched on either.
+home (another Researcher's, a second checkout), and `unlanded` that its report could not be
+parsed. `reason` names the file; when it is in another home the ticket is blocked on the human
+with that reason and what to do (`ticket_blocked`; false: block it by hand). Move no audit file
+yourself. Nothing is relaunched on any of them.
 
 **By hand**, only when the Workflow tool cannot run: the human sets
 `ACADEMY_ALLOW_MANUAL_REVIEW=1`. Then this seat loops `reviews.py decide` and

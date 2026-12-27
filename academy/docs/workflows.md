@@ -226,7 +226,8 @@ Researcher's home, got `need-A` although run A had landed, and run A was launche
 - **A child that needs its home** puts it into every command as `--home`: `prove.js`,
   `explore.js`, `generalize.js` and `notes.js` refuse to run without one. `review-experiment.js`
   without one asks `reviews.py home` for the home of the instance the ticket is addressed to,
-  and returns `not-started` when that settles nothing. The Expert's and the lab's scripts
+  and returns `not-started` when that settles nothing. A home written with `..` is tidied
+  before it is compared; a relative one is settled by the ticket too, and must be its home. The Expert's and the lab's scripts
   resolve their home from `workspace.json` when none is given (the lab's: from the cwd first);
   `cite.js`, `domain.js`, `referee.js` and `experiment.js` pass on the one they are given.
   `verify.js` is given it and does not use it yet: the Expert's scripts take the workspace's
@@ -234,9 +235,18 @@ Researcher's home, got `need-A` although run A had landed, and run A was launche
 - **The review pass checks what it read.** `decide --json` prints the home it looked in: a
   reading of another home is asked for once more, then the pass stops (`unread`). It never
   relaunches run X on the table's word alone: `reviews.py landed` looks for a new file of
-  that run (its `run_id`) in every Researcher home first. One in the pass's home: the table is
+  that run (its `run_id`) in every Researcher home first: those of `workspace.json`, the
+  unlisted checkouts and worktrees the hook has landed a review in (it notes each under
+  `~/.claude/academy/landed-homes/`), and the cwd's. One in the pass's home: the table is
   read once more, or the pass stops (`unread`). One in another home (the land_review hook takes
-  the session's cwd before the ticket): `landed-elsewhere`, for the human. None: one relaunch.
+  the session's cwd before the ticket): `landed-elsewhere`. A report kept unparsed in another home:
+  `unlanded`. Both block the ticket on the human, with the file and what to do in the reason,
+  so the next inbox run does not launch the run again. None: one relaunch.
+- **A resumed pass looks before it launches**: `decide --json` lists the runs landed outside
+  this home (`elsewhere`); one of this ticket stops the pass with the same block. A run of
+  another ticket is only noted: it is another review of the subject.
+- **A stage that returned nothing decides nothing**: a lost `decide` ends the pass `unread`,
+  and the ticket is delivered only on a decision of the table.
 - **A run that landed twice** changes nothing by itself: the table still reads one A and one B,
   and says which landed runs of the round it leaves out (`uncounted`). The pass goes on, and
   they are named in its notes, in the decision packet and in the ticket's result.
