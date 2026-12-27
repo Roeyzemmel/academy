@@ -11,15 +11,19 @@ Usage:
         Render a deep-dive bundle (from gather_deep_dive.py, plus the explainer's
         prose ``sections``) through academy/templates/deep-dive/<kind>.html
         (default out: <board>/deep-dives/<slug of the subject>.html).
-        Refused (exit 2, nothing written) when a statement has no status or a
-        [[ns:id]] chip names an id the bundle gives no status (check_deep_dive).
+        Refused (exit 2, nothing written) when a statement has no status, a
+        [[ns:id]] chip names an id the bundle gives no status, or a page in the paper
+        form has a forward reference, a figure promised and not drawn, ...
+        (check_deep_dive; the paper form is references/deep-dive-page.md, its code
+        deep_dive_page.py). ``note:`` lines on stderr are for the writer; they refuse nothing.
 
 The pages follow the artifact page contract: no <html>/<head>/<body> of their own
 (the publish skeleton adds them), a <title> first, colour tokens on :root with the
 dark palette under prefers-color-scheme and [data-theme], a body background, a 16px
 gutter and no horizontal page scroll. Mathematics in $...$ / $$...$$ is typeset by
 KaTeX from cdn.jsdelivr.net/npm in MathML output mode, so no KaTeX stylesheet is
-needed (external stylesheets are only allowed from Google Fonts).
+needed. A deep-dive page asks for that stylesheet (KATEX_CSS) and sets its mathematics in
+HTML when it came, since Chromium's MathML draws no blackboard bold and no long overline.
 
 Markdown is rendered by a small stdlib converter (headings, lists, paragraphs,
 quotes, fenced code, simple tables, **bold**, *em*, `code`, links). In prose,
@@ -32,7 +36,9 @@ Bundle format (all keys optional except ``subject``)::
      "subject": "paper:lem:x", "title": "...", "generated": "YYYY-MM-DD",
      "object": {"id", "title", "status", "kind", "statement", "where", ...},
      "statements": [{"id", "title", "status", "statement", "where", "role", "depth"}],
-     "sections": [{"heading": "...", "markdown": "..."}],      # the explainer's prose
+     "sections": [{"heading": "...", "blocks": [...]}],        # the explainer's page
+                 (or the older form {"heading", "markdown"}: prose with no numbering)
+     "title", "lead", "hero", "glossary", "references", "provenance":  # the page's own
      "cards": [{"key", "pinpoint", "path", "text"}],
      "reviews": [{"path", "text"}],
      "reports": [{"packet", "title", "state", "status_proposed", "path", "text"}],
@@ -54,11 +60,14 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
 import academy_common as ac  # noqa: E402
+import deep_dive_page as ddp  # noqa: E402
 
 TEMPLATE_DIR = os.path.join(PLUGIN, "templates", "deep-dive")
 DEEP_DIVE_KINDS = ("concept", "claim", "paper", "experiment", "direction")
 KATEX_VERSION = "0.16.11"
 KATEX_BASE = "https://cdn.jsdelivr.net/npm/katex@%s/dist" % KATEX_VERSION
+#: the stylesheet the published page of 2026-12-26 (#186) loaded, same host and version
+KATEX_CSS = "https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css"
 
 # ----------------------------------------------------------------------------
 # Status vocabulary for badges
@@ -112,11 +121,12 @@ class Ctx(object):
         self.statuses = dict(statuses or {})
         self.anchors = set(anchors or ())
         self.titles = dict(titles or {})
+        self.page = None                    # a deep_dive_page.Page: its [[#key]] references
 
 
 RE_MATH = re.compile(r"\$\$.+?\$\$|(?<![\\$])\$(?!\s)[^$\n]+?(?<![\s\\])\$", re.S)
 RE_CODE = re.compile(r"`([^`\n]+)`")
-RE_CHIP = re.compile(r"\[\[([^\]\s]+)\]\]")
+RE_CHIP = re.compile(r"\[\[([^\]\s#@?][^\]\s]*)\]\]")
 RE_LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
 RE_BOLD = re.compile(r"\*\*(.+?)\*\*")
 RE_EM = re.compile(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])")
@@ -140,6 +150,8 @@ def inline(text, ctx=None):
         return "\x00%d\x00" % (len(stash) - 1)
 
     text = RE_CODE.sub(lambda m: keep('<code>%s</code>' % html.escape(m.group(1))), text)
+    if ctx.page:
+        text = ctx.page.expand(text, keep, lambda t: inline(t, ctx))
     text = RE_CHIP.sub(lambda m: keep(chip(m.group(1), ctx)), text)
     text = RE_MATH.sub(lambda m: keep(html.escape(m.group(0), quote=False)), text)
     text = html.escape(text, quote=False)
@@ -277,6 +289,8 @@ CSS = r"""
   --st-proved: #18202b; --st-modulo: #475669; --st-sketch: #1f56c4;
   --st-conj: #b3261e; --st-supported: #23784a; --st-open: #69727f;
   --st-refuted: #74399a; --st-cited: #255d80; --st-unknown: #9a5b00; --st-other: #5b6676;
+  --fig-1: #c2410c; --fig-2: #1d5fd1; --fig-3: #23784a;
+  --fig-a: #e9ecf3; --fig-b: #c9cfdc; --fig-c: #a9b2c4;
   --sans: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   --serif: "Source Serif 4", "Cambria", Georgia, serif;
   --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
@@ -290,6 +304,8 @@ CSS = r"""
     --st-proved: #e5e9ef; --st-modulo: #b3c0d0; --st-sketch: #8db2ff;
     --st-conj: #ff8f85; --st-supported: #7fd3a1; --st-open: #a3abb7;
     --st-refuted: #cfa6ec; --st-cited: #86b8d6; --st-unknown: #e4b35a; --st-other: #9aa5b4;
+    --fig-1: #ff8f52; --fig-2: #6ea8ff; --fig-3: #7fd3a1;
+    --fig-a: #232c3a; --fig-b: #3a475b; --fig-c: #556379;
   }
 }
 :root[data-theme="dark"] {
@@ -300,6 +316,8 @@ CSS = r"""
   --st-proved: #e5e9ef; --st-modulo: #b3c0d0; --st-sketch: #8db2ff;
   --st-conj: #ff8f85; --st-supported: #7fd3a1; --st-open: #a3abb7;
   --st-refuted: #cfa6ec; --st-cited: #86b8d6; --st-unknown: #e4b35a; --st-other: #9aa5b4;
+  --fig-1: #ff8f52; --fig-2: #6ea8ff; --fig-3: #7fd3a1;
+  --fig-a: #232c3a; --fig-b: #3a475b; --fig-c: #556379;
 }
 * { box-sizing: border-box; }
 .page, .group, .packet, .decisions, .decision, .stmts, .stmt, .subject, .dd-section, .card,
@@ -415,7 +433,26 @@ details.more[open] > summary { margin-bottom: 8px; }
 """
 
 
-def katex_block(macros=None):
+#: with KATEX_CSS in force (probed, not assumed) use KaTeX's HTML; a comma or a full stop
+#: moves into the last box of its formula, so no line begins with it
+KATEX_HTML_JS = (
+    '    var probe = document.createElement("span");\n'
+    '    probe.className = "katex-mathml"; probe.textContent = "x";\n'
+    '    var box = document.createElement("span"); box.className = "katex"; box.appendChild(probe);\n'
+    '    document.body.appendChild(box);\n'
+    '    if (getComputedStyle(probe).position === "absolute") opts.output = "htmlAndMathml";\n'
+    '    document.body.removeChild(box);\n')
+KATEX_JOIN_JS = (
+    '    Array.prototype.forEach.call(el.querySelectorAll(".katex"), function (k) {\n'
+    '      var n = k.parentNode.nextSibling, b = k.querySelectorAll(".base"), m, s;\n'
+    '      m = b.length && n && n.nodeType === 3 && /^[,.;:?!)]+/.exec(n.data);\n'
+    '      if (!m || k.parentNode.className === "katex-display") return;\n'
+    '      s = document.createElement("span"); s.className = "punct"; s.textContent = m[0];\n'
+    '      b[b.length - 1].appendChild(s); n.data = n.data.slice(m[0].length);\n'
+    '    });\n')
+
+
+def katex_block(macros=None, css=False):
     opts = {
         "delimiters": [{"left": "$$", "right": "$$", "display": True},
                        {"left": "$", "right": "$", "display": False},
@@ -425,19 +462,28 @@ def katex_block(macros=None):
         "macros": dict(macros or {}),
     }
     return (
+        ('<link rel="stylesheet" href="%s">\n' % KATEX_CSS if css else "") +
         '<script defer src="%s/katex.min.js"></script>\n'
         '<script defer src="%s/contrib/auto-render.min.js"></script>\n'
         '<script>(function () {\n'
         '  var done = false;\n'
+        '  window.__typeset = function (el) {\n'
+        '    if (!window.renderMathInElement) return;\n'
+        '    var opts = %s;\n'
+        '%s'
+        '    try { renderMathInElement(el, opts); }\n'
+        '    catch (e) { window.__katexError = String(e); }\n'
+        '%s'
+        '  };\n'
         '  function typeset() {\n'
         '    if (done || !window.renderMathInElement) return;\n'
         '    done = true;\n'
-        '    try { renderMathInElement(document.body, %s); }\n'
-        '    catch (e) { window.__katexError = String(e); }\n'
+        '    window.__typeset(document.body);\n'
         '  }\n'
         '  document.addEventListener("DOMContentLoaded", typeset);\n'
         '  window.addEventListener("load", typeset);\n'
-        '})();</script>' % (KATEX_BASE, KATEX_BASE, json.dumps(opts))
+        '})();</script>' % (KATEX_BASE, KATEX_BASE, json.dumps(opts),
+                           KATEX_HTML_JS if css else "", KATEX_JOIN_JS if css else "")
     )
 
 
@@ -449,9 +495,9 @@ PREAMBLE = ('<!doctype html>\n<meta charset="utf-8">\n'
             'viewport-fit=cover">\n')
 
 
-def head(title, macros=None):
-    return "%s<title>%s</title>\n%s\n<style>%s</style>\n%s\n" % (
-        PREAMBLE, html.escape(title), FONTS, CSS, katex_block(macros))
+def head(title, macros=None, css=""):
+    return "%s<title>%s</title>\n%s\n<style>%s%s</style>\n%s\n" % (
+        PREAMBLE, html.escape(title), FONTS, CSS, css, katex_block(macros, bool(css)))
 
 
 def legend_html(open_=False):
@@ -801,6 +847,7 @@ ROLE_HEADINGS = {
     "cites": "Our statements citing it",
     "bears_on_subject": "Statements that bear on it",
     "definition": "Definitions",
+    "named": "Named in the record or in its proof",
 }
 
 
@@ -882,7 +929,7 @@ def deep_dive_blocks(bundle):
         "subject_id": html.escape(subject),
         "kind": html.escape(kind),
         "generated": html.escape(str(bundle.get("generated") or ac.today())),
-        "head": head(title, bundle.get("macros")),
+        "head": head(title, bundle.get("macros"), _read(os.path.join(TEMPLATE_DIR, "page.css"))),
         "legend": legend_html(),
     }
     subj = next((s for s in stmts if s.get("role") == "subject"), obj or None)
@@ -910,6 +957,21 @@ def deep_dive_blocks(bundle):
     blocks["notes"] = ('<div class="prose"><ul>%s</ul></div>' % "".join(
         "<li>%s</li>" % inline(str(n), ctx) for n in notes)) if notes else ""
     blocks["_roles"] = sorted(by_role)
+    if ddp.is_page(bundle):
+        page = ddp.Page(dict(bundle, kind=kind), statuses, titles)
+        pctx = Ctx(statuses, titles=titles)
+        pctx.page = page
+        blocks.update(page.blocks(lambda t: inline(t, pctx), lambda t: markdown(t, pctx, 3)))
+        blocks["script"] = '<div id="tip" role="tooltip" hidden></div>\n<script>%s</script>\n%s' % (
+            _read(os.path.join(TEMPLATE_DIR, "page.js")), blocks["script"])
+        # the paper states the subject itself; its record, verbatim, is provenance
+        blocks["record_subject"], blocks["subject"] = blocks["subject"], ""
+        # a claim's inputs bring the cards of a dozen sources: show those the page cites
+        cards = list(bundle.get("cards") or [])
+        left = [c for c in cards if kind != "paper" and not page.cites(c.get("key"))]
+        blocks["cards"] = _text_block([c for c in cards if c not in left], ctx, "card") + (
+            "<p>Gathered and not cited here: %s.</p>" % html.escape(", ".join(
+                sorted({str(c.get("key")) for c in left}))) if left else "")
     return blocks
 
 
@@ -964,12 +1026,12 @@ def _strings(value):
 def merge_sections(written, gathered_path=None):
     """The bundle to render: the explainer's file ``written`` as it is when it holds the
     whole bundle, else the gathered bundle at ``gathered_path`` with the explainer's
-    ``sections`` (and nothing else of ``written``) laid over it.
+    page (and nothing else of ``written``) laid over it.
 
     The explainer used to write the gathered bundle back with its sections added; a
     bundle of a large statement is over the Read tool's limit (266 KB, 26k tokens: 3
     failures 2026-11-07), and copying it out by hand could change it. It now writes
-    only ``{"sections": [...]}``, and where it cites sources, ``"statements"``: the status
+    only its page (``sections`` and ``deep_dive_page.PAGE_KEYS``), and where it cites sources, ``"statements"``: the status
     of each citation it shows (``{"id": "bib:KEY#Thm2.1", "status": "cited (card verified,
     match)", "title": ...}``), read from the bundle's cards. Those are added only for
     ``bib:`` ids the gathered bundle has no status for: a registry statement's status
@@ -984,6 +1046,9 @@ def merge_sections(written, gathered_path=None):
     if not isinstance(gathered, dict):
         raise ac.AcademyError("%s is not a gathered bundle" % gathered_path)
     out = dict(gathered, sections=written.get("sections") or [])
+    out.update((k, written[k]) for k in ddp.PAGE_KEYS if written.get(k))
+    if written.get("macros"):
+        out["macros"] = dict(gathered.get("macros") or {}, **written["macros"])
     extra = written.get("statements") or []
     if extra:
         have = {str(s.get("id")) for s in (gathered.get("statements") or []) if s.get("status")}
@@ -1027,7 +1092,7 @@ def check_deep_dive(bundle, kind=None):
     if obj and not obj.get("status") and kind != "paper" \
             and str(obj.get("id")) not in statuses:
         probs.append("the subject %s has no status" % (obj.get("id") or "(no id)"))
-    scanned = [bundle.get("sections"), bundle.get("notes"), bundle.get("cards"),
+    scanned = [ddp.without_scripts(bundle.get("sections")), bundle.get("notes"), bundle.get("cards"),
                bundle.get("reviews"), bundle.get("reports"),
                [{k: v for k, v in s.items() if k in ("title", "statement")}
                 for s in stmts + ([obj] if obj else [])]]
@@ -1040,7 +1105,17 @@ def check_deep_dive(bundle, kind=None):
         if not statuses.get(ref):
             probs.append("[[%s]] is shown without a status (add it to the bundle's "
                          "statements with its registry status)" % ref)
+    if ddp.is_page(bundle):
+        probs += ddp.Page(dict(bundle, kind=kind), statuses).problems()
     return probs
+
+
+def deep_dive_notes(bundle):
+    """What the writer should look at again (deep_dive_page.Page.notes); refuses nothing."""
+    if not ddp.is_page(bundle):
+        return []
+    stmts = list(bundle.get("statements") or []) + [bundle.get("object") or {}]
+    return ddp.Page(bundle, {str(s.get("id")): s.get("status") for s in stmts}).notes()
 
 
 def render_deep_dive(bundle, kind=None, template_dir=TEMPLATE_DIR):
@@ -1068,7 +1143,7 @@ def main(argv=None):
     ap.add_argument("--deep-dive", metavar="BUNDLE", help="render a deep-dive bundle JSON")
     ap.add_argument("--bundle", metavar="GATHERED",
                     help="with --deep-dive: the gathered bundle the file's sections "
-                         "belong to, when the file holds only {\"sections\": [...]}")
+                         "belong to, when the file holds only the explainer's page")
     ap.add_argument("--kind", choices=DEEP_DIVE_KINDS)
     ap.add_argument("--templates", default=TEMPLATE_DIR)
     ap.add_argument("--interactive", action="store_true",
@@ -1093,9 +1168,11 @@ def main(argv=None):
             bundle = merge_sections(bundle, a.bundle)
             problems = check_deep_dive(bundle, a.kind)
             if problems:
-                sys.stderr.write("render_packets: refused, the deep-dive would show "
-                                 "statements without a status:\n- %s\n"
-                                 % "\n- ".join(problems))
+                sys.stderr.write("render_packets: refused, the deep-dive page is not fit to "
+                                 "publish:\n- %s\n" % "\n- ".join(problems))
+            for note in deep_dive_notes(bundle):
+                sys.stderr.write("note: %s\n" % note)
+            if problems:
                 return 2
             page = render_deep_dive(bundle, a.kind, a.templates)
             out = a.out

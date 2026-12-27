@@ -1,0 +1,108 @@
+/* The deep-dive page: a paper with figures. Added to the base style by render_packets.py;
+   the colour tokens are the base style's. */
+main.dd { display: block; max-width: 760px; margin-inline: auto; font: 17px/1.62 var(--serif); }
+.dd h1 { font: 600 2.6rem/1.12 var(--sans); margin: 14px 0 12px; }
+.dd h2 { font: 600 1.7rem/1.25 var(--sans); margin: 52px 0 12px; padding-top: 14px;
+         border-top: 1px solid var(--line); }
+.dd h3 { font: 600 1.14rem/1.35 var(--sans); margin: 26px 0 8px; }
+.dd h4, .dd h5 { margin: 16px 0 6px; font-family: var(--sans); }
+.dd p { margin: 0.65em 0; }
+.dd ul, .dd ol { margin: 0.6em 0; padding-left: 1.5em; }
+.dd li { margin: 5px 0; }
+.dd .prose { max-width: none; display: block; }
+.dd .lead { font-size: 1.1rem; }
+.dd main a, .dd .part a { color: inherit; text-decoration-color: var(--muted);
+                          text-underline-offset: 2px; }
+.idea { border-left: 3px solid var(--ink); padding: 2px 0 2px 14px; margin: 16px 0; }
+.idea > b:first-child { display: block; font: 600 0.8rem/1.4 var(--sans); letter-spacing: 0.05em;
+                        text-transform: uppercase; color: var(--muted); }
+.idea p { margin: 0.3em 0; }
+.dd figure { margin: 20px 0; padding: 14px; background: var(--surface); border-radius: 8px;
+             border: 1px solid var(--line); }
+.dd figure > svg { display: block; width: 100%; max-width: 500px; height: auto; margin: 0 auto;
+                   color: var(--ink); font-family: var(--sans); }
+.dd figcaption { font-size: 0.92rem; line-height: 1.5; color: var(--muted); margin-top: 8px; }
+.dd figcaption b { color: var(--ink); font-family: var(--sans); font-size: 0.86rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-top: 10px;
+            font: 0.94rem/1.3 var(--sans); }
+.controls button { font: inherit; min-height: 44px; min-width: 44px; padding: 6px 12px;
+                   color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+                   border-radius: 6px; cursor: pointer; }
+.controls button[aria-pressed="true"] { background: var(--ink); color: var(--bg);
+                                        border-color: var(--ink); }
+.controls button:disabled { opacity: 0.45; cursor: default; }
+.controls button:focus-visible, .controls input:focus-visible, .term:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; }
+.choice, .steps { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.rng { display: flex; align-items: center; gap: 8px; flex: 1 1 220px; }
+.rng input { flex: 1; min-height: 44px; accent-color: var(--ink); }
+.rng output { min-width: 2.2em; font-variant-numeric: tabular-nums; }
+.out { font: 0.94rem/1.5 var(--sans); margin-top: 8px; }
+.out:empty { display: none; }
+.thm { border: 1px solid var(--line); border-radius: 8px; padding: 10px 15px; margin: 18px 0 8px;
+       background: var(--surface); }
+.thm.main { border: 2px solid var(--ink); }
+.thm.quoted { border-style: dashed; border-color: var(--muted); }
+.thm:target, .proof:target { box-shadow: 0 0 0 2px var(--accent); }
+.thm-h { font: 600 0.96rem/1.45 var(--sans); display: flex; flex-wrap: wrap; gap: 4px 10px;
+         align-items: center; }
+.dd a.badge { text-decoration: none; color: var(--st-other); }
+.dd a.badge.st-proved { color: var(--st-proved); } .dd a.badge.st-modulo { color: var(--st-modulo); }
+.dd a.badge.st-sketch { color: var(--st-sketch); } .dd a.badge.st-conj { color: var(--st-conj); }
+.dd a.badge.st-supported { color: var(--st-supported); } .dd a.badge.st-open { color: var(--st-open); }
+.dd a.badge.st-refuted { color: var(--st-refuted); } .dd a.badge.st-cited { color: var(--st-cited); }
+.dd .part .badge { font-family: var(--sans); }
+.uses, .given { font: 0.87rem/1.5 var(--sans); color: var(--muted); }
+.dd .uses { border-top: 1px solid var(--line); margin: 10px 0 0; padding-top: 6px; }
+.given { color: var(--warn); }
+.note { font-size: 0.92rem; color: var(--muted); }
+details.proof { margin: 6px 0 16px; border: 1px solid var(--line); border-radius: 8px;
+                padding: 0 15px; }
+details.proof > summary, #provenance > summary, .record > summary {
+  font: 0.96rem/1.4 var(--sans); min-height: 44px; padding: 11px 0; cursor: pointer; }
+details.proof[open] { padding-bottom: 8px; }
+.qed-line { text-align: right; }
+.rec { border-bottom: 1px dotted var(--muted); }
+.term { border-bottom: 1px dotted var(--muted); cursor: help; }
+#tip { position: absolute; z-index: 10; max-width: 320px; background: var(--surface);
+       color: var(--ink); border: 1px solid var(--ink); border-radius: 6px; padding: 8px 10px;
+       font: 0.9rem/1.45 var(--sans); }
+#tip[hidden] { display: none; }
+.gloss dt { font: 600 1rem/1.4 var(--sans); margin-top: 12px; }
+.gloss dd { margin: 2px 0 0; }
+.refs { list-style: none; } .dd .refs { padding-left: 0; }
+.wide { overflow-x: auto; }
+.katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.katex .punct { font-size: 0.83em; }
+.controls .katex, .uses .katex { font-size: 1.05em; }
+.deps svg { display: block; height: auto; margin: 0 auto; color: var(--ink);
+            font-family: var(--sans); }
+.edge { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+.edge.on { stroke: var(--ink); stroke-width: 2.4; } .edge.off { opacity: 0.25; }
+.node { cursor: pointer; } .node:focus { outline: none; }
+.node rect { fill: var(--bg); stroke: var(--ink); stroke-width: 1.2; }
+.node.quoted rect { stroke-dasharray: 5 3; }
+.node rect.inner { stroke-width: 1; }
+.node.main rect { fill: var(--ink); } .node.main text { fill: var(--bg); }
+.node.direct rect, .node:focus-visible rect { stroke-width: 3; }
+.node.off { opacity: 0.35; }
+.node text { fill: var(--ink); font-size: 11px; text-anchor: middle; }
+.node text.no { font-size: 12.5px; font-weight: 600; }
+.legend-row { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px;
+              font: 0.87rem/1.4 var(--sans); color: var(--muted); }
+.legend-row span { display: inline-flex; align-items: center; gap: 7px; }
+.lg { width: 24px; height: 14px; border: 1.4px solid var(--ink); border-radius: 3px;
+      background: var(--bg); }
+.lg.later { border: 4px double var(--ink); } .lg.quoted { border-style: dashed; }
+.lg.main { background: var(--ink); }
+#provenance { margin-top: 52px; border: 1px solid var(--line); border-radius: 8px;
+              padding: 0 15px; font: 0.92rem/1.55 var(--sans); }
+#provenance[open] { padding-bottom: 15px; }
+#provenance h2 { font-size: 1.1rem; margin: 24px 0 8px; }
+.record { margin-top: 14px; border-top: 1px solid var(--line); }
+.dd .part, .dd figure, .thm, .node { scroll-margin-top: 12px; }
+@media (max-width: 480px) {
+  main.dd { font-size: 16px; }
+  .dd h1 { font-size: 2rem; } .dd h2 { font-size: 1.42rem; }
+  .dd figure { padding: 10px; } .thm { padding: 10px 12px; }
+}

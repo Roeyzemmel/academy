@@ -83,7 +83,8 @@ class PageContract(object):
                 self.assertTrue(attrs["src"].startswith("https://cdn.jsdelivr.net/npm/katex@"),
                                 attrs["src"])
             if tag == "link" and attrs.get("rel") == "stylesheet":
-                self.assertTrue(attrs["href"].startswith("https://fonts.googleapis.com/"))
+                self.assertTrue(attrs["href"].startswith("https://fonts.googleapis.com/")
+                                or attrs["href"] == rp.KATEX_CSS, attrs["href"])
             if tag == "img":
                 self.assertTrue(attrs.get("src", "").startswith("data:"))
         self.assertIn("katex.min.js", page)

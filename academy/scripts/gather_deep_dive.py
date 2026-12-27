@@ -19,7 +19,9 @@ forced with --kind. The bundle (format in render_packets.py) holds the object, i
 dependency closure (depends_on and modulo, transitively, up to --depth), the
 statements that rest on it or bear on it, the library cards and cached source for the
 bib keys involved, proof and experiment reviews, the board's report packets and, for
-an experiment, the result JSON. The explainer adds its prose as ``sections``.
+an experiment, the result JSON. For the page itself it adds each statement's ``proof``
+file, the ``number`` of a paper's statement in its last full build (``numbers_from``), and
+the ``style`` files the page follows. The explainer adds its prose as ``sections``.
 
 Records are read straight from each home's registry directory (``registry.root`` of
 its ``.claude/academy.json``, else ``claims/`` or ``objects/``) with a lenient
@@ -30,6 +32,7 @@ attached. The script writes nothing except --out.
 """
 
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -681,10 +684,87 @@ def gather(subject, workspace, board=None, kind=None, depth=6, use_cli=False, in
                 macros.update(latex_macros(h.path))
     if macros:
         bundle["macros"] = macros
+    _for_the_page(bundle, index, workspace, rec)
     for s in bundle["statements"]:
         if "source" in s and s["source"] not in bundle["sources"]:
             bundle["sources"].append(s["source"])
     return bundle
+
+
+RE_AUX = re.compile(r"\\newlabel\{([^{}@]+)\}\{\{([^{}]*)\}")
+
+
+#: a record named in prose: ``paper:defn:arithmetic``, ``s1:GEO-139``
+RE_NAMED = re.compile(r"\b([a-z][a-z0-9]*):[A-Za-z][A-Za-z0-9:._-]*")
+
+
+def paper_numbers(home):
+    """({label: number}, where they come from) of a paper home's last full build."""
+    path = os.path.join(home or "", ".build", "main.aux")
+    text = _read(path)
+    if not text:
+        return {}, ""
+    day = datetime.date.fromtimestamp(os.path.getmtime(path)).isoformat()
+    return dict(RE_AUX.findall(text)), "main.aux, built %s" % day
+
+
+def style_sources(workspace, home=None):
+    """The style files a page about ``home``'s subject follows, in reading order: the
+    general guide, then the paper's own file (the home's, else that of the Author homes
+    of the same domain: a notebook has none)."""
+    out = [os.path.join(PLUGIN, "references", "writing-style.md")]
+    own = os.path.join(home.path, ".claude", "rules", "style.md") if home and home.path else ""
+    papers = [own] if own and os.path.isfile(own) else [
+        os.path.join(h.path, ".claude", "rules", "style.md") for h in author_homes(workspace)
+        if h.path and (home is None or not home.domains or set(h.domains) & set(home.domains))]
+    return [p.replace("\\", "/") for p in out + papers if os.path.isfile(p)]
+
+
+def _for_the_page(bundle, index, workspace, rec=None):
+    """What the explainer needs to write a paper about the subject, not only its record:
+    each statement's proof file, the inputs the subject's proof declares, the records its
+    text or proof names, the numbers of the paper's statements (so they can be cited),
+    and the style sources."""
+    home = rec["home"] if rec else None
+    if rec and home.path:
+        proof = _read(os.path.join(home.path, str(rec["meta"].get("proof") or ""))) or ""
+        meta, _body = parse_record(proof)
+        have = {s["id"] for s in bundle["statements"]}
+        for d in _as_list(meta.get("dependencies")):
+            did = re.sub(r"#\S+$", "", _qualify(d, rec["ns"]))
+            if did in have or did.startswith("bib:"):
+                continue
+            have.add(did)
+            if index.get(did):
+                bundle["statements"].append(stmt(index[did], "dependency", 1))
+            else:
+                bundle["notes"].append("%s is named in the proof's dependencies but has no "
+                                       "record" % did)
+        spaces = {r["ns"] for r in index.values()}
+        for m in RE_NAMED.finditer(rec["body"] + "\n" + proof):
+            nid = m.group(0).rstrip(".:-")
+            if m.group(1) in spaces and nid in index and nid not in have:
+                have.add(nid)
+                s = stmt(index[nid], "named", 1)
+                if s.get("modulo"):             # not followed: named, with no status here
+                    s["open_inputs"] = s.pop("modulo")
+                bundle["statements"].append(s)
+    numbers = {}
+    for h in author_homes(workspace):
+        numbers[h.ns], said = paper_numbers(h.path)
+        if said:
+            bundle["numbers_from"] = said
+    for s in bundle["statements"]:
+        r = index.get(s["id"])
+        ns, _, label = str(s["id"]).partition(":")
+        if r and r["meta"].get("proof") and r["home"].path:
+            path = os.path.join(r["home"].path, str(r["meta"]["proof"]))
+            if os.path.isfile(path):
+                s["proof"] = path.replace("\\", "/")
+                s["proof_file"] = str(r["meta"]["proof"])           # as the page shows it
+        if (numbers.get(ns) or {}).get(label):
+            s["number"] = numbers[ns][label]
+    bundle["style"] = style_sources(workspace, home)
 
 
 def _scientist(workspace):
