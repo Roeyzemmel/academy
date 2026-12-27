@@ -40,7 +40,9 @@ Commands of the engine itself, for every repo:
                                           proofs/<id>/attempt-<n>.md. Exit 1 on a violation,
                                           2 when the record or attempt is not found.
                                           --json --prove adds `prove`: what the prove
-                                          workflow reads (core/steps_ops.py, #127 3d)
+                                          workflow reads (core/steps_ops.py, #127 3d);
+                                          then an id a step cites but declares nowhere is
+                                          a violation too (exit 1; #188)
     py -m registry requote [--write] [--report FILE]   the R2 requote (fsl-claims only)
     py -m registry stale [--ns NS] [--section S] [--json]
                                           the proved / proved-modulo claims whose statement
@@ -369,9 +371,10 @@ def _steps_cmd(repo, a):
         if a.prove:
             stmt = str(rec.fields.get("statement") or "") if rec is not None else ""
             data["prove"] = steps_ops.prove_view(an, path.read_text(encoding="utf-8"),
-                                                 hyp_texts, stmt)
+                                                 hyp_texts, stmt, subject,
+                                                 set(workspace.namespaces()) or None)
         print(json.dumps(data, indent=2, ensure_ascii=False))
-        return 1 if an.violations else 0
+        return 1 if an.violations or (a.prove and data["prove"]["violations"]) else 0
     print(f"steps: {subject} ({rel}), form: {an.form or '(none)'}, {len(an.steps)} steps")
     hs = steps.hashes(an) if a.hashes else {}
     for s in an.steps:

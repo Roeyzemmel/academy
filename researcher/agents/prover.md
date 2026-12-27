@@ -59,7 +59,8 @@ under `.git`.
   and registry status, or its citation `bib:<key>#<pinpoint>`, and **state the same items
   as the frontmatter's `dependencies:` list** (the dependencies are part of the proof: a
   complete attempt without the list, or with an input left out of it, is not complete and
-  goes to no review; add the key, `dependencies: []` only for a proof that uses no input;
+  goes to no review; what an input itself rests on is no input of this proof, and the
+  section says so when it names it; add the key, `dependencies: []` only for a proof that uses no input;
   asked to fix it, fix that frontmatter of the same file and nothing else). When the brief lists **related statements** (the registry's, found
   by the clerk), cite each one that does the work as an input and never reprove a proved
   statement; under *Related statements* say for each listed one "used as input" or why not.
@@ -83,7 +84,8 @@ under `.git`.
   a `DEPTH: <why>` line, never a fourth. One level-1 `PROVE C<n>` step per item of a
   structured statement. `BY` cites what the step uses (H's, earlier steps in scope, ids,
   `bib:` pinpoints, `standard:`); `DEF` only definitions merely unfolded. `dependencies:`
-  is then exactly the `BY` lines' ids and pinpoints. A step you cannot prove has the body
+  is then exactly the `BY` lines' ids and pinpoints, and an id a step's words cite is in a
+  `BY` or a `DEF` (one declared nowhere makes the attempt incomplete). A step you cannot prove has the body
   `GAP.` and its entry under *Gaps* names it (`- [fix-unclear] <1>4: ...`). Never cite a
   step of another attempt: a step another proof needs, or one more general than its proof
   (writing-style rule 3), is promoted to a claim object and cited as `BY ns:<new id>`:

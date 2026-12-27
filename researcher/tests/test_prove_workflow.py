@@ -1287,6 +1287,88 @@ class StepFormTests(unittest.TestCase):
             self.assertEqual(res["outcome"], "attempt-incomplete", sv)
             self.assertTrue(any("the step parse of" in n for n in res["notes"]), sv)
 
+    # -- #188: in the step form the BY lines, DEF and dependencies: declare, the Inputs prose never
+    DEPS = ["paper:defn:double-table", "s1:GEO-136", "s1:GEO-139"]
+    #: s1:GEO-140, attempt-3 (T-2766): named under "The chain below", what the inputs rest on
+    CHAIN = ["s1:GEO-135", "paper:lem:illumination-open", "bib:LMW16#Theorem11", "paper:thm:periodicity-invariance"]
+
+    def dep_violation(self, id_="s1:GEO-9", step="<1>2"):
+        return {"step": step, "line": 31, "message": "%s is cited in the step but declared nowhere" % id_, "kind": "dependencies"}
+
+    def test_ids_named_only_in_the_inputs_section_are_no_undeclared_dependencies(self):
+        """T-2766: complete, the declared list equal to the BY ids, 0 violations; it ended
+        partial with no verify ticket because the Inputs prose named the inputs' own inputs."""
+        o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS + self.CHAIN)
+        sv = dict(STEPS_CLEAN, inputs=self.DEPS, dependencies=self.DEPS)
+        res, labels, calls = self.run_wf(self.plan(o, sv))
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertNotIn("fix dependencies", labels)
+        self.assertNotIn("dependency_gaps", res)
+        self.assertEqual(res["dependencies"], self.DEPS)
+        filed = next(c for c in calls if c["label"] == "file verify")["prompt"]
+        self.assertNotIn("s1:GEO-135", filed)                              # no dependency: not in the ask or the refs
+        self.assertTrue(any("s1:GEO-135" in n and "Inputs" in n for n in res["notes"]), res["notes"])
+
+    def test_an_id_a_step_cites_undeclared_gets_the_fix_round_and_is_caught(self):
+        o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS)       # the Inputs section does not name it
+        bad = dict(STEPS_CLEAN, exit_code=1, inputs=self.DEPS, dependencies=self.DEPS, violations=[self.dep_violation()])
+        good = dict(STEPS_CLEAN, inputs=self.DEPS + ["s1:GEO-9"], dependencies=self.DEPS + ["s1:GEO-9"])
+        o2 = dict(o, dependencies=self.DEPS + ["s1:GEO-9"])
+        fix = {"fix dependencies": ["fixed"], "outcome (after fix)": [o2]}
+        res, labels, calls = self.run_wf(self.plan(o, bad, **dict(fix, **{"steps (after fix)": [good]})))
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertEqual(labels[labels.index("outcome"):labels.index("file verify")],
+                         ["outcome", "steps", "fix dependencies", "outcome (after fix)", "steps (after fix)"])
+        f = calls[labels.index("fix dependencies")]["prompt"]
+        for x in ("<1>2: s1:GEO-9 is cited in the step but declared nowhere", "BY", "DEF", "same attempt file"):
+            self.assertIn(x, f)
+        self.assertEqual(res["dependencies"], self.DEPS + ["s1:GEO-9"])
+        # still there after the one round: incomplete, nothing filed for review, no falsifier
+        res, labels, calls = self.run_wf(self.plan(o, bad, **dict(fix, **{"steps (after fix)": [bad]})))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertEqual(labels.count("fix dependencies"), 1)
+        self.assertNotIn("file verify", labels)
+        self.assertNotIn("file falsifier", labels)
+        self.assertIn("s1:GEO-9 is cited in the step but declared nowhere", calls[-1]["prompt"])
+        self.assertIn("s1:GEO-9", res["dependency_gaps"][0])
+
+    def test_a_dropped_violation_or_kind_never_passes(self):
+        o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS)
+        v = self.dep_violation()
+        del v["kind"]
+        for sv in (dict(STEPS_CLEAN, exit_code=1),                           # the clerk dropped the violation
+                   dict(STEPS_CLEAN, exit_code=1, violations=[v])):          # or its kind
+            res, labels, _c = self.run_wf(self.plan(o, sv))
+            self.assertEqual(res["outcome"], "attempt-incomplete")
+            self.assertNotIn("file verify", labels)
+
+    def test_no_fix_round_when_the_step_tree_is_broken_too(self):
+        o = self.stepped(dependencies=self.DEPS)
+        sv = dict(STEPS_CLEAN, exit_code=1, violations=[self.dep_violation(), {"step": "<1>3", "line": 4, "message": "BY <1>9: no such step"}])
+        res, labels, calls = self.run_wf(self.plan(o, sv))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertNotIn("fix dependencies", labels)
+        self.assertIn("no such step", calls[-1]["prompt"])
+        self.assertIn("s1:GEO-9", calls[-1]["prompt"])
+
+    def test_a_stepped_attempt_without_a_dependencies_key_gets_the_fix_round(self):
+        o = self.stepped(dependencies_declared=False)
+        sv = dict(STEPS_CLEAN, exit_code=1, inputs=["s1:GEO-136"], violations=[
+            {"step": "", "line": 1, "message": "the frontmatter declares no `dependencies:`", "kind": "dependencies"}])
+        o2 = self.stepped(dependencies=["s1:GEO-136"])
+        res, labels, calls = self.run_wf(self.plan(o, sv, **{"fix dependencies": ["fixed"], "outcome (after fix)": [o2],
+                                                            "steps (after fix)": [STEPS_CLEAN]}))
+        self.assertEqual(res["outcome"], "verify-filed")
+        self.assertIn("s1:GEO-136", calls[labels.index("fix dependencies")]["prompt"])
+
+    def test_a_prose_attempt_is_still_checked_against_its_inputs_section(self):
+        o = done(dependencies=self.DEPS, inputs_listed=self.DEPS + ["s1:GEO-9"])
+        res, labels, _c = self.run_wf(self.plan(o, **{"fix dependencies": ["fixed"], "outcome (after fix)": [o]}))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertIn("s1:GEO-9", res["dependency_gaps"][0])
+        # and the clerk is told that what an input itself rests on is no input of the proof
+        self.assertIn("rests on", json.dumps(_c[labels.index("outcome")]["schema"]["properties"]["inputs_not_used"]))
+
     def gap_step(self, cls, step="<1>4"):
         return {"step": step, "class": cls, "text": "no bound on the height", "rests_on": [], "gap": True,
                 "conjecture": "%s: under the statement's hypotheses (H1), given <1>3: v is a cylinder, v is bounded." % step}

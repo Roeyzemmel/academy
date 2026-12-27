@@ -191,7 +191,7 @@ const OUTCOME = { type: 'object', properties: {
   dependencies_declared: { type: 'boolean', description: 'the frontmatter has a dependencies: key (the code decides whether an empty list declares them)' },
   dependencies: { type: 'array', items: { type: 'string' }, description: 'the frontmatter\'s dependencies: items, verbatim, in order' },
   inputs_listed: { type: 'array', items: { type: 'string' }, description: 'the registry ids and bib:<key>#<pinpoint> citations named in its "## Inputs and their status" section, verbatim' },
-  inputs_not_used: { type: 'array', items: { type: 'string' }, description: 'those of inputs_listed that the section marks as not used by the proof, verbatim (else empty)' },
+  inputs_not_used: { type: 'array', items: { type: 'string' }, description: 'those of inputs_listed that the section marks as not used by the proof, or names only as what a listed input itself rests on (the chain below it), or as related, verbatim (else empty)' },
   // #127 phase 3d: when the step parse is read (never required: a missing one reads false)
   form: { type: 'string', description: 'the frontmatter\'s form: field verbatim (steps), else empty' },
   step_lines: { type: 'boolean', description: '## Proof has a line opening with a step number in bold (**<1>1.**)' },
@@ -249,7 +249,8 @@ const FILED_MANY = { type: 'object', properties: { filed: { type: 'array', items
   id: { type: 'string', description: 'the input the ticket is for' }, ticket: { type: 'string' }, refusal: { type: 'string' } }, required: ['id', 'ticket'] } } }, required: ['filed'] }
 // #127 phase 3d: the step parse of a stepped attempt, as `registry.py steps --json --prove` prints
 // it (its "prove" object and the exit code: the script decides, the code checks). Nothing required.
-const STEP_FINDING = { type: 'object', properties: { step: { type: 'string' }, line: { type: 'number' }, message: { type: 'string' } } }
+const STEP_FINDING = { type: 'object', properties: { step: { type: 'string' }, line: { type: 'number' }, message: { type: 'string' },
+  kind: { type: 'string', description: 'verbatim: dependencies, or empty' } } }
 const STEP_GAP = { type: 'object', properties: { step: { type: 'string' }, class: { type: 'string' }, text: { type: 'string' },
   rests_on: { type: 'array', items: { type: 'string' } }, gap: { type: 'boolean' }, conjecture: { type: 'string' } } }
 const STEPS = { type: 'object', properties: {
@@ -257,7 +258,8 @@ const STEPS = { type: 'object', properties: {
   exit_code: { type: 'number', description: 'its exit code: 0 clean, 1 a violation, 2 not found' },
   form: { type: 'string' }, stepped: { type: 'boolean' }, composite: { type: 'boolean' },
   violations: { type: 'array', items: STEP_FINDING }, gap_steps: { type: 'array', items: { type: 'string' } },
-  gaps: { type: 'array', items: STEP_GAP } },
+  gaps: { type: 'array', items: STEP_GAP },
+  inputs: { type: 'array', items: { type: 'string' } }, dependencies: { type: 'array', items: { type: 'string' } } },
   required: [] }
 const TICKETS = { type: 'object', properties: { tickets: { type: 'array', items: { type: 'object', properties: {
   id: { type: 'string' }, found: { type: 'boolean' }, to: { type: 'string' }, kind: { type: 'string' }, refs: { type: 'array', items: { type: 'string' } } },
@@ -635,7 +637,7 @@ const readOutcome = label => launch(STAGE('attempt-outcome', [`Read ${p.path}: r
   'fix-unclear = no route to close it is known; needs-assumption = closing it needs a hypothesis the statement does not carry now (a new assumption in the statement itself; resting on a registered statement is not one); ' +
   'not-a-gap = the item says there is no gap ("None", "none in the argument from its stated inputs"); rests_on = the registry ids the item says the proof rests on. ' +
   'whether the frontmatter has a dependencies: key and its items verbatim, the registry ids and bib:<key>#<pinpoint> citations its "## Inputs and their status" section names, ' +
-  'and which of those the section marks as not used by the proof; for each gap item the step it names (step: "- [fix-unclear] <1>4: ..." names <1>4; else empty), ' +
+  'and which of those the section marks as not used by the proof or names only as what one of the inputs itself rests on (inputs_not_used); for each gap item the step it names (step: "- [fix-unclear] <1>4: ..." names <1>4; else empty), ' +
   'the frontmatter\'s form: field (form), whether ## Proof has a line opening with a bold step number such as **<1>1.** (step_lines), ' +
   'and whether ## Proof has two or more lines opening with a bold run-in label **Step n or **Case n (run_in_labels). Write nothing.']),
   { label, phase: 'File', agentType: CLERK, schema: OUTCOME, effort: 'low' })
@@ -643,9 +645,21 @@ const readOutcome = label => launch(STAGE('attempt-outcome', [`Read ${p.path}: r
 // names as used (one ref matches another written with or without its namespace). An empty
 // list declares them only when that section names no input the proof uses (review of fd04646:
 // an empty list next to used inputs is a list left unwritten).
+// #188: that is the check of a prose attempt. In the step form the BY lines, the DEF entries and
+// the dependencies: line declare the dependencies, and the step parse compares them (its
+// violations of kind dependencies, an id a step cites and declares nowhere among them); an id
+// only the Inputs prose names (what an input itself rests on: s1:GEO-140, T-2766) is noted, no gap.
 const clean = xs => [...new Set((xs || []).map(x => String(x || '').trim()).filter(Boolean))]
 const sameRef = (a, b) => a === b || a.endsWith(':' + b) || b.endsWith(':' + a)
-const depCheck = o => {
+const violText = v => `${v.step ? v.step + ': ' : ''}${v.message || 'a violation'}${v.line ? ' (line ' + v.line + ')' : ''}`
+const isDepViolation = v => !!v && String(v.kind || '').trim() === 'dependencies'
+const depCheck = (o, sp) => {
+  if (sp.stepped) {
+    // an unread parse is a gap of its own (readSteps): nothing is compared here
+    const v = sp.sv || {}
+    const deps = clean(Array.isArray(v.dependencies) ? v.dependencies : o.dependencies)
+    return { deps, used: clean(v.inputs), gaps: (v.violations || []).filter(isDepViolation).map(violText) }
+  }
   const deps = clean(o.dependencies)
   const notUsed = clean(o.inputs_not_used)
   const used = clean(o.inputs_listed).filter(x => !notUsed.some(n => sameRef(n, x)))
@@ -703,45 +717,23 @@ if (untouched(o)) {
   return Object.assign(out, { outcome: 'lost', reason: `the prover left ${p.path} as the template (nothing written): nothing further filed, the ticket left as it was` +
     `${recordCheck ? ' and the repaired record not re-checked' : ''}; relaunch the attempt` })
 }
-const completeNoGaps = x => x.outcome === 'complete' && !classify(x, depCheck(x).deps).blocking.length
-let dc = depCheck(o)
-let fixed = false
-// review of fd04646, finding 3: a complete attempt whose only defect is its dependencies list
-// gets one fix round: the prover fixes the frontmatter of the same file, the clerk reads it again.
-// #126: a fix-known gap resting on an input the Inputs section lists counts as the dependency it
-// will be once declared (review of c4cde59, finding 4)
-const preFix = x => { const d = depCheck(x); return x.outcome === 'complete' && !classify(x, clean(d.deps.concat(d.used))).blocking.length }
-if (preFix(o) && dc.gaps.length) {
-  fixed = true
-  const fx = await launchMax(`Your attempt ${p.path} on ${A.claim} is complete, but its frontmatter's dependencies are not declared: ${dc.gaps.join('; ')}. ` +
-    'Fix the frontmatter of that same attempt file, nothing else: its dependencies: key lists every registry id and bib:<key>#<pinpoint> the proof uses ' +
-    `(the inputs its "## Inputs and their status" section names as used${dc.used.length ? ': ' + dc.used.join(', ') : ''}; dependencies: [] only when the proof uses no input). ` +
-    'Write no new attempt, change no other line, set no status, file nothing.',
-    { label: 'fix dependencies', phase: 'File', agentType: PROVER }, MODEL_STAGE)
-  const o2 = fx === null ? null : await readOutcome('outcome (after fix)')
-  if (o2 && o2.exists) { o = o2; dc = depCheck(o) }
-  out.notes.push(fx === null ? 'the dependencies fix round returned nothing: the attempt stays undeclared'
-    : !o2 || !o2.exists ? 'the attempt could not be read again after the dependencies fix round'
-    : dc.gaps.length ? `one fix round left the dependencies undeclared: ${dc.gaps.join('; ')}`
-    : 'one fix round declared the dependencies')
-}
-const deps = dc.deps
-const depGaps = dc.gaps
 // ---- #127 phase 3d: a stepped attempt's outcome is read from the step parse --------------------
 // When the attempt declares form: steps or writes steps (or a prose attempt may owe the form: a
 // repair after an unpinned GAP, run-in Step/Case labels), one clerk stage runs registry.py steps
 // --json --prove and returns its "prove" object; the code checks it against the exit code. Its
 // violations are fix-known gaps (the attempt is incomplete), its GAP steps are the gaps with their
 // step and class (replacing the clerk's reading of those items), and the step form owed under D4 (b)
-// but not written is a fix-known gap. complete stands only on a clean parse.
-const stepGaps = []
-const stepped0 = String(o.form || '').trim() === 'steps' || o.step_lines === true
-let sv = null
-if (stepped0 || o.run_in_labels === true || d4Repair) {
+// but not written is a fix-known gap. complete stands only on a clean parse. The violations about
+// what the attempt declares are its dependency gaps (depCheck, #188), which get the one fix round.
+const readSteps = async (x, label) => {
+  const stepped0 = String(x.form || '').trim() === 'steps' || x.step_lines === true
+  if (!(stepped0 || x.run_in_labels === true || d4Repair)) return { stepped: false, sv: null, gaps: [] }
+  const gaps = []
+  let sv = null
   const cmd = `py ${AR}/academy/scripts/registry.py steps ${A.claim} --attempt ${p.path} --json --prove`
   const r = await launch(STAGE('steps', [`Run \`${cmd}\` once, from the home (python3 where there is no py), and return its exit code (exit_code) and, from the JSON it prints, ` +
-    'the fields of its "prove" object verbatim (form, stepped, composite, violations, gap_steps, gaps); ran true when it printed JSON. Fix nothing, write nothing.']),
-    { label: 'steps', phase: 'File', agentType: CLERK, schema: STEPS, effort: 'low' })
+    'the fields of its "prove" object verbatim (form, stepped, composite, violations each with its kind, gap_steps, gaps, inputs, dependencies); ran true when it printed JSON. Fix nothing, write nothing.']),
+    { label, phase: 'File', agentType: CLERK, schema: STEPS, effort: 'low' })
   const code = r && typeof r.exit_code === 'number' ? r.exit_code : null
   const viol = r && Array.isArray(r.violations) ? r.violations : []
   const why = !r ? 'the steps stage returned nothing' : !r.ran ? 'the command printed no JSON'
@@ -750,34 +742,76 @@ if (stepped0 || o.run_in_labels === true || d4Repair) {
     : (code === 1) !== (viol.length > 0) ? `exit ${code} with ${viol.length} violation(s) reported (the code does not match the parse)` : ''
   if (why) {
     out.notes.push(`the step parse of ${p.path} was not read: ${why}` + (stepped0 ? ': the attempt is not complete until it is' : ''))
-    if (stepped0) stepGaps.push({ text: `the step parse could not be read (${why}): run \`${cmd}\` and fix what it reports`, class: 'fix-known', tagged: true })
+    if (stepped0) gaps.push({ text: `the step parse could not be read (${why}): run \`${cmd}\` and fix what it reports`, class: 'fix-known', tagged: true })
   } else {
     sv = r
     for (const v of viol) {
-      stepGaps.push({ text: `the step form: ${v.step ? v.step + ': ' : ''}${v.message || 'a violation'}${v.line ? ' (line ' + v.line + ')' : ''}`,
-        class: 'fix-known', tagged: true, step: v.step || '' })
+      if (sv.stepped && isDepViolation(v)) continue     // depCheck's
+      gaps.push({ text: `the step form: ${violText(v || {})}`, class: 'fix-known', tagged: true, step: (v && v.step) || '' })
     }
     for (const g of r.gaps || []) {
       if (!g || !g.step) continue
-      stepGaps.push({ text: `${g.step}: ${g.text || ''}`.trim(), class: String(g.class || '').trim(), tagged: true,
+      gaps.push({ text: `${g.step}: ${g.text || ''}`.trim(), class: String(g.class || '').trim(), tagged: true,
         rests_on: g.rests_on || [], step: g.step, conjecture: g.gap ? g.conjecture || '' : '' })
     }
     // a GAP step the parse found with no Gaps entry is a violation, already above
   }
-  const steppedNow = sv ? !!sv.stepped : stepped0
+  const stepped = sv ? !!sv.stepped : stepped0
   const owed = d4Repair ? 'a repair after a GAP whose blocking named no step' : sv && sv.composite ? 'a composite proof kept together (run-in Step/Case labels)' : ''
-  if (owed && !steppedNow) {
-    stepGaps.push({ text: `the step form is required (D4): ${owed} is written in the step form (form: steps), and ${p.path} is prose`, class: 'fix-known', tagged: true })
+  if (owed && !stepped) {
+    gaps.push({ text: `the step form is required (D4): ${owed} is written in the step form (form: steps), and ${p.path} is prose`, class: 'fix-known', tagged: true })
     out.notes.push(`D4 (b): ${owed}, and the attempt came back in prose: not complete`)
   }
-  Object.assign(out.steps, { stepped: steppedNow, parsed: !!sv, composite: sv ? !!sv.composite : null,
+  Object.assign(out.steps, { stepped, parsed: !!sv, composite: sv ? !!sv.composite : null,
     violations: sv ? (sv.violations || []).length : null, gap_steps: sv ? sv.gap_steps || [] : [], d4_required: !!owed })
+  return { stepped, sv, gaps }
 }
-if (stepGaps.length) {
-  // the parse's items replace the clerk's items naming the same step; the others stay
-  const named = new Set(stepGaps.map(g => g.step).filter(Boolean))
-  const stepOf = g => { const x = typeof g === 'string' ? { text: g } : (g || {}); return String(x.step || '').trim() || ((/^\s*(?:\[[^\]]*\]\s*)?(<\d+>\d+(?:\.<\d+>\d+)*)\s*[:.]/.exec(String(x.text || '')) || [])[1] || '') }
-  o = Object.assign({}, o, { gaps: (o.gaps || []).filter(g => !named.has(stepOf(g))).concat(stepGaps) })
+// the parse's items replace the clerk's items naming the same step; the others stay
+const stepOf = g => { const x = typeof g === 'string' ? { text: g } : (g || {}); return String(x.step || '').trim() || ((/^\s*(?:\[[^\]]*\]\s*)?(<\d+>\d+(?:\.<\d+>\d+)*)\s*[:.]/.exec(String(x.text || '')) || [])[1] || '') }
+const withSteps = (x, sp) => {
+  if (!sp.gaps.length) return x
+  const named = new Set(sp.gaps.map(g => g.step).filter(Boolean))
+  return Object.assign({}, x, { gaps: (x.gaps || []).filter(g => !named.has(stepOf(g))).concat(sp.gaps) })
+}
+let sp = await readSteps(o, 'steps')
+o = withSteps(o, sp)
+let dc = depCheck(o, sp)
+let fixed = false
+// review of fd04646, finding 3: a complete attempt whose only defect is its dependencies list
+// gets one fix round: the prover fixes the frontmatter of the same file, the clerk reads it again.
+// #126: a fix-known gap resting on an input the attempt uses (its Inputs section, or in the step
+// form its BY lines) counts as the dependency it will be once declared (review of c4cde59, finding 4)
+const preFix = x => x.outcome === 'complete' && !classify(x, clean(dc.deps.concat(dc.used))).blocking.length
+if (preFix(o) && dc.gaps.length) {
+  fixed = true
+  const uses = dc.used.length ? ': ' + dc.used.join(', ') : ''
+  const fx = await launchMax(`Your attempt ${p.path} on ${A.claim} is complete, but its dependencies are not declared as they must be: ${dc.gaps.join('; ')}. ` +
+    (sp.stepped
+      ? 'Fix the declarations of that same attempt file, nothing else: the step that uses an input names it in its BY, a definition only unfolded in its DEF, and the frontmatter\'s dependencies: key ' +
+        `lists exactly the registry ids and bib:<key>#<pinpoint> of the BY lines (now${uses || ' none'}). An id a step names without using it is taken out of its words. ` +
+        'What an input itself rests on is no dependency of this proof. '
+      : 'Fix the frontmatter of that same attempt file, nothing else: its dependencies: key lists every registry id and bib:<key>#<pinpoint> the proof uses ' +
+        `(the inputs its "## Inputs and their status" section names as used${uses}; dependencies: [] only when the proof uses no input). `) +
+    'Write no new attempt, change no other line, set no status, file nothing.',
+    { label: 'fix dependencies', phase: 'File', agentType: PROVER }, MODEL_STAGE)
+  const o2 = fx === null ? null : await readOutcome('outcome (after fix)')
+  if (o2 && o2.exists) {
+    // the step form is parsed again; in prose only the frontmatter changed
+    if (sp.stepped) sp = await readSteps(o2, 'steps (after fix)')
+    o = withSteps(o2, sp)
+    dc = depCheck(o, sp)
+  }
+  out.notes.push(fx === null ? 'the dependencies fix round returned nothing: the attempt stays undeclared'
+    : !o2 || !o2.exists ? 'the attempt could not be read again after the dependencies fix round'
+    : dc.gaps.length ? `one fix round left the dependencies undeclared: ${dc.gaps.join('; ')}`
+    : 'one fix round declared the dependencies')
+}
+const deps = dc.deps
+const depGaps = dc.gaps
+const completeNoGaps = x => x.outcome === 'complete' && !classify(x, deps).blocking.length
+if (sp.stepped && sp.sv) {
+  const only = clean(o.inputs_listed).filter(x => !clean(o.inputs_not_used).concat(deps, dc.used).some(d => sameRef(d, x)))
+  if (only.length) out.notes.push(`named only in the attempt's Inputs section, declared by no BY, DEF or dependencies: no input of the proof (#188): ${only.join(', ')}`)
 }
 const gc = classify(o, deps)
 const gapText = g => (g.class ? `[${g.class}] ` : '') + g.text
@@ -1002,7 +1036,7 @@ if (forVerify) {
 if (!completeNoGaps(o) || depGaps.length) {
   out.outcome = 'attempt-incomplete'
   if (depGaps.length) out.dependency_gaps = depGaps
-  const gl = gc.blocking.map(gapText).concat(o.outcome === 'complete' ? depGaps : [])
+  const gl = gc.blocking.map(gapText).concat(o.outcome === 'complete' || sp.stepped ? depGaps : [])
   if (!gl.length && out.inputs_to_settle) gl.push(`none but the unreviewed inputs ${out.inputs_to_settle.join(', ')}`)
   const fid = await fileFalsifier()
   const rec = recordCheck ? await recheckRecord() : { clause: '' }

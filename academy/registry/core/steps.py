@@ -166,6 +166,7 @@ class Finding:
     line: int
     step: str            # the step's full name, or ""
     message: str
+    kind: str = ""       # "dependencies": the declared list against what the steps cite
 
     def as_dict(self):
         return {"level": self.level, "line": self.line, "step": self.step,
@@ -531,6 +532,7 @@ def analyse(text, path="<attempt>", hyps=None, items=None, assess=None):
 def _check(a, assess):
     V = lambda st, line, msg: a.findings.append(Finding("V", line, st, msg))  # noqa: E731
     W = lambda st, line, msg: a.findings.append(Finding("W", line, st, msg))  # noqa: E731
+    D = lambda msg: a.findings.append(Finding("V", a.deps_line, "", msg, "dependencies"))  # noqa: E731
     by_name = a.by_name()
     top = [s for s in a.steps if s.parent is None]
     # -- items
@@ -632,8 +634,8 @@ def _check(a, assess):
             W("", a.steps[0].line, "hypothesis %s is cited by no step (unused?)" % h)
     # -- dependencies
     if not a.deps_declared:
-        V("", a.deps_line, "the frontmatter declares no `dependencies:` (the union of the BY lines' "
-                 "registry ids and bib pinpoints)")
+        D("the frontmatter declares no `dependencies:` (the union of the BY lines' "
+          "registry ids and bib pinpoints)")
     else:
         declared = {}
         for d in a.dependencies:
@@ -641,11 +643,11 @@ def _check(a, assess):
         defs = {_dep_key(d) for s in a.steps for d in s.defs}
         for k in by_deps:
             if k not in declared:
-                V("", a.deps_line, "dependencies: %s is cited in BY (%s) but not declared"
+                D("dependencies: %s is cited in BY (%s) but not declared"
                   % (k, ", ".join(by_deps[k])))
         for k, d in declared.items():
             if k not in by_deps:
-                V("", a.deps_line, "dependencies: %s is cited in no BY line%s" % (d, (
+                D("dependencies: %s is cited in no BY line%s" % (d, (
                     " (only in DEF: a definition only unfolded is no dependency, #103)"
                     if k in defs else "")))
     # -- gaps
