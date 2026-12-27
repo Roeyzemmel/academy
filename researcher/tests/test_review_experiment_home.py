@@ -306,6 +306,12 @@ class PassHomeTests(HomeCase):
         res, labels, calls = self.run_wf(hook_cwd=second, board=False)
         self.assertEqual(labels, ["prepare", "run A", "decide", "landed A", "block"], res["notes"])
         self.assert_blocked(res, calls, self.KEPT + "/ew-check/")
+        # the next pass stops on it too, before a launch, and names the file to move or delete
+        kept = self.KEPT + "/ew-check/" + os.listdir(self.KEPT + "/ew-check")[0]
+        res, labels, calls = self.run_wf()
+        self.assertEqual((res["outcome"], labels), ("landed-elsewhere", ["prepare", "block"]))
+        self.assertIn("landed at " + kept, res["reason"])
+        self.assertIn("delete " + kept, res["reason"])
 
     def test_a_pass_in_an_unlisted_checkout_launches_nothing(self):
         """#193 point 6: with a ticket its runs would land in the listed home."""

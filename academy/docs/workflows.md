@@ -248,7 +248,7 @@ Researcher's home, got `need-A` although run A had landed, and run A was launche
   not answer for it, does the session's cwd choose; the second case is said in the record
   (`home_note`) and the hook's message, and is how a run still lands in another home. #193: the
   ticket is the brief's, else the record's; a home that cannot be written gives way to the cwd's,
-  then to the kept folder (`academy-kept-reviews` in the system's temp folder), where a run
+  then to the workspace's kept folder (under `academy-kept-reviews` in the system's temp folder), where a run
   landed in an unlisted checkout is copied too; `reviews.py landed` and `decide` look there. A
   pass with a ticket whose `home` is an unlisted checkout does not start (`listed_home`).
 - **A resumed pass looks before it launches**: `decide --json` lists the runs landed outside

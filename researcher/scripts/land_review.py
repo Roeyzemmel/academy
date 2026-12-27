@@ -221,7 +221,7 @@ def store(event, home, cfg, instance, note, ws, sub, stem, meta, report):
     """``(path, why)``: write the review into ``home``, else the home of the session's cwd, else
     the kept folder; the path is None when none could be written, and ``why`` says so (#193)."""
     listed = [os.path.realpath(h) for h in rs.listed_homes(ws if ws is not None else rs.workspace_or_none()).values()]
-    kept = rs.kept_reviews()
+    kept = rs.kept_reviews(ws)
     places = [(home, rs.notebook_paths(home, cfg)["audits"], "the home of %s (%s)" % (instance, home))]
     cwd_home, cwd_cfg, _ = rs.researcher_home(ac.event_cwd(event), ws)
     if cwd_home and os.path.realpath(cwd_home) != os.path.realpath(home):

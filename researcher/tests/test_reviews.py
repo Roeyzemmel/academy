@@ -287,6 +287,21 @@ class LandReviewTests(Workspace):
         self.assertIn("NOT landed", out)
         self.assertIn("could not be written", out)
 
+    def test_the_kept_folder_is_the_workspaces_own(self):
+        """Review F5: two workspaces on one machine never read each other's kept reviews."""
+        other = os.path.join(self.tmp, "elsewhere", "workspace.json")
+        with open(self.ws_path, encoding="utf-8") as fh:
+            write(other, fh.read())
+        one, two = rs.kept_reviews(), rs.kept_reviews(ac.load_workspace(other))
+        self.assertEqual((one, one != two), (self.KEPT, True))
+        self.assertEqual(os.path.dirname(one), os.path.dirname(two))
+        self.assertEqual(rs.kept_reviews(ac.load_workspace(self.no_board())), one)     # the same folder's
+        self.unwritable(self.R)
+        path = land_review.land(self.event(report()))[1]
+        self.assertTrue(path.startswith(one + "/"), path)
+        found = lambda ws: [h for h, _i, _r in reviews.landed_anywhere("lab:ew-check", ws=ac.load_workspace(ws))]
+        self.assertEqual((found(self.ws_path), found(other)), ([one], []))
+
     def test_an_error_of_the_hook_is_said_to_the_session(self):
         from unittest import mock
         for agent, said in (("researcher:experiment-reviewer", 1), ("general-purpose", 0)):
@@ -304,12 +319,13 @@ class LandReviewTests(Workspace):
                 meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.R)
                 self.assertEqual((meta["ticket"], meta.get("home_note")), ("T-0003", None))
                 self.assertEqual(reviews._ticket({"ticket": line}), "T-0003")
-        for line in ("T-0003-draft", "either T-0003 or T-0004", "the review"):
+        for line in ("T-0003-draft", "either T-0003 or T-0004", "the review", "ticket not given, see T-0003"):
             with self.subTest(line=line):
                 text = report().replace("Ticket: T-0003", "Ticket: " + line)
                 meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
                 self.assertIn("names no one ticket", meta["home_note"])
-        for line in ("none", "none (T-0003 is another's)", "n/a", "-"):
+        for line in ("none", "none (T-0003 is another's)", "n/a", "-", "not given",
+                     "not given (the brief of T-0003 is another's)", "Not stated; T-0003?"):
             text = report().replace("Ticket: T-0003", "Ticket: " + line)
             meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
             self.assertNotIn("home_note", meta)

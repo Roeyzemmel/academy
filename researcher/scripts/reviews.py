@@ -140,7 +140,7 @@ def _slashes(path):
 def _places(home=None, ws=None):
     """``[(home, instance, audits)]``: every folder a review can have landed in: the homes of
     ``rs.review_homes``, then the kept folder (instance None: each run there names its own)."""
-    kept = rs.kept_reviews()
+    kept = rs.kept_reviews(ws)
     return [(h, i, rs.notebook_paths(h, cfg)["audits"]) for h, cfg, i in rs.review_homes(home, ws)] + [(kept, None, kept)]
 
 

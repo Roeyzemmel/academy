@@ -82,7 +82,7 @@ Tests: `py -m unittest discover researcher/tests` from the academy repo.
   else the workspace's only Researcher instance; with none it says so in a `systemMessage` and lands nothing (#93: from the workspace root,
   where the inbox runs, reviews were silently lost). The ticket of the run's brief wins over the
   record's; an empty folder is no home; a home that cannot be written gives way to the cwd's, then
-  to a kept folder in the system's temp folder, which `reviews.py` reads too (#193). It fires for the runs a workflow
+  to this workspace's kept folder in the system's temp folder, which `reviews.py` reads too (#193). It fires for the runs a workflow
   launches too.
 - `review_launch_guard` (PreToolUse `Agent|Task`) refuses a hand-launched
   `experiment-reviewer`: the runs are launched by `workflows/review-experiment.js`

@@ -94,8 +94,9 @@ class Workspace(unittest.TestCase):
         self._env = {k: os.environ.get(k) for k in ("ACADEMY_WORKSPACE", "ACADEMY_CALLER_DIR", "ACADEMY_KEPT_REVIEWS")}
         os.environ["ACADEMY_WORKSPACE"] = self.ws_path
         os.environ["ACADEMY_CALLER_DIR"] = os.path.join(self.tmp, "callers")
-        self.KEPT = self.tmp.replace("\\", "/") + "/kept"
-        os.environ["ACADEMY_KEPT_REVIEWS"] = self.KEPT
+        os.environ["ACADEMY_KEPT_REVIEWS"] = self.tmp + "/kept"
+        import _researcher as rs
+        self.KEPT = rs.kept_reviews()
 
     def no_board(self):
         """The same workspace with a board that answers for no ticket: its workspace.json."""

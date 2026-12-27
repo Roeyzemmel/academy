@@ -460,7 +460,7 @@ async function block(outcome, reason, todo) {
 async function landedElsewhere(run, f) {
   out.runs.push({ run, landed: true, file: f.path })
   return block('landed-elsewhere', `run ${run} landed at ${f.path}, in ${f.home || 'another home'}${f.instance ? ` (${f.instance})` : ''}, not in ${HOME}`,
-    `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the audits folder it is in; ` +
+    `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the folder it is in, or delete ${f.path} when that is a kept copy; ` +
     'then answer "proceed" for this ticket in /academy:decide, and the pass goes on from where the pair stands. Decline cancels the ticket')
 }
 
