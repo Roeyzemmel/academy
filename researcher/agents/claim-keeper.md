@@ -37,8 +37,10 @@ names it: `claims_set_status {id, item: <key>, status, grounds}` with that item'
 grounds (the decision table's `items.<key>.grounds`, carrying `item` and `item_hash`:
 pass both); the server checks them against the item's hash, and each run's word on that
 item (the `items:` line of its `A.md` / `B.md`), and re-derives the record. So a run whose
-own verdict is GAP because of another item still counts for this one, and only for this
-one (#180); do not refuse it for the record's verdict. A request without `item` on such a
+own verdict is GAP because of another item can still count for this one, and only for this
+one (#180): the server accepts it when that other item is the GAP and the decision table
+proposes this item on the same two runs. Do not refuse it yourself for the record's
+verdict, and do not retry a refusal with other grounds: report the reason. A request without `item` on such a
 record sets every item to the status, on the runs' own verdicts.
 
 ## A request

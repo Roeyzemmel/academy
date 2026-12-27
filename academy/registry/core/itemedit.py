@@ -11,7 +11,8 @@ Grounds for one item are checked against **that item's hash** when they carry
 ``item_hash`` (the decision table gives it, #127): a pass on the item stands while the
 hypotheses and the item's own text are unchanged, whatever happened to the other items.
 Such grounds are also tied to each run's word **on that item** (its ``items:`` line), not
-to the run's verdict on the whole (#180): a GAP on C3 alone does not hold C1.
+to the run's verdict on the whole (#180): a GAP on C3 alone does not hold C1, where the
+decision table proposes C1 on the same two runs (``core.grounds``, ``core.itemread``).
 Grounds without ``item`` and ``item_hash`` (a whole-statement pass, the human's word) are
 checked as for the whole record, against its current statement hash and the runs' own
 verdicts.
@@ -22,7 +23,7 @@ import datetime
 from pathlib import Path
 
 from . import discharge as _dis
-from . import federation, schema, structure
+from . import federation, itemread, schema, structure
 from . import grounds as _grounds
 from .edit import Doc
 from .fm import format_scalar_single
@@ -107,21 +108,13 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
                                          human=human)
     if not ok:
         return ok, why
+    on_item = bool(ih) and g.get("item") == key
     refs = _grounds.check_verdict_refs(
         g, _resolver(st.home), rec.qid, supersedes=rec.fields.get("supersedes"),
-        item=key if ih and g.get("item") == key else None,
-        input_lost=lambda x: _input_lost(x, _grounds.modulo_list(g), rec.ns, st.home))
+        item=key if on_item else None,
+        runs=itemread.Runs(st, rec, key, status, _grounds.modulo_list(g))
+        if on_item else None)
     return (not refs), (refs or why)
-
-
-def _input_lost(x, modulo, ns, home):
-    """Why input ``x``, which a run names for an item, is lost by grounds with ``modulo``:
-    None when that list names it (in any spelling) or it is established now."""
-    key = _dis.input_key(x, ns, home)
-    if any(_dis.input_key(m, ns, home) == key for m in modulo):
-        return None
-    a = _dis.established_now(x, ns, home)
-    return None if a["established"] else (a["why"] or "%s is not established" % x)
 
 
 def _record_words(g, home):
