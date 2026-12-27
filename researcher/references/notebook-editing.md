@@ -31,8 +31,8 @@ knowing beyond the obvious:
   record as `GEO-140#C1` (`ns:id#C1` in another home; #180), a card pinpoint
   `bib:KEY#PIN`, or plain text (which no discharge can follow). An item input is
   established by that item's own status, in a record that is not itself `proved` only when
-  a review pass (or a cited version) of the current statement confirms the item: a reworded
-  item waits for its new pass. `GEO-140` alone needs the whole record proved.
+  a review pass (or a cited version) of the current statement confirms the item and no newer
+  run on it gives the item a weaker word: a reworded item waits for its new pass. `GEO-140` alone needs the whole record proved.
   `check` refuses an item its record does not have, and a record without `items`.
   `depends_on` names records only: put `GEO-140` there.
 - `depends_on` (ids the statement or proof uses), `bears_on` (ids it is evidence for, any
@@ -77,8 +77,9 @@ naming the `item` and its current `item_hash`, the keeper reads each run's `item
 for it, not the run's verdict on the whole (#180), and never stronger than the steps under
 it (`steps:` against the pass's `steps.json`); a run without such an entry counts by its
 verdict. An item is read past its run's own verdict only when that verdict is GAP or
-DISPROVED and another item is that weak, the model is a primary, and the decision table
-proposes that status for the item on the two runs; then every input the runs name for it
+DISPROVED and another item is that weak, the model is a primary, the two runs are the
+latest A and B of one pass not abandoned, and the decision table proposes that status for
+the item on them; then every input the runs name for it
 (with its steps' inputs) must be in the grounds' `modulo` or be established already. An
 `items:` line that speaks of the item in any form but `KEY VERDICT [modulo a, b]`, entries
 separated by `;`, is refused.

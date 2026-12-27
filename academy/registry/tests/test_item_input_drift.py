@@ -67,6 +67,26 @@ class ItemInputDrift(S.StaleHomes):
             self.items_pass("2026-11-0%d-T-%d" % (n + 1, n + 1), h, **kw)
             self.assertFalse(self.reads()[0], kw)
 
+    def test_a_newer_weaker_word_on_the_same_text_stops_it(self):
+        h, gap = self.hash_of("lem:two"), "items: C1 GAP; C2 CONFIRMED\n"
+        self.items_pass("2026-11-01-T-1", h)
+        self.assertTrue(self.reads()[0])
+        self.items_pass("2026-11-02-T-2", h, close="abandoned.md", a=("GAP", gap))
+        self.assertTrue(self.reads()[0])                          # an abandoned pass says nothing
+        self.run_record("lem:two", "2026-11-03-T-3", "A", h, "GAP", extra=gap)   # A alone, open
+        ok, why = self.reads()
+        self.assertFalse(ok)
+        self.assertIn("the pass 2026-11-03-T-3 on the current statement does not confirm it", why)
+        self.items_pass("2026-11-04-T-4", h)                      # and a newer one restores it
+        self.assertTrue(self.reads()[0])
+
+    def test_a_weaker_word_on_another_text_or_item_does_not(self):
+        h = self.hash_of("lem:two")
+        self.items_pass("2026-11-01-T-1", h)
+        self.items_pass("2026-11-02-T-2", "0123456789abcdef", a=("GAP", "items: C1 GAP; C2 GAP\n"))
+        self.items_pass("2026-11-03-T-3", h, b=("CONFIRMED", ""))
+        self.assertTrue(self.reads()[0])
+
     def test_a_gap_step_under_the_item_confirms_nothing(self):
         x = self.GAP_C2 + "steps: <1>1 GAP; <1>2 GAP\n"
         d = self.items_pass("2026-11-01-T-1", self.hash_of("lem:two"), ("GAP", x), ("GAP", x))

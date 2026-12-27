@@ -82,13 +82,15 @@ are tied to the run's word **on that item** (:func:`item_word`): a CONFIRMED rec
 not carry an item it calls a GAP, and a GAP on C3 does not hold C1. The keeper asks for
 this only with grounds that name the item and carry its current ``item_hash``
 (``core.itemedit``); all other grounds, and a run with no entry for the item, are read by
-the record's verdict. The item's word is no stronger than the steps under it, and it
+the record's verdict. The item's word is no stronger than the steps under it (a word lowered
+so supports nothing the record does not say: a false step refutes no statement), and it
 counts **against** the record's verdict only when all of this holds:
 
 * the record says GAP or DISPROVED, and another item of the same run is that weak; a
   PLAUSIBLE (or capped) record, and a run on a model that is not a primary, are never
   read past;
-* the decision table, asked about the same two runs, proposes that status for the item;
+* the two runs are the latest A and B of one pass that is not abandoned, and the decision
+  table, asked about them, proposes that status for the item;
 * no input is lost: those the runs name for the item, those its steps rest on, and the
   whole ``modulo`` of a run that gives no word on the item are each in the grounds'
   ``modulo`` or established now.
@@ -742,12 +744,12 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
             probs.append("review record %s says %s%s, the grounds say %s"
                          % (ref, word or said, (" on item %s%s" % (item, by)) if word
                             else "", row_says))
-        elif word and own != said:
+        elif word and (own != said or by):      # a step lowers an item, it refutes none
             on_item = True
             why = _override_problem(said, read)
             if why:
-                probs.append("review record %s says %s, and its %s on item %s does not "
-                             "count against it: %s" % (ref, said, own, item, why))
+                probs.append("review record %s says %s, and its %s on item %s%s does not "
+                             "count against it: %s" % (ref, said, word, item, by, why))
         named += [(ref, x) for x in inputs]
         if f["run_id"] != str(r.get("run_id") or "").strip():
             probs.append("review record %s is run %s, the grounds say %s"

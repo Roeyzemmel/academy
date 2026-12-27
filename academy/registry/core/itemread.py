@@ -9,7 +9,6 @@ Nothing here is a second reading of the runs: the ``steps:`` words against the p
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from . import discharge as _dis
@@ -80,12 +79,16 @@ class Runs:
         (None when it does)."""
         if self.dt is None:
             return "the decision table cannot be read (%s)" % stale.decision_table_problem()
-        if len(paths) != 2 or len({os.path.dirname(os.path.abspath(str(p)))
-                                   for p in paths}) != 1:
+        dt, files = self.dt, {Path(p).resolve() for p in paths}
+        if len(paths) != 2 or len({p.parent for p in files}) != 1:
             return "they are not the two runs of one pass"
-        dt = self.dt
-        a, b = sorted(paths, key=lambda p: (str(dt.read_record(str(p)).get("run") or "~"),
-                                            str(p)))
+        d = next(iter(files)).parent
+        if (d / "abandoned.md").is_file():
+            return "their pass %s is abandoned" % d.name
+        last = {k: Path(v[0]).resolve() for k, v in stale.latest_records(d).items()}
+        a, b = last.get("A"), last.get("B")
+        if files != {a, b}:
+            return "they are not the latest records of runs A and B of their pass"
         try:
             it, out = decide_item(dt, self.st, self.rec.id, a, b, self.key,
                                   dt.registry_established)
@@ -112,18 +115,27 @@ class Runs:
         return None if a["established"] else (a["why"] or "%s is not established" % x)
 
 
+def _word(dt, path, rec, key):
+    """The run's word on item ``key`` with its steps counted, or None."""
+    data = dt.steps_beside(str(path))
+    read = dt.check_steps(rec, None, data)[0] if data else rec
+    return ((read.get("items") or {}).get(key) or {}).get("verdict")
+
+
 def unconfirmed(st, rec, key, root):
     """Why no verified version of the **current** statement carries item ``key`` (None when
     one does): a closed pass on it that the table gives a confirmed outcome, for the item
     or for the whole, or a version the record's evidence cites
-    (``stale.evidence_verified``)."""
+    (``stale.evidence_verified``). A run on the same statement that calls the item weaker
+    than CONFIRMED (its steps counted; the pass open or closed, not abandoned) stops
+    everything older than its pass from counting."""
     forms = set(st.statement_hash_forms(rec.id))
     dt = stale.decision_table()
     if dt is None:
         return stale.decision_table_problem()
-    for p in reversed(stale.passes(root, rec.qid)):
-        d = Path(p)
-        if not (d / "decision.md").is_file() or (d / "abandoned.md").is_file():
+    weak = None                 # the newest pass on this text with a weaker word on it
+    for d in reversed(stale.passes(root, rec.qid)):
+        if not d.is_dir() or (d / "abandoned.md").is_file():
             continue
         recs = stale.latest_records(d)
         if not forms & {r.get("statement_hash") for _p, r in recs.values()}:
@@ -131,8 +143,12 @@ def unconfirmed(st, rec, key, root):
         v = stale.positive(d)
         if v is not None and forms & set(v["hashes"]):
             return None
+        if any(r.get("statement_hash") in forms and _word(dt, p, r, key) not in
+               (None, "CONFIRMED") for p, r in recs.values() if not dt.is_reword(r)):
+            weak = d
+            break
         a, b = recs.get("A"), recs.get("B")
-        if a is None or b is None or dt.is_reword(a[1]) or \
+        if not (d / "decision.md").is_file() or a is None or b is None or dt.is_reword(a[1]) or \
                 not {a[1].get("statement_hash"), b[1].get("statement_hash")} <= forms:
             continue
         try:
@@ -142,6 +158,9 @@ def unconfirmed(st, rec, key, root):
         if it is not None and it.get("outcome") in CONFIRMED:
             return None
     if forms & {v["hash"] for v in stale.evidence_verified(
-            rec, st.home, stale.subject_dir(root, rec.qid))}:
+            rec, st.home, stale.subject_dir(root, rec.qid))
+            if weak is None or v["time"] > stale.pass_order(weak)}:
         return None
+    if weak is not None:
+        return "the pass %s on the current statement does not confirm it" % weak.name
     return "no review pass confirms it on the current statement"

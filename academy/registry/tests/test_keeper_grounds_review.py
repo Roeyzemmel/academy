@@ -96,7 +96,6 @@ class KeeperSecondRound(K.KeeperFixture):
         t = t.replace("items: " + self.GAP_C2[1], "items: " + items)
         (d / (run + "-2.md")).write_text(t, encoding="utf-8")
 
-    @unittest.expectedFailure
     def test_a_step_lowered_word_does_not_support_refuted(self):
         """Both runs CONFIRMED, record and items; step <1>1 under C1 reads DISPROVED. A false
         step refutes no statement: the table proposes no status and sends it to the human."""
@@ -112,7 +111,6 @@ class KeeperSecondRound(K.KeeperFixture):
             row["verdict"] = "DISPROVED"
         self.refused(g, "C1", "refuted")
 
-    @unittest.expectedFailure
     def test_two_records_of_run_a_do_not_stand_for_a_and_b(self):
         """Run B calls C1 a GAP; the grounds take A and its relaunch instead."""
         g = self.runs(a=self.GAP_C2, b=("GAP", "C1 GAP; C2 GAP"))
@@ -120,13 +118,11 @@ class KeeperSecondRound(K.KeeperFixture):
         g["verdicts"][1] = dict(g["verdicts"][0], run_id="rv-A2-s", ref="reviews/s/A-2.md")
         self.refused(g, "C1", "proved")
 
-    @unittest.expectedFailure
     def test_a_superseded_record_of_a_run_is_not_read_past_its_verdict(self):
         g = self.runs(a=self.GAP_C2, b=self.GAP_C2)
         self.relaunch("A", "rv-z-A2-s", "C1 GAP; C2 GAP")
         self.refused(g, "C1", "proved")
 
-    @unittest.expectedFailure
     def test_an_abandoned_pass_is_not_read_past_its_verdicts(self):
         g = self.runs(a=self.GAP_C2, b=self.GAP_C2)
         (self.lab / "reviews" / "s" / "abandoned.md").write_text(
