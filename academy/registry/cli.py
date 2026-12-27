@@ -40,7 +40,9 @@ Commands of the engine itself, for every repo:
                                           proofs/<id>/attempt-<n>.md. Exit 1 on a violation,
                                           2 when the record or attempt is not found.
                                           --json --prove adds `prove`: what the prove
-                                          workflow reads (core/steps_ops.py, #127 3d)
+                                          workflow reads (core/steps_ops.py, #127 3d);
+                                          then an id a step cites but declares nowhere is
+                                          a violation too (exit 1; #188)
     py -m registry requote [--write] [--report FILE]   the R2 requote (fsl-claims only)
     py -m registry stale [--ns NS] [--section S] [--json]
                                           the proved / proved-modulo claims whose statement
@@ -338,6 +340,20 @@ def assessor(own_ns, repo):
     return assess
 
 
+def _own_id(own, repo):
+    """``name -> ns:name`` of an id a step writes without its namespace (#188): a record of
+    exactly that id in the repo's home (where the attempt is), else in the claim's; None
+    when neither has it or can be read."""
+    stores = []
+    for ns in dict.fromkeys(x for x in (workspace.repo_ns(repo), own) if x):
+        try:
+            stores.append((ns, federation.store_from(ns, repo)))
+        except Exception:            # noqa: BLE001 -- no home to ask
+            continue
+    return lambda name: next(("%s:%s" % (ns, name) for ns, st in stores
+                              if st is not None and name in st.records), None)
+
+
 def _steps_cmd(repo, a):
     """``steps ID [--attempt PATH] [--json] [--closure] [--hashes]`` (#127, phase 3b)."""
     state, rec, detail = federation.resolve(a.id, repo)
@@ -369,9 +385,11 @@ def _steps_cmd(repo, a):
         if a.prove:
             stmt = str(rec.fields.get("statement") or "") if rec is not None else ""
             data["prove"] = steps_ops.prove_view(an, path.read_text(encoding="utf-8"),
-                                                 hyp_texts, stmt)
+                                                 hyp_texts, stmt, subject,
+                                                 set(workspace.namespaces()) or None,
+                                                 _own_id(own, repo))
         print(json.dumps(data, indent=2, ensure_ascii=False))
-        return 1 if an.violations else 0
+        return 1 if an.violations or (a.prove and data["prove"]["violations"]) else 0
     print(f"steps: {subject} ({rel}), form: {an.form or '(none)'}, {len(an.steps)} steps")
     hs = steps.hashes(an) if a.hashes else {}
     for s in an.steps:

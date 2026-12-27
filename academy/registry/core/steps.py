@@ -119,6 +119,9 @@ RE_STEPNO = re.compile(r"<([0-9]+)>([0-9]+)")
 RE_FULLNAME = re.compile(r"^<[0-9]+>[0-9]+(?:\.<[0-9]+>[0-9]+)*$")
 RE_BY = re.compile(r"(?<![A-Za-z])BY(?=\s|$)")
 RE_DEF = re.compile(r"(?<![A-Za-z])DEF(?=\s|$)")
+#: a head line that ends in the word itself: its list is on the next line
+RE_OPEN_LIST = re.compile(r"(?<![A-Za-z])(?:BY|DEF)\s*$")
+RE_DEF_LINE = re.compile(r"^\s*DEF(?=\s|$)")
 RE_PROVE = re.compile(r"(?<![A-Za-z])PROVE(?=\s|$)")
 RE_HYP = re.compile(r"^H[1-9][0-9]*$")
 RE_ITEM = re.compile(r"^C[1-9][0-9]*$")
@@ -166,6 +169,7 @@ class Finding:
     line: int
     step: str            # the step's full name, or ""
     message: str
+    kind: str = ""       # "dependencies": the declared list against what the steps cite
 
     def as_dict(self):
         return {"level": self.level, "line": self.line, "step": self.step,
@@ -346,8 +350,11 @@ def parse(proof, first_line=1, items=None):
                     j = k + 1
                     break
                 k += 1
-        # a BY list continued after a trailing comma
-        while head[-1].rstrip().endswith(",") and j < end and lines[j].strip():
+        # a BY / DEF list continued after a trailing comma or a wrap right after the word,
+        # and a DEF on a line of its own after the BY line
+        while j < end and lines[j].strip() and (
+                head[-1].rstrip().endswith(",") or RE_OPEN_LIST.search(head[-1])
+                or (RE_DEF_LINE.match(lines[j]) and not any(RE_DEF.search(x) for x in head))):
             head.append(lines[j].strip())
             j += 1
         assertion, by, df = _head_parts(" ".join(head))
@@ -531,6 +538,7 @@ def analyse(text, path="<attempt>", hyps=None, items=None, assess=None):
 def _check(a, assess):
     V = lambda st, line, msg: a.findings.append(Finding("V", line, st, msg))  # noqa: E731
     W = lambda st, line, msg: a.findings.append(Finding("W", line, st, msg))  # noqa: E731
+    D = lambda msg: a.findings.append(Finding("V", a.deps_line, "", msg, "dependencies"))  # noqa: E731
     by_name = a.by_name()
     top = [s for s in a.steps if s.parent is None]
     # -- items
@@ -632,8 +640,8 @@ def _check(a, assess):
             W("", a.steps[0].line, "hypothesis %s is cited by no step (unused?)" % h)
     # -- dependencies
     if not a.deps_declared:
-        V("", a.deps_line, "the frontmatter declares no `dependencies:` (the union of the BY lines' "
-                 "registry ids and bib pinpoints)")
+        D("the frontmatter declares no `dependencies:` (the union of the BY lines' "
+          "registry ids and bib pinpoints)")
     else:
         declared = {}
         for d in a.dependencies:
@@ -641,11 +649,11 @@ def _check(a, assess):
         defs = {_dep_key(d) for s in a.steps for d in s.defs}
         for k in by_deps:
             if k not in declared:
-                V("", a.deps_line, "dependencies: %s is cited in BY (%s) but not declared"
+                D("dependencies: %s is cited in BY (%s) but not declared"
                   % (k, ", ".join(by_deps[k])))
         for k, d in declared.items():
             if k not in by_deps:
-                V("", a.deps_line, "dependencies: %s is cited in no BY line%s" % (d, (
+                D("dependencies: %s is cited in no BY line%s" % (d, (
                     " (only in DEF: a definition only unfolded is no dependency, #103)"
                     if k in defs else "")))
     # -- gaps

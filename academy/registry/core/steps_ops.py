@@ -5,8 +5,11 @@ never changes.
 
 * :func:`prove_view` -- what ``prove.js`` reads from ``registry.py steps ID --attempt P
   --json --prove``: the form, the violations, each GAP step with its class, its ``## Gaps``
-  text and the conjecture a falsifier attacks, and whether a prose attempt is a composite
-  proof kept together (D4 (b)).
+  text and the conjecture a falsifier attacks, whether a prose attempt is a composite
+  proof kept together (D4 (b)), and the dependencies: the ids of the ``BY`` lines, the
+  declared list, and what is wrong between them (#188).
+* :func:`undeclared_in_text` -- the ids a step's words cite that the attempt declares
+  nowhere (#188).
 * :func:`conjecture` -- a step stated as a conjecture (design 5, "A failed step -> the
   falsifier targets it"): the statement's hypotheses, the ASSUME / CASE of the step and of
   its ancestors, the assertions of the steps (and items) it cites, then what it proves.
@@ -40,6 +43,15 @@ from . import steps as S
 
 RE_GAP_TEXT = re.compile(r"^\s*[-*]\s*\[([^\]]*)\]\s*(<[0-9]+>[0-9]+(?:\.<[0-9]+>[0-9]+)*)"
                          r"\s*[:.]\s*(.*)$")
+RE_BIB_IN_TEXT = re.compile(r"(?<![\w:])bib:([A-Za-z0-9][\w+-]*)(#[^\s,;`)\]]*[^\s,;.:`)\]])?")
+#: prefixes that look like a namespace in a step's words and are none
+NOT_NS = ("bib", "file", "http", "https", "standard", "arxiv", "doi", "fig", "eq", "sec")
+#: what continues a pinpoint past a declared one: ``Theorem 3`` is not ``Theorem 30``,
+#: ``Theorem 3.1``, ``Theorem 3(ii)`` or ``Theorem 3'``; nor is ``bib:EMM1`` ``bib:EMM15``
+RE_PIN_GOES_ON = re.compile(r"[\w\u2032(\[]|'(?![A-Za-z])|[.:\-\u2013]\w")
+RE_KEY_GOES_ON = re.compile(r"[\w+]|-\w")
+#: a claim id written without its namespace (``GEO-135``)
+RE_BARE_IN_TEXT = re.compile(r"(?<![\w:#/.-])([A-Z][A-Z0-9]*-[0-9]+)(?![\w-])")
 RE_ID_IN_TEXT = re.compile(r"(?<![\w:])([a-z][a-z0-9]*:[A-Za-z][\w.:-]*[\w])")
 
 
@@ -146,9 +158,72 @@ def conjecture(a, name, hyp_texts=None, statement=""):
             "prove": prove, "text": text}
 
 
-def prove_view(a, text, hyp_texts=None, statement=""):
+def _covers(declared, words, at):
+    """Whether the declared ``bib:`` reference stands at ``words[at:]`` as a whole: the same
+    pinpoint, or a bare ``bib:KEY``, which covers every pinpoint of that key."""
+    if not words.startswith(declared, at):
+        return False
+    rest = words[at + len(declared):]
+    if "#" not in declared:
+        return not RE_KEY_GOES_ON.match(rest)
+    if rest[:1] == "'" and words[at - 1:at] == "'":      # the reference stands in quotes
+        return True
+    return not RE_PIN_GOES_ON.match(rest)
+
+
+def undeclared_in_text(a, subject="", namespaces=None, own_id=None):
+    """``[{"id", "step", "line"}]``: the registry ids and ``bib:`` references a step's
+    assertion or body cites that are declared nowhere: in no ``BY``, no ``DEF`` and not in
+    ``dependencies:`` (#188: these three declare a dependency; the prose of ``## Inputs and
+    their status`` declares none and is not read). The claim itself (``subject``) is no
+    input of its own proof. ``namespaces``: the workspace's, when known; an id of another
+    prefix is then no registry id. ``own_id`` (a bare id -> its qualified id in the home of
+    the claim, or None): an id written without its namespace (``GEO-135``) is one too when
+    that home has it. A literature citation without ``bib:`` (``[EMM15] Theorem 2.1``) is not
+    looked for. One row per id, at the first step citing it."""
+    norm = lambda x: S._dep_key(x)  # noqa: E731
+    known = {norm(d) for d in a.dependencies}
+    for s in a.steps:
+        known.update(norm(r.target) for r in s.by if r.kind in ("registry", "bib"))
+        known.update(norm(d) for d in s.defs)
+    bibs = [k for k in known if k.startswith("bib:")]
+    own = norm(subject) if subject else ""
+    out, seen = [], set()
+
+    def add(ref, st):
+        if ref not in seen:
+            seen.add(ref)
+            out.append({"id": ref, "step": st.name, "line": st.line})
+    for s in a.steps:
+        words = " ".join((s.assertion + " " + s.body).split())
+        for m in RE_ID_IN_TEXT.finditer(words):
+            ref, ns = m.group(1), m.group(1).split(":", 1)[0]
+            if ns in NOT_NS or (namespaces and ns not in namespaces) or ref == own \
+                    or ref in known:
+                continue
+            add(ref, s)
+        for m in RE_BARE_IN_TEXT.finditer(words) if own_id else ():
+            ref = own_id(m.group(1))
+            if ref and ref != own and not {ref, m.group(1)} & known:
+                add(ref, s)
+        for m in RE_BIB_IN_TEXT.finditer(words):
+            key, pin = "bib:" + m.group(1), m.group(2)
+            # a pinpoint may hold spaces: a declared one is recognised where it stands
+            if any(_covers(b, words, m.start()) for b in bibs) or \
+                    (not pin and any(b.split("#", 1)[0] == key for b in bibs)):
+                continue
+            add(m.group(0), s)
+    return out
+
+
+def prove_view(a, text, hyp_texts=None, statement="", subject="", namespaces=None,
+               own_id=None):
     """What the prove workflow reads (module docstring): ``{"form", "stepped",
-    "composite", "violations", "gap_steps", "gaps"}``. ``gaps`` holds each ``## Gaps``
+    "composite", "violations", "gap_steps", "gaps", "inputs", "dependencies"}``.
+    ``violations`` are the parse's and, for a step tree, one per id of
+    :func:`undeclared_in_text`; one about what the attempt declares has ``kind``
+    ``dependencies`` (the workflow gives those one fix round). ``inputs`` are the ids of the
+    ``BY`` lines, ``dependencies`` the declared list. ``gaps`` holds each ``## Gaps``
     entry naming a step, with ``gap`` (the step's body is ``GAP.``) and ``conjecture`` (the
     one-line conjecture of that step); ``composite`` is ``steps.composite_without_steps``
     (a prose attempt that D4 (b) says must take the form)."""
@@ -159,12 +234,20 @@ def prove_view(a, text, hyp_texts=None, statement=""):
         gaps.append(dict(g, gap=bool(st and st.gap),
                          conjecture=conjecture(a, st.name, hyp_texts, statement)["text"]
                          if st else ""))
+    viol = [{"step": f.step, "line": f.line, "message": f.message, "kind": f.kind}
+            for f in a.violations]
+    for u in undeclared_in_text(a, subject, namespaces, own_id):
+        viol.append({"step": u["step"], "line": u["line"], "kind": "dependencies",
+                     "message": "%s is cited in the step but declared nowhere: in its BY and "
+                                "in dependencies: when the step uses it, in its DEF when it is "
+                                "a definition only unfolded" % u["id"]})
+    inputs = list(dict.fromkeys(S._dep_key(r.target) for s in a.steps for r in s.by
+                                if r.kind in ("registry", "bib")))
     return {"form": a.form, "stepped": bool(a.steps),
             "composite": S.composite_without_steps(text),
-            "violations": [{"step": f.step, "line": f.line, "message": f.message}
-                           for f in a.violations],
+            "violations": viol,
             "gap_steps": [s.name for s in a.steps if s.gap],
-            "gaps": gaps}
+            "gaps": gaps, "inputs": inputs, "dependencies": list(a.dependencies)}
 
 
 def input_uses(a):

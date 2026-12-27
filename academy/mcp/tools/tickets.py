@@ -232,6 +232,9 @@ def create_ticket(ctx, a, clerical=False):
     probs = ac.validate_ticket(meta)
     if probs:
         raise ToolError("invalid ticket: " + "; ".join(probs))
+    why = ac.prove_subject_problem(meta, ctx.workspace)     # #189: never guessed later
+    if why:
+        raise ToolError("refused: a prove ticket says what it wants proved: " + why)
     speaker = ac.format_who(sender, agent, ctx.via if ctx.is_human else None)
     text = ac.new_ticket(meta, a.get("ask_detail") or "")
     fm, body = ac.read_frontmatter(text)
@@ -510,7 +513,8 @@ TOOLS = [
          "longer ask keeps its first line and goes whole to the ## Ask body. A ticket must pass the chain "
          "(docs/protocol.md section 5): to a neighbouring role, by a liaison; final_to "
          "names the role a relay forwards it to. campaign / cowork tag the ticket for a "
-         "workplan (academy/lib/workplan.py): a campaign's target id or a cowork's slug.",
+         "workplan (academy/lib/workplan.py): a campaign's target id or a cowork's slug. "
+         "A prove ticket for a new claim has new:<ns> in refs; for an existing one, the claim first.",
          obj({"title": S, "kind": {"type": "string", "enum": list(ac.TICKET_KINDS)},
               "to": S, "ask": S, "deliverable": S, "ask_detail": S,
               "priority": {"type": "string", "enum": list(ac.PRIORITIES)},

@@ -4,6 +4,14 @@
     py prove_inputs.py waiver --claim NS:ID [--ticket T-NNNN] [--cowork SLUG] [--home DIR] [--json]
     py prove_inputs.py inputs --claim NS:ID --ids ID [ID ...] [--instance researcher@x]
                               [--attempt PATH] [--json]
+    py prove_inputs.py subject --claim NS:ID --ticket T-NNNN [--json]
+
+``subject`` (#189): whether the claim ``prove.js`` was given is what the prove ticket asks to
+have proved, as ``{ok, mode, why}`` (``academy_common``'s ``prove_subject`` reads the ticket).
+A ticket with the ref ``new:<ns>`` wants a NEW claim: the claim must be of that namespace and
+none of the ticket's other refs, which are its inputs (register it first, with ``claims_new``).
+A ref that is only an input, or any ref of a ticket whose subject is ambiguous, is refused too.
+A ticket of another kind, or a claim the ticket does not name, is the caller's own word: ok.
 
 ``waiver`` (#126, point 4): whether the human waived falsifiers for this claim by a ruling
 scoped wider than one ticket, so a failed attempt files none. Two places hold such a ruling,
@@ -169,6 +177,35 @@ def waiver(claim, ticket_meta=None, cowork=None, home=None, board_path=None):
 
 
 # ----------------------------------------------------------------------------
+# subject
+# ----------------------------------------------------------------------------
+
+def subject(claim, meta, ns=None):
+    """``{ok, mode, why}`` (module docstring)."""
+    s = ac.prove_subject(meta, ns)
+    if s is None:
+        return {"ok": True, "mode": "other", "why": ""}
+    refs = ac.claim_refs(meta)
+    # an item ref (ns:id#C2) is a ref of its claim (#189)
+    same = lambda a, b: same_ref(str(a).split("#", 1)[0], str(b).split("#", 1)[0])  # noqa: E731
+    is_ref = any(same(r, claim) for r in refs)
+    why = ""
+    if s["mode"] == "new":
+        if is_ref or (_ns(claim) and _ns(claim) != s["ns"]):
+            why = ("%s wants a NEW claim of %s (new:%s in its refs), and %s is %s: register the "
+                   "new claim first (claims_new, status open), then prove that one"
+                   % (meta.get("id"), s["ns"], s["ns"], claim,
+                      "one of its inputs" if is_ref else "of another namespace"))
+    elif s["mode"] == "ambiguous" and is_ref:
+        why = "what %s wants proved is ambiguous: %s" % (meta.get("id"), s["why"])
+    elif s["mode"] == "claim" and is_ref and not same(claim, s["claim"]) \
+            and not ac._names_ref(meta.get("title"), str(claim)):
+        why = ("%s asks to prove %s; %s is one of its other refs"
+               % (meta.get("id"), s["claim"], claim))
+    return {"ok": not why, "mode": s["mode"], "why": why}
+
+
+# ----------------------------------------------------------------------------
 # inputs
 # ----------------------------------------------------------------------------
 
@@ -208,6 +245,7 @@ def plan_inputs(claim, ids, metas, status_of, instances, instance=None, uses=Non
             continue
         open_ = [m for m in metas if m and m.get("kind") in ARGUMENT_KINDS
                  and m.get("status") not in FINISHED
+                 and (ac.prove_subject(m) or {}).get("mode") != "new"   # its refs are inputs
                  and any(same_ref(r, qid) for r in (m.get("refs") or []))]
         if open_:
             t = min(open_, key=lambda m: int(re.sub(r"\D", "", str(m.get("id"))) or 0))
@@ -285,6 +323,10 @@ def main(argv=None):
     w.add_argument("--cowork")
     w.add_argument("--home")
     w.add_argument("--json", action="store_true")
+    u = sub.add_parser("subject")
+    u.add_argument("--claim", required=True)
+    u.add_argument("--ticket", required=True)
+    u.add_argument("--json", action="store_true")
     i = sub.add_parser("inputs")
     i.add_argument("--claim", required=True)
     i.add_argument("--ids", nargs="+", required=True)
@@ -294,7 +336,10 @@ def main(argv=None):
     i.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
     ws = ac.load_workspace()
-    if a.cmd == "waiver":
+    if a.cmd == "subject":
+        meta = ac.open_store(ws).get(a.ticket)[1]
+        res = subject(a.claim, meta, ac.receiver_ns(meta, ws))
+    elif a.cmd == "waiver":
         meta = None
         if a.ticket:
             meta = next((m for m in _board(ws) if str(m.get("id")) == a.ticket), None)

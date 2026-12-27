@@ -66,7 +66,8 @@ class RoutinePolicyTests(BoardCase):
         self.blocked(kind="verify", title="Verify lem:a")
         self.blocked(kind="cite", title="Cite X")
         self.blocked(kind="review-experiment", title="Review lab:x", to="researcher@r1")
-        self.blocked(kind="prove", title="Prove lem:b", to="researcher@r1")
+        self.blocked(kind="prove", title="Prove lem:b", to="researcher@r1",
+                     refs=["paper:lem:b"])
         done = dc.apply_policy(self.board, self.ws, date=DATE)
         self.assertEqual([d["id"] for d in done], ["T-0001", "T-0002"])
         self.assertEqual(meta_of(self.board, "T-0001")["status"], "accepted")
@@ -91,8 +92,10 @@ class RoutinePolicyTests(BoardCase):
     def test_claim_status_and_repair_categories(self):
         self.policy("claim-status", "repair")
         self.blocked(kind="decision", title="Status of s1:GEO-3 -> sketch", to="researcher@r1")
-        self.blocked(kind="prove", title="Repair the proof of s1:GEO-4", to="researcher@r1")
-        self.blocked(kind="prove", title="Prove s1:GEO-5", to="researcher@r1")
+        self.blocked(kind="prove", title="Repair the proof of s1:GEO-4", to="researcher@r1",
+                     refs=["s1:GEO-4"])
+        self.blocked(kind="prove", title="Prove s1:GEO-5", to="researcher@r1",
+                     refs=["s1:GEO-5"])
         self.blocked(kind="decision", title="Which modulo list?", to="researcher@r1")
         done = dc.apply_policy(self.board, self.ws, date=DATE)
         self.assertEqual([(d["id"], d["category"]) for d in done],

@@ -126,6 +126,10 @@ BY H2, <1>1, <1>2, nb:LEM-7#C4. DEF nb:DEF-2.
   goes in `BY`.
 - **`dependencies:`** equals the union of the `BY` lines' registry ids (an item `ns:id#C3`
   counts as its record `ns:id`) and bib pinpoints; a hypothesis no step cites is a warning.
+  `BY`, `DEF` and this list are the only declarations: an id a step's assertion or body cites
+  and none of them holds is reported by `registry.py steps --json --prove` (what the prove
+  workflow reads: the attempt is not complete), and an id only `## Inputs and their status`
+  names, such as what an input itself rests on, is no dependency (#188).
 - **A missing argument** is the body `GAP.`, listed under `## Gaps` with its step and class:
   `- [fix-unclear] <1>4: no bound on ...`.
 - **Depth.** Flat (level 1) by default; level 2 for a composite step too specific to
