@@ -402,6 +402,32 @@ class ReturnLegTests(unittest.TestCase):
         r = routes.route(self.ask(self.ALIAS, **{"from": "researcher@s1", "final_to": "author"}))
         self.assertEqual(r["target"], "paper-liaison")
 
+    @unittest.expectedFailure
+    def test_work_beside_an_alias_is_not_rejected(self):
+        """Review of e7a319d: each ask names an alias and a record, and also asks for work
+        that is not a naming edit. ``reject`` is terminal, so the work is lost."""
+        texts = [
+            ("research", "Generalise lem:x (registry alias of GEO-3)",
+             "Generalise lem:x (registry alias of GEO-3) to half-translation surfaces."),
+            ("question", "Does lem:x follow from GEO-3?",
+             "Does lem:x follow from GEO-3? The registry lists it as an alias."),
+            ("decision", "Keeper: split the record paper:lem:x",
+             "Split the record paper:lem:x into two, with alias rows."),
+            ("decision", "Keeper: register a record for the new lemma",
+             "Register a record for the new lemma and add alias rows."),
+            ("decision", "Keeper: reword the record paper:lem:x",
+             "Reword the record paper:lem:x and add its alias."),
+            ("decision", "Keeper: the two verdicts of lem:x",
+             "Attach the two verdicts to the record under the alias lem:x."),
+            ("decision", "Keeper: bears_on rows on paper:lem:x",
+             "Add bears_on rows to the record paper:lem:x; its alias is unchanged."),
+            ("decision", "Keeper: rename the registry record paper:lem:x",
+             "Rename the registry record to paper:lem:y, keeping the old label as alias."),
+        ]
+        rejected = [t for k, t, a in texts
+                    if routes.route(self.ask((t, a), kind=k))["how"] == "reject"]
+        self.assertEqual(rejected, [])
+
     def test_an_alias_ask_already_relayed_keeps_its_return_leg(self):
         self.put("T-0002", "expert@main", "researcher@s1", "delivered", final_to="researcher",
                  parent="T-0001")

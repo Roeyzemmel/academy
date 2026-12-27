@@ -235,6 +235,37 @@ class NamedAttemptTests(unittest.TestCase):
                   dict(B183["T-2694"], refs=["paper:prop:normal-coverings"])):
             self.assertFalse(self.lands(meta, {"T-2694": t}))
 
+    @unittest.expectedFailure
+    def test_a_landing_that_also_wants_an_argument_goes_to_research(self):
+        """Review of edf3721: the attempt is named and "land" is said, and the ask also
+        wants an argument the attempt does not have."""
+        path = "NotebookF/proofs/paper-prop-normal-coverings/attempt-1.md"
+        landed = [ask for ask in (
+            "Land %s and prove the converse of the proposition.",
+            "Prove the converse of the proposition; the direct implication is in %s, land it too.",
+            "Don't land %s yet: prove the proposition for k-differentials first.",
+            "%s does not prove item (iii): prove item (iii) and land both.",
+            "Prove the statement; transcribe nothing from %s, it is wrong.",
+            "Land %s, and extend it to the non-compact case (new argument needed).")
+            if self.lands({"id": "T-1", "kind": "write", "to": "author@t",
+                           "title": "prop:normal-coverings", "ask": ask % path,
+                           "refs": ["paper:prop:normal-coverings"]})]
+        self.assertEqual(landed, [])
+
+    @unittest.expectedFailure
+    def test_an_attempt_a_partial_or_lowercase_review_refused_is_not_landed(self):
+        """Review of edf3721: a ``partial`` verify ticket is not read at all, and the
+        refusal words are matched in capitals only."""
+        landed = []
+        for status, result in (("partial", "partial: A GAP at <1>2"),
+                               ("delivered", "single-negative (A)"),
+                               ("delivered", "disproved: a counterexample"),
+                               ("delivered", "falsifier-counterexample")):
+            review = dict(B183["T-2694"], status=status, result=result)
+            if self.lands(T2701, dict(B183, **{"T-2694": review})):
+                landed.append(result)
+        self.assertEqual(landed, [])
+
     def test_research_says_what_it_found_missing(self):
         r = routes.route({"kind": "write", "ask": "Fill the gap in step 2 of lem:x",
                           "refs": ["paper:lem:x"]}, ticket_of=lambda _t: None)
