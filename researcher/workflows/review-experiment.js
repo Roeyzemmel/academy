@@ -333,8 +333,18 @@ async function launchModel(name, s) {   // s: {agentType (a clerk with a shell),
   LAUNCH_MODELS[name] = m
   return m
 }
-async function lostCause(opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
-  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${AR}/academy/scripts/lost_run.py --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType}\` once` +
+// lost_run.py is called in the main checkout, also by a pinned run (#187): it reads the session's records,
+// not the pinned code, and a workspace's permission rule names that one path
+const LOST_RUN_PY = `${AR.replace(/[\\/]\.worktrees[\\/]run-[0-9a-f]{12}$/, '')}/academy/scripts/lost_run.py`
+let lostAsked = 0
+function lostToken(prompt, label) {   // names this question on its command line: this run's args and prompt, hashed (a workflow has no random number)
+  const t = JSON.stringify([A, prompt, label, ++lostAsked])
+  let a = 0x811c9dc5, b = 0x1000193
+  for (let i = 0; i < t.length; i++) { a = Math.imul(a ^ t.charCodeAt(i), 0x01000193) >>> 0; b = Math.imul(b ^ a ^ i, 0x5bd1e995) >>> 0 }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
+}
+async function lostCause(prompt, opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
+  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${LOST_RUN_PY} --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType} --token ${lostToken(prompt, opts.label)}\` once` +
     ' (python3 where there is no py' + (ROOT ? '' : '; <academy repo> is academy.root of the MCP tool workspace_get') +
     '). Fix nothing, whatever it prints: return its whole output verbatim.', { label: 'cause of ' + opts.label, phase: s.phase, agentType: s.agentType, schema: MODEL_OUT, effort: 'low' })
   const w = String(r ? r.output : '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
@@ -347,7 +357,7 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
   const model = await launchModel(opts.agentType, s)
   const r = await launch(prompt, model ? Object.assign({}, opts, { exactModel: model }) : opts)
   if (r !== null || (model && model !== RETRY_FROM)) return r
-  const c = await lostCause(opts, s)   // model null: the agent file's, which only the record names
+  const c = await lostCause(prompt, opts, s)   // model null: the agent file's, which only the record names
   if (c.verdict !== 'usage-limit' || c.model !== RETRY_FROM) {
     s.notes.push(`${opts.label}: the ${c.model || model || 'max-tier'} run returned nothing (${c.verdict}: ${c.cause || 'no cause given'}); not relaunched`)
     return null

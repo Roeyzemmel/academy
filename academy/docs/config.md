@@ -164,7 +164,7 @@ per-workspace map, and the choice:
   map) only when both hold on the record Claude Code kept of it: it was launched on Fable
   (`RETRY_FROM`), and it ended on **Fable's own usage limit**. `agent()` returns `null` with
   no reason, so one clerk stage, `cause of <label>`, runs
-  `academy/scripts/lost_run.py --label <label> --agent <plugin:agent>`, which finds the lost
+  `academy/scripts/lost_run.py --label <label> --agent <plugin:agent> --token <t>`, which finds the lost
   run in the workflow's journal and reads the last entry of its transcript. It answers
   `usage-limit` (Claude Code's error entry says "You've hit your Fable limit"), `other` (the
   account's 5-hour or weekly limit, which stops Opus too; another API error; a skip by the

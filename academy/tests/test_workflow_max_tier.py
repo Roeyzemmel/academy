@@ -55,7 +55,7 @@ const body = new Function('agent', 'launch', 'A', 'AR', 'ROOT', 'plan', 'return 
   const results = []
   for (const l of plan.launches) results.push(await launchMax('brief', { label: l.label, agentType: l.agentType, phase: 'P' }, s))
   return { results, notes: s.notes, fallbacks: MODEL_FALLBACKS, line: fallbackLine() }})()`)
-body(agent, launch, plan.A, '/acad', '/acad', plan).then(r => console.log(JSON.stringify({ result: r, calls })),
+body(agent, launch, plan.A, plan.AR || '/acad', '/acad', plan).then(r => console.log(JSON.stringify({ result: r, calls })),
   e => console.log(JSON.stringify({ error: String(e), calls })))
 """
 
@@ -232,6 +232,37 @@ class TheBlock(unittest.TestCase):
         sys.path.insert(0, str(REPO / "academy" / "scripts"))
         import lost_run                                     # the script finds its caller by this label
         self.assertEqual(calls[1]["label"], lost_run.STAGE_PREFIX + "referee")
+
+    def cause_commands(self, ar, **extra):
+        plan = {"A": dict({"models": {"expert:referee": "fable"}}, **extra), "AR": ar,
+                "launches": [{"label": "referee", "agentType": "expert:referee"}] * 2,
+                "answers": {"referee": [None, None], "cause of referee": self.cause("other", "fable") * 2}}
+        d = tempfile.mkdtemp(prefix="acad-max-")
+        self.addCleanup(shutil.rmtree, d, True)
+        h, b = os.path.join(d, "h.js"), os.path.join(d, "b.js")
+        with open(h, "w", encoding="utf-8") as fh:
+            fh.write(HARNESS)
+        with open(b, "w", encoding="utf-8") as fh:
+            fh.write(block_of(LAUNCHING[0]))
+        p = subprocess.run([NODE, h, b, json.dumps(plan)], capture_output=True, text=True, timeout=60)
+        calls = json.loads(p.stdout.strip().splitlines()[-1])["calls"]
+        return [re.search(r"`(py [^`]*)`", c["prompt"]).group(1) for c in calls if c["label"] == "cause of referee"]
+
+    def test_a_pinned_run_calls_the_script_of_the_main_checkout(self):
+        """#187: the permission rule names that path; the script reads no pinned code."""
+        for ar, want in (("/w/academy", "/w/academy"), ("/w/academy/.worktrees/run-0123456789ab", "/w/academy"),
+                         ("C:\\w\\academy\\.worktrees\\run-0123456789ab", "C:\\w\\academy"),
+                         ("/w/academy/.worktrees/feature", "/w/academy/.worktrees/feature"),
+                         ("/w/.worktrees/run-0123456789ab/x", "/w/.worktrees/run-0123456789ab/x")):
+            for cmd in self.cause_commands(ar):
+                self.assertTrue(cmd.startswith("py %s/academy/scripts/lost_run.py --label " % want), cmd)
+
+    def test_each_question_carries_its_own_token(self):
+        token = lambda c: re.search(r" --token ([0-9a-f]{16})$", c).group(1)      # noqa: E731
+        one, two = map(token, self.cause_commands("/w/academy", claim="s1:X-1"))
+        other, _ = map(token, self.cause_commands("/w/academy", claim="s1:X-2"))
+        self.assertEqual(len({one, two, other}), 3)
+        self.assertEqual(one, token(self.cause_commands("/w/academy", claim="s1:X-1")[0]))   # a resume asks the same
 
     def test_fable_lost_for_another_cause_is_not_relaunched(self):
         res, calls = self.lose("fable", self.cause("other", "fable", "You've hit your 5-hour limit"))
