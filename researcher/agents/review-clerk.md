@@ -35,10 +35,10 @@ in `${CLAUDE_PLUGIN_ROOT}/references/scripts.md`. Use `py` on Windows, `python3`
   as `ticket_to`; a ticket addressed to another instance than the stage's is not moved (`ok`
   false).
 - **decide**: `reviews.py --home <home> decide <subject> --json`, parsed (`home`, `instance`,
-  `landed` and `uncounted` verbatim: the script checks that you read the right home), plus `reproduction`: the
+  `landed`, `kept`, `elsewhere` and `uncounted` verbatim: the script checks that you read the right home), plus `reproduction`: the
   `Reproduction:` line of the landed runs when it is not `none` (else empty). Write nothing.
 - **landed**: `reviews.py --home <home> landed <subject> --run X --known <ids> --json`: its
-  `home` and `found` list, verbatim. Write nothing.
+  `home`, `found` and `unparsed` lists, verbatim. Write nothing, and move no audit file.
 - **settle-plan**: write or check the candidates file the stage names (conclude
   `settle/SKILL.md` step 1: one entry per candidate, `name`, `rank`, `ref`, `detail`
   verbatim from the report), then `settle.py plan <subject> --candidates <file> --json`.
@@ -49,6 +49,8 @@ in `${CLAUDE_PLUGIN_ROOT}/references/scripts.md`. Use `py` on Windows, `python3`
 - **close**: `tickets_update` with `deliver: true` and `result` = the one line the stage
   gives; when the stage says "Mark ... partial", `status: partial` with that `result`
   instead, never `deliver: true` (#100: work done, deliverable not met).
+- **block**: `tickets_update` with `status: blocked`, `waiting_on: ["human"]` and `reason` = the
+  line the stage gives, verbatim; `ok` false with the error in `detail` if it is refused.
 - **put back**: `in-progress -> accepted` (receiver, a ticket started but not worked this
   run): one direct step, no reason, never through `blocked` (#123). The same move puts
   back a ticket taken in any stage below.

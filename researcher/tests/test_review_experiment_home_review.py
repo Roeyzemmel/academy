@@ -2,7 +2,7 @@
 
 Same harness as test_review_experiment_home.py (fake clerks that run the real scripts from the
 other Researcher's home, fake reviewers that end in the real land_review hook). Each
-expectedFailure is a reported defect; drop the decorator with its fix.
+case that relaunched was an expectedFailure until its fix.
 Skipped where node is not installed.
 """
 
@@ -27,7 +27,6 @@ class RelaunchTests(home.HomeCase):
     def launched(self, labels):
         return [x for x in labels if x.startswith("run ")]
 
-    @unittest.expectedFailure
     def test_a_resumed_ticket_does_not_relaunch_a_run_that_landed_elsewhere(self):
         """The pass stops with landed-elsewhere and leaves the ticket in-progress, so the next
         inbox run takes it again. It reads need-A, only notes that runs have landed, and
@@ -38,7 +37,6 @@ class RelaunchTests(home.HomeCase):
             _, labels, _ = self.run_wf(hook_cwd=self.O)
         self.assertEqual(self.launched(labels), [])
 
-    @unittest.expectedFailure
     def test_a_report_kept_unparsed_in_another_home_is_not_relaunched(self):
         """#93 keeps a malformed report under the landing home's _unparsed/. The clerk lists
         only this home's, and reviews.py landed reads no _unparsed/ at all."""
@@ -56,7 +54,6 @@ class RelaunchTests(home.HomeCase):
         self.assertEqual(self.audits(), [])
         self.assertIn("run A did not land twice", " ".join(res["notes"]))
 
-    @unittest.expectedFailure
     def test_a_run_landed_in_a_second_checkout_is_not_relaunched(self):
         """The hook takes the session's cwd first. A second checkout (or worktree) of the
         Researcher home is not in workspace.json, so reviews.py landed never looks there."""
@@ -66,7 +63,6 @@ class RelaunchTests(home.HomeCase):
         self.assertTrue(self.audits(second))
         self.assertEqual(self.launched(labels), ["run A"])
 
-    @unittest.expectedFailure
     def test_a_lost_reading_after_a_run_does_not_deliver_the_ticket(self):
         """As on main: the decide stage returns nothing, the state becomes 'unknown', which is
         not in the waiting list, and the ticket is delivered as 'unknown; verdicts none'."""

@@ -10,8 +10,10 @@ always gives it: the home a clerk happens to sit in is no answer, #184):
     py reviews.py list SUBJECT [--json]          the landed runs for a claim id
     py reviews.py decide SUBJECT [--json]        state, next step, proposed status, grounds
     py reviews.py landed SUBJECT --run A|B [--known ID ...] [--json]
-                                                 the runs landed in ANY Researcher home of the
-                                                 workspace, but for the run ids already known
+                                                 the runs landed in ANY Researcher home (those of
+                                                 workspace.json, the unlisted checkouts the hook
+                                                 landed in, the cwd's), and the reports kept
+                                                 unparsed there, but for the ids already known
     py reviews.py home [--ticket T-NNNN] [--instance researcher@x]
                                                  the home that ticket's (or instance's) pass
                                                  decides in, as JSON; an error, never a guess
@@ -30,9 +32,11 @@ The decision table (run B only after a positive run A; neither run sees the othe
     different commits, or different outcomes   unresolved
 
 ``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
-run of the subject in any Researcher home (``landed``), and the landed runs of the current
-round the table does not count (``uncounted``: a run launched twice, #184). Those change no
-state: the table reads one A and one B, as above.
+run of the subject in any Researcher home (``landed``) and of the reports kept unparsed
+(``kept``), the landed runs outside this home (``elsewhere``: path, ticket, and ``move_to``,
+the folder where it would count), and the landed runs of the current round the table does
+not count (``uncounted``: a run launched twice, #184). Those change no state: the table
+reads one A and one B, as above.
 
 A cleared pair proposes ``supported`` (outcome supports) or ``refuted`` (outcome refutes);
 never ``proved``. The grounds object is the shape the MCP ``claims_set_status`` checks
@@ -125,21 +129,43 @@ def _slashes(path):
 
 def landed_anywhere(subject, home=None, ws=None):
     """``[(home, instance, run)]``: the landed runs of ``subject`` in ``home`` and in every
-    Researcher home of workspace.json. The land_review hook picks its own home (the
-    session's cwd first), so a run can land elsewhere than where the pass decides."""
-    ws = ws if ws is not None else rs.workspace_or_none()
-    homes = [home] if home else []
-    homes += [i["home"] for _, i in sorted(((ws or {}).get("instances") or {}).items())
-              if i.get("role") == "researcher" and i.get("home")]
+    other home a review can have landed in (``rs.review_homes``). The land_review hook picks
+    its own home (the session's cwd first), so a run can land elsewhere than where the pass
+    decides. A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
     out, seen = [], set()
-    for h in homes:
-        found, cfg, instance = rs.researcher_home(h, ws)
-        if not found or os.path.realpath(found) in seen:
-            continue
-        seen.add(os.path.realpath(found))
-        out += [(_slashes(found), instance, r)
-                for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject)]
+    for found, cfg, instance in rs.review_homes(home, ws):
+        for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject):
+            if r.get("run_id") and r["run_id"] in seen:
+                continue
+            seen.add(r.get("run_id"))
+            out.append((_slashes(found), instance, r))
     return out
+
+
+def kept_unparsed(subject, home=None, ws=None):
+    """``[(home, instance, id, path, problems)]``: the reports of ``subject`` (or of no
+    subject the hook could read) kept under ``_unparsed/`` in any of those homes."""
+    out = []
+    for found, cfg, instance in rs.review_homes(home, ws):
+        folder = os.path.join(rs.notebook_paths(found, cfg)["audits"], "_unparsed")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name)
+            try:
+                meta, _ = ac.read_frontmatter(rs.read_text(path) or "")
+            except ac.AcademyError:
+                continue
+            if name.endswith(".md") and meta.get("subject") in (None, "", subject):
+                out.append((_slashes(found), instance, name[:-3], _slashes(path), meta.get("problems") or []))
+    return out
+
+
+def _ticket(r):
+    """The ticket a landed run names, or '' (none, or no ticket id)."""
+    return r["ticket"] if ac.RE_TICKET_ID.match(str(r.get("ticket") or "")) else ""
+
+
+def _inside(path, folder):
+    return os.path.realpath(path).startswith(os.path.join(os.path.realpath(folder), ""))
 
 
 def resolve_home(ticket=None, instance=None, ws=None):
@@ -319,16 +345,22 @@ def main(argv=None):
         home, _, instance = rs.researcher_home(args.home or os.getcwd())
         # the home as it was given, so a caller can compare it with the one it asked for
         home = _slashes(args.home or home)
+        # where a run that landed elsewhere would have to be, to count here
+        move_to = _slashes(os.path.join(audits, rs.subject_slug(args.subject))) if args.cmd in ("landed", "decide") else None
         if args.cmd == "landed":
-            found = [{"home": h, "instance": i, "here": os.path.realpath(r["path"]).startswith(
-                          os.path.join(os.path.realpath(audits), "")),
-                      "run_id": run_id(r), "verdict": _v(r) or r.get("verdict"), "path": r["path"]}
+            found = [{"home": h, "instance": i, "here": _inside(r["path"], audits),
+                      "run_id": run_id(r), "verdict": _v(r) or r.get("verdict"), "path": r["path"],
+                      "ticket": _ticket(r), "move_to": move_to}
                      for h, i, r in landed_anywhere(args.subject, args.home or home)
                      if r["run"] == args.run and run_id(r) not in args.known]
+            unparsed = [{"home": h, "instance": i, "here": _inside(p, audits), "path": p, "problems": probs}
+                        for h, i, k, p, probs in kept_unparsed(args.subject, args.home or home)
+                        if k not in args.known]
             if args.json:
-                print(json.dumps({"home": home, "found": found}, ensure_ascii=False, indent=1))
+                print(json.dumps({"home": home, "found": found, "unparsed": unparsed}, ensure_ascii=False, indent=1))
             else:
-                print("\n".join("%s  %s  %s" % (f["run_id"], f["verdict"], f["path"]) for f in found)
+                print("\n".join(["%s  %s  %s" % (f["run_id"], f["verdict"], f["path"]) for f in found] +
+                                ["unparsed  %s  (%s)" % (u["path"], "; ".join(u["problems"])) for u in unparsed])
                       or "(no new run %s landed for %s in any Researcher home)" % (args.run, args.subject))
             return 0
         if args.cmd == "pending":
@@ -349,8 +381,13 @@ def main(argv=None):
                     print("(no landed runs for %s)" % args.subject)
             return 0 if rows else 1
         d = decide(runs)
+        everywhere = landed_anywhere(args.subject, args.home or home)
         d.update(home=home, instance=instance, uncounted=uncounted(runs),
-                 landed=[run_id(r) for _, _, r in landed_anywhere(args.subject, args.home or home)])
+                 landed=[run_id(r) for _, _, r in everywhere],
+                 kept=[k for _, _, k, _, _ in kept_unparsed(args.subject, args.home or home)],
+                 elsewhere=[{"run": r["run"], "path": r["path"], "home": h, "instance": i, "move_to": move_to,
+                             "ticket": _ticket(r)}
+                            for h, i, r in everywhere if not _inside(r["path"], audits)])
         if args.json:
             print(json.dumps(d, ensure_ascii=False, indent=1))
         else:

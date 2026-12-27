@@ -7,7 +7,9 @@ writes or an MCP write tool.
 Scope: the stopping agent is ``experiment-reviewer`` (namespace stripped). The Researcher
 home is the one the session's cwd lies in (``_researcher.researcher_home``); from anywhere
 else (an inbox run from the workspace root, #93) it is the home of the instance the
-record's ``Ticket`` is addressed to, else the workspace's only Researcher instance. With no
+record's ``Ticket`` is addressed to, else the workspace's only Researcher instance. A
+home workspace.json does not list (a second checkout, a worktree) is noted, so that
+``reviews.py landed`` looks there too (``rs.note_landing``). With no
 home found the report is not landed and the hook says so (a ``systemMessage``), never
 silently: before #93 every review run from the workspace root was lost this way.
 
@@ -191,6 +193,7 @@ def land(event, ws=None, date=None):
         meta = {"subject": fields.get("subject") or None, "problems": probs,
                 "landed": date, "landed_by": "researcher/land_review"}
         ac.atomic_write(path, render(meta, report or "(empty report)"))
+        rs.note_landing(home, ws)
         return "unparsed", path
     model_id = str(t_model or fields.get("model") or "").strip()
     model = model_family(model_id)
@@ -221,6 +224,7 @@ def land(event, ws=None, date=None):
         "landed_by": "researcher/land_review",
     }
     ac.atomic_write(path, render(meta, report))
+    rs.note_landing(home, ws)
     return "landed", path
 
 

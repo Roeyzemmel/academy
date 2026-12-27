@@ -55,7 +55,7 @@ body(Object.assign({ nested: true, models: { 'expert:rigor-reviewer': 'fable', '
 def dec(state, verdicts=(), grounds=None, problems=(), status=None, repro=""):
     return {"state": state, "next": "", "verdicts": list(verdicts), "proposed_status": status,
             "grounds": grounds, "grounds_problems": list(problems), "reasons": [],
-            "reproduction": repro, "home": HOME, "instance": "", "landed": [], "uncounted": []}
+            "reproduction": repro, "home": HOME, "instance": "", "landed": [], "kept": [], "elsewhere": [], "uncounted": []}
 
 
 def prep(state="need-A", **kw):
@@ -68,7 +68,7 @@ def prep(state="need-A", **kw):
 GROUNDS = {"basis": "computation", "commit": "abc123", "outcome": "supports",
            "verdicts": [{"verdict": "SOUND", "run_id": "a"}, {"verdict": "SOUND", "run_id": "b"}]}
 OK = {"ok": True, "detail": "done"}
-NOT_LANDED = {"home": HOME, "found": []}      # reviews.py landed: no new file in any home
+NOT_LANDED = {"home": HOME, "found": [], "unparsed": []}      # reviews.py landed: no new file in any home
 
 
 @unittest.skipUnless(NODE, "node is not installed")

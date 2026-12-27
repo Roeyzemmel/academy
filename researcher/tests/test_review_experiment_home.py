@@ -35,14 +35,19 @@ const src = fs.readFileSync(process.argv[2], 'utf8').replace(/^export const meta
 const plan = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'))
 const calls = []
 let runs = 0
-// the command a stage gives: a whole one, else the script's alias with the subcommand the stage asks for
-function command(prompt) {
-  const all = [...prompt.matchAll(/`(py [^`]*reviews\.py[^`]*)`/g)].map(m => m[1])
-  const whole = all.find(c => / (decide|landed|home) /.test(c + ' '))
-  return whole || all[0] + ' decide ' + plan.subject + ' --json'
+// the command a stage gives, as a clerk reads it: the whole one, else (as before #184) the
+// script it names plus the subcommand its label asks for. A stage that names no reviews.py is
+// an error, never a reading: a test must not fail because the fake clerk had nothing to run.
+function command(prompt, label) {
+  const sub = /^landed /.test(label) ? 'landed' : label === 'home' ? 'home' : 'decide'
+  const all = [...prompt.matchAll(/`(py [^`]*reviews\.py)([^`]*)`/g)]
+  if (!all.length) throw new Error('stage ' + label + ' names no reviews.py command')
+  const whole = all.find(m => m[2].split(' ').includes(sub))
+  if (!whole && sub !== 'decide') throw new Error('stage ' + label + ' gives no ' + sub + ' command')
+  return whole ? whole[1] + whole[2] : all[0][1] + all[0][2] + ' decide ' + plan.subject + ' --json'
 }
-function sh(prompt) {
-  const cmd = command(prompt).replace(/^py /, '"' + plan.python + '" ')
+function sh(prompt, label) {
+  const cmd = command(prompt, label).replace(/^py /, '"' + plan.python + '" ')
   const r = cp.spawnSync(cmd, { shell: true, cwd: plan.clerk_cwd, encoding: 'utf8' })
   let v = null
   try { v = JSON.parse(r.stdout) } catch (e) { v = null }
@@ -61,11 +66,11 @@ async function agent(prompt, opts) {
     return report
   }
   if (/^claim-keeper/.test(opts.label)) return 'done'
-  if (opts.label === 'close') return { ok: true, detail: '' }
-  const r = sh(prompt)
+  if (opts.label === 'close' || opts.label === 'block') return { ok: true, detail: '' }
+  const r = sh(prompt, opts.label)
   call.ran = r
   if (opts.label === 'home') return r.out || { home: '', instance: '', why: r.err }
-  if (opts.label === 'prepare') return { ok: true, report: 'P-0009', result: 'results/x.json', has_candidates: false, unparsed_before: [],
+  if (opts.label === 'prepare' || (calls.length === 1 && /^settle-(review|conclude)$/.test(plan.args.mode || ''))) return { ok: true, report: 'P-0009', result: 'results/x.json', has_candidates: false, unparsed_before: [],
     ticket_to: plan.ticket_to, decide: Object.assign({ reproduction: '' }, r.out) }
   return Object.assign({ reproduction: '' }, r.out)
 }
@@ -123,7 +128,11 @@ class PassHomeTests(HomeCase):
 
     def test_the_table_is_read_in_the_tickets_home_whatever_the_clerks_cwd(self):
         """#184: two launches of A, 'run A did not land twice', with both landed."""
-        res, labels, _ = self.run_wf()
+        res, labels, calls = self.run_wf()
+        # before the fix: both runs of A here, and the clerks' readings of the other home need-A
+        self.assertNotIn("run A did not land twice; the pass stops here", res["notes"],
+                         "landed in the ticket's home: %s; the clerks read: %s" % (
+                             self.audits(), [c["ran"]["out"]["state"] for c in calls if c.get("ran")]))
         self.assertEqual([x for x in labels if x.startswith("run ")], ["run A", "run B"], res["notes"])
         self.assertEqual(res["outcome"], "cleared")
         self.assertEqual(len(self.audits()), 2)
@@ -231,20 +240,131 @@ class PassHomeTests(HomeCase):
 
     def test_a_run_landed_in_another_home_is_not_relaunched(self):
         """The hook takes the session's cwd first: a session in the other Researcher's home."""
-        res, labels, _ = self.run_wf(hook_cwd=self.O)
-        self.assertEqual(labels, ["prepare", "run A", "decide", "landed A"])
+        res, labels, calls = self.run_wf(hook_cwd=self.O)
+        self.assertEqual(labels, ["prepare", "run A", "decide", "landed A", "block"])
+        self.assert_blocked(res, calls, self.O + "/audits/ew-check/")
         self.assertEqual(res["outcome"], "landed-elsewhere")
         self.assertIn("researcher@old", res["reason"])
         self.assertIn(self.O + "/audits/ew-check/", res["runs"][0]["file"])
 
-    def test_a_run_of_an_earlier_pass_elsewhere_is_no_landing_of_this_one(self):
-        self.land("A", home=self.O, agent_id="old-1")
-        res, labels, calls = self.run_wf(hook_cwd=self.L, answers={"landed A": []}, reports=["GARBLED"])
-        # neither launch lands (a malformed report): the earlier run elsewhere is not taken for it
+    def assert_blocked(self, res, calls, where):
+        """The ticket is blocked on the human, and its reason names the file and what to do."""
+        self.assertTrue(res["ticket_blocked"])
+        p = next(c for c in calls if c["label"] == "block")["prompt"]
+        for part in ("ticket: T-0003", 'waiting_on ["human"]', "landed at " + where,
+                     "move that file into %s/audits/ew-check;" % self.R, "release the ticket"):
+            self.assertIn(part, p)
+
+    def test_a_run_landed_elsewhere_stops_a_resumed_pass_before_any_launch(self):
+        self.land("A", home=self.O, agent_id="a1")
+        res, labels, calls = self.run_wf()
+        self.assertEqual((res["outcome"], labels), ("landed-elsewhere", ["prepare", "block"]))
+        self.assert_blocked(res, calls, self.O + "/audits/ew-check/2026-09-27-A.md")
+        # moved as the reason says, the pass goes on at run B
+        os.makedirs(os.path.join(self.R, "audits", "ew-check"))
+        shutil.move(os.path.join(self.O, "audits", "ew-check", "2026-09-27-A.md"), os.path.join(self.R, "audits", "ew-check"))
+        res, labels, _ = self.run_wf()
+        self.assertEqual([x for x in labels if x.startswith("run ")], ["run B"], res["notes"])
+        self.assertEqual(res["outcome"], "cleared")
+
+    def test_a_run_b_landed_elsewhere_stops_a_resumed_pass_too(self):
+        self.land("A", agent_id="a1")
+        self.land("B", home=self.O, agent_id="b1")
+        _, labels, _ = self.run_wf()
+        self.assertEqual(labels, ["prepare", "block"])
+
+    def test_a_block_that_fails_is_said(self):
+        self.land("A", home=self.O, agent_id="a1")
+        res, _, _ = self.run_wf(answers={"block": [{"ok": False, "detail": "refused"}]})
+        self.assertFalse(res["ticket_blocked"])
+        self.assertIn("could not be blocked (refused)", " ".join(res["notes"]))
+
+    def test_a_second_checkout_that_holds_the_same_runs_is_no_second_landing(self):
+        self.land("A", agent_id="a1")
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
+        shutil.copytree(self.R, second)
+        self.land("A", home=second, agent_id="other", date="2026-09-20")      # makes the hook note the checkout
+        os.remove(os.path.join(second, "audits", "ew-check", "2026-09-20-A.md"))
+        res, labels, _ = self.run_wf()
+        self.assertEqual([x for x in labels if x.startswith("run ")], ["run B"], res["notes"])
+
+    def test_a_report_kept_unparsed_elsewhere_is_named(self):
+        res, labels, _ = self.run_wf(answers={"landed A": [{"home": self.R, "found": [], "unparsed": [
+            {"path": "/x/audits/_unparsed/d.md", "home": "/x", "instance": "researcher@old", "here": False, "problems": ["missing 'Run:'"]}]}]},
+            hook_cwd=self.L, reports=["GARBLED"])
+        self.assertEqual((labels[-2:], res["outcome"], res["ticket_blocked"]), (["landed A", "block"], "unlanded", True))
+        self.assertIn("/x/audits/_unparsed/d.md (missing 'Run:')", res["reason"])
+
+    def test_a_run_another_ticket_landed_meanwhile_is_not_this_ones(self):
+        other = {"path": "/x/audits/ew-check/z-A.md", "home": "/x", "instance": "researcher@old", "here": False, "ticket": "T-0009"}
+        res, labels, _ = self.run_wf(answers={"landed A": [{"home": self.R, "found": [other], "unparsed": []}] * 2},
+                                     hook_cwd=self.L, reports=["GARBLED"])
+        self.assertNotIn("block", labels)
+        self.assertIn("run A did not land twice", " ".join(res["notes"]))
+
+    def test_only_a_home_workspace_json_does_not_list_is_noted(self):
+        noted = os.path.join(self.tmp, "landed-homes")
+        self.land("A", agent_id="a1")
+        self.assertFalse(os.path.exists(noted))
+        second = os.path.join(self.tmp, "second")
+        shutil.copytree(self.R, second)
+        self.land("B", home=second, agent_id="b1")
+        self.land("B", home=second, agent_id="b2")
+        self.assertEqual(len(os.listdir(noted)), 1)
+        shutil.rmtree(second)                    # a removed worktree is skipped
+        res, _, _ = self.run_wf()
+        self.assertEqual(res["outcome"], "cleared", res["notes"])
+
+    # ---- a home written another way, a stage that returned nothing ----
+
+    def test_a_home_with_dots_is_the_same_home(self):
+        base = self.R.rsplit("/", 1)
+        for h in (base[0] + "/old/../" + base[1] + "/", base[0] + "/./" + base[1], base[0] + "//" + base[1]):
+            with self.subTest(home=h):
+                res, labels, _ = self.run_wf(home=h)
+                self.assertEqual((res["outcome"], res["home"]), ("cleared", self.R), res["notes"])
+                self.assertNotIn("decide (again)", labels)
+                shutil.rmtree(os.path.join(self.R, "audits"))
+
+    def test_a_windows_or_unc_home_is_kept_and_tidied(self):
+        for given, home in (("C:\\a\\..\\b\\", "C:/b"), ("\\\\srv\\share\\.\\r", "//srv/share/r")):
+            table = {"state": "cleared", "home": home.lower() if home[0] == "C" else home, "landed": [], "kept": [], "elsewhere": [], "verdicts": [], "reproduction": ""}
+            res, labels, _ = self.run_wf(home=given, answers={"prepare": [
+                {"ok": True, "report": "", "result": "", "has_candidates": False, "unparsed_before": [], "ticket_to": "researcher@t", "decide": table}]})
+            self.assertEqual((res["home"], res["outcome"]), (home, "cleared"), labels)
+
+    def test_a_relative_home_is_settled_by_the_ticket_or_refused(self):
+        name = self.R.rsplit("/", 1)[1]
+        for h in (name, "./" + name, "../" + name):
+            with self.subTest(home=h):
+                res, labels, _ = self.run_wf(home=h)
+                self.assertEqual((labels[0], res["outcome"], res["home"]), ("home", "cleared", self.R), res["notes"])
+                shutil.rmtree(os.path.join(self.R, "audits"))
+        res, labels, _ = self.run_wf(home=self.O.rsplit("/", 1)[1])          # another Researcher's
+        self.assertEqual((res["outcome"], labels), ("not-started", ["home"]))
+        res, labels, _ = self.run_wf(home=name, ticket=None, instance=None)
+        self.assertEqual((res["outcome"], labels), ("not-started", []))
+        self.assertIn("not absolute", res["reason"])
+
+    def test_a_lost_stage_never_delivers_the_ticket(self):
+        res, labels, _ = self.run_wf(answers={"decide": [None]})
+        self.assertEqual((res["outcome"], labels[-1]), ("unread", "decide"))
+        self.land("B", agent_id="b1", date="2099-01-01")
+        res, labels, _ = self.run_wf(mode="settle-conclude", candidates="/c.json", answers={"settle-decide": [None]})
+        self.assertEqual((res["state"], labels), ("cleared", ["decide", "settle-decide"]))
+        self.assertIn("settle-decide stage returned nothing", " ".join(res["notes"]))
+
+    def test_a_run_of_another_ticket_elsewhere_is_no_landing_of_this_one(self):
+        path = self.land("A", home=self.O, agent_id="old-1")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        write(path, text.replace("ticket: T-0003", "ticket: T-0002"))
+        res, labels, calls = self.run_wf(hook_cwd=self.L, reports=["GARBLED"])
+        # neither launch lands (a malformed report): the other review's run is not taken for it
         self.assertEqual([x for x in labels if x.startswith("run ")], ["run A", "run A (relaunch)"])
         self.assertIn("--known old-1", next(c for c in calls if c["label"] == "landed A")["prompt"])
         self.assertIn("run A did not land twice", " ".join(res["notes"]))
-        self.assertIn("runs of it have landed (old-1)", res["notes"][0])
+        self.assertIn("landed for another review", res["notes"][0])
 
     def test_a_lost_landed_stage_relaunches_nothing(self):
         res, labels, _ = self.run_wf(hook_cwd=self.L, reports=["GARBLED"], answers={"landed A": [None]})

@@ -23,7 +23,8 @@ export const meta = {
 // home of the ticket's receiver, by script; else it does not start), every command carries it
 // as --home, and every reading of the table says which home it read: another one is read once
 // more, then the pass stops. A run is relaunched only after reviews.py landed found no new file
-// of it in any Researcher home.
+// of it in any Researcher home, and a run already landed in another home for this ticket stops
+// the pass before a launch: the ticket is blocked on the human, naming the file and the move.
 
 const A = args || {}
 
@@ -151,16 +152,23 @@ const DECIDE = {
     home: { type: 'string', description: 'the home decide --json printed, verbatim: where it looked' },
     instance: { type: 'string', description: 'the instance decide --json printed' },
     landed: { type: 'array', items: { type: 'string' }, description: 'the landed run ids decide --json printed, verbatim' },
+    kept: { type: 'array', items: { type: 'string' }, description: 'the kept list decide --json printed, verbatim' },
+    elsewhere: { type: 'array', description: 'the elsewhere list decide --json printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
+      run: { type: 'string' }, path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, ticket: { type: 'string' }, move_to: { type: 'string' } },
+      required: ['run', 'path', 'ticket', 'move_to'] } },
     uncounted: { type: 'array', items: { type: 'string' }, description: 'the uncounted list decide --json printed, verbatim' },
     unparsed: { type: 'array', items: { type: 'string' }, description: 'files under the audits folder\'s _unparsed/ landed today whose subject is this subject (a report the hook could not parse), each with its problems; else empty' },
   },
-  required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction', 'home', 'landed'],
+  required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction', 'home', 'landed', 'kept', 'elsewhere'],
 }
 const LANDED = { type: 'object', properties: {
   home: { type: 'string', description: 'the home it printed, verbatim' },
   found: { type: 'array', description: 'the found list it printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
-    path: { type: 'string' }, run_id: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, verdict: { type: 'string' }, here: { type: 'boolean' } },
-    required: ['path', 'here'] } } }, required: ['home', 'found'] }
+    path: { type: 'string' }, run_id: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, verdict: { type: 'string' }, here: { type: 'boolean' }, ticket: { type: 'string' }, move_to: { type: 'string' } },
+    required: ['path', 'here', 'ticket'] } },
+  unparsed: { type: 'array', description: 'the unparsed list it printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
+    path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, here: { type: 'boolean' }, problems: { type: 'array', items: { type: 'string' } } },
+    required: ['path', 'here', 'problems'] } } }, required: ['home', 'found', 'unparsed'] }
 const WHERE = { type: 'object', properties: { home: { type: 'string', description: 'the home it printed, or empty when it printed an error' },
   instance: { type: 'string', description: 'the instance it printed, or empty' }, error: { type: 'string', description: 'its error line, or empty' } }, required: ['home', 'instance'] }
 const PREP = {
@@ -207,7 +215,21 @@ const PACKET = { type: 'object', properties: { ok: { type: 'boolean' }, packet: 
 const ROOT = A.root ? A.root.replace(/[\\/]+$/, '') : null
 const AR = ROOT || '<academy repo>'
 const slashes = p => String(p || '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
-let HOME = slashes(A.home)           // the one home this pass reads and writes; settled before any stage that needs it
+const absolute = p => /^([a-z]:)?\//i.test(p)
+const tidy = p => {                  // as Python's abspath writes it: no '.', '..' or doubled slash
+  const q = slashes(p), root = (/^\/\/(?!\/)|^([a-z]:)?\//i.exec(q) || [''])[0], parts = []   // '//': a UNC path
+  for (const x of q.slice(root.length).split('/')) {
+    if (!x || x === '.') continue
+    if (x !== '..') parts.push(x)
+    else if (parts.length && parts[parts.length - 1] !== '..') parts.pop()
+    else if (!root) parts.push(x)
+  }
+  return root + parts.join('/')
+}
+// the one home this pass reads and writes, absolute; settled before any stage that needs it
+const folded = p => absolute(HOME) && HOME[0] !== '/' ? p.toLowerCase() : p   // Windows paths compare without case
+const GIVEN = tidy(A.home)
+let HOME = absolute(GIVEN) ? GIVEN : ''
 let INSTANCE = String(A.instance || '').trim()
 const reviewsPy = () => `py ${AR}/researcher/scripts/reviews.py --home "${HOME}"`
 const settlePy = () => `py ${AR}/researcher/scripts/settle.py --home "${HOME}"`
@@ -345,7 +367,8 @@ const out = { subject: A.subject, mode: MODE, notes, runs: [], to_file: [], laun
 phase('Prepare')
 if (!HOME) {
   const from = (A.ticket ? ` --ticket ${A.ticket}` : '') + (INSTANCE ? ` --instance ${INSTANCE}` : '')
-  const why = 'no args.home: give the Researcher home the ticket is addressed to (home and instance)'
+  // a relative home says nothing to a clerk that may sit anywhere: the ticket settles it
+  const why = (GIVEN ? `args.home ${A.home} is not absolute` : 'no args.home') + ': give the Researcher home the ticket is addressed to (home and instance)'
   const w = from ? await clerk('home', [`Run \`py ${AR}/researcher/scripts/reviews.py home${from}\` once and return the home and the instance it prints; ` +
     'an error: both empty, and its line in error. Look for no home yourself.'], WHERE, 'Prepare') : null
   if (!w || !slashes(w.home)) {
@@ -353,16 +376,16 @@ if (!HOME) {
     log('not started: ' + reason)
     return Object.assign(out, { outcome: 'not-started', reason })
   }
-  HOME = slashes(w.home)
+  HOME = tidy(w.home)
+  const tail = GIVEN.split('/').filter(x => x && x !== '..' && x !== '~').join('/')
+  if (tail && !`/${folded(HOME)}`.endsWith('/' + folded(tail)))
+    return Object.assign(out, { outcome: 'not-started', reason: `args.home ${A.home} is not absolute, and is not the home of ${w.instance} (${HOME})` })
   INSTANCE = INSTANCE || w.instance
 }
 Object.assign(out, { home: HOME, instance: INSTANCE })
 
 // ---- The table, read in HOME ----------------------------------------------------------
-const sameHome = x => {              // Windows paths compare without case
-  const n = p => { const q = slashes(p); return /^[a-z]:\//i.test(q) ? q.toLowerCase() : q }
-  return !!(x && x.home) && n(x.home) === n(HOME)
-}
+const sameHome = x => !!(x && x.home) && folded(tidy(x.home)) === folded(HOME)
 const DECIDE_CMD = () => `\`${reviewsPy()} decide ${A.subject} --json\``
 const unread = x => `the table was read in ${(x && x.home) || 'a home it did not name'}, not in ${HOME}`
 // null: a lost stage; a reading of another home is asked for once more, then returned as it is
@@ -405,8 +428,29 @@ if (!sameHome(d)) {
   if (!sameHome(d)) return Object.assign(out, { outcome: 'not-started', reason: d ? unread(d) : 'the decide stage returned nothing' })
 }
 
-if (d.state === 'need-A' && (d.landed || []).length)
-  notes.push(`${HOME} has no run A of ${A.subject}, but runs of it have landed (${d.landed.join(', ')}): another Researcher reviewed it, or a run landed in the wrong home (reviews.py landed names the files)`)
+// a run of THIS review in another home: its ticket, or no ticket and this instance's own second
+// checkout. Another ticket's is another Researcher's review of the same subject: noted only.
+const ours = f => f.ticket ? f.ticket === A.ticket : !!f.instance && f.instance === INSTANCE
+const others = (d.elsewhere || []).filter(f => !ours(f))
+if (others.length) notes.push(`runs of ${A.subject} landed for another review, not read here: ${others.map(f => f.path).join(', ')}`)
+// The pass stops, and the ticket waits on the human: left in-progress, the next inbox run
+// would launch the run again.
+async function block(outcome, reason, todo) {
+  const line = `${reason}. To do: ${todo}`
+  notes.push(`${line}; not relaunched`)
+  if (A.ticket) {
+    const b = await clerk('block', [`ticket: ${A.ticket}`, `Move it to blocked, waiting_on ["human"], with exactly this reason: "${line.replace(/"/g, "'")}".`], DONE, 'Record')
+    out.ticket_blocked = !!(b && b.ok)
+    if (!out.ticket_blocked) notes.push(`${A.ticket} could not be blocked (${b ? b.detail || 'no reason given' : 'the stage returned nothing'}): block it by hand with that reason`)
+  }
+  return Object.assign(out, { outcome, reason: line })
+}
+async function landedElsewhere(run, f) {
+  out.runs.push({ run, landed: true, file: f.path })
+  return block('landed-elsewhere', `run ${run} landed at ${f.path}, in ${f.home || 'another home'}${f.instance ? ` (${f.instance})` : ''}, not in ${HOME}`,
+    `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the audits folder it is in; ` +
+    'then release the ticket (/academy:decide): the pass goes on from where the pair stands')
+}
 
 // ---- Review: the table says which run; one relaunch for a run that did not land ----
 phase('Review')
@@ -417,11 +461,13 @@ if (!LATER) {
     const run = d.state === 'need-A' ? 'A' : 'B'
     tried[run] = (tried[run] || 0) + 1
     if (tried[run] > 2) { notes.push(`run ${run} did not land twice; the pass stops here`); break }
+    const misplaced = (d.elsewhere || []).find(f => f.run === run && ours(f))
+    if (misplaced) return await landedElsewhere(run, misplaced)
     const text = await launchMax(brief(run, result, A.ticket, report), {
       label: `run ${run}${tried[run] > 1 ? ' (relaunch)' : ''}`, phase: 'Review', agentType: REVIEWER }, { agentType: CLERK, phase: 'Review', notes })
     if (text === null) { notes.push(`run ${run} lost (no result: a limit or an API error); nothing further launched`); out.runs.push({ run, lost: true }); break }
     const before = d.state
-    ;(d.landed || []).forEach(x => known.add(String(x)))
+    ;(d.landed || []).concat(d.kept || []).forEach(x => known.add(String(x)))
     // after A the table can say anything but need-A, after B neither need-A nor need-B
     const moved = x => run === 'A' ? x.state !== 'need-A' : !['need-A', 'need-B'].includes(x.state)
     const stop = (outcome, reason, row) => {
@@ -431,7 +477,7 @@ if (!LATER) {
     }
     d = await readTable('If the state is still ' + before +
       ', also list in unparsed the files under the audits folder\'s _unparsed/ whose subject is this subject, each as "<file name>: <its problems>".')
-    if (!d) { notes.push('the decide stage returned nothing'); break }
+    if (!d) return stop('unread', 'the decide stage returned nothing', { landed: null })
     if (!sameHome(d)) return stop('unread', unread(d), { landed: null })
     if (!moved(d)) {
       // #93: a run that reported but did not land is not relaunched blind: the hook kept
@@ -447,16 +493,22 @@ if (!LATER) {
       // #174: the file of the run just made is looked for by its id (new since the run was
       // launched), in every Researcher home, before another blind run is paid for
       const ids = [...known].filter(x => /^[\w.@+-]+$/.test(x))
-      const l = await clerk('landed', [`Run \`${reviewsPy()} landed ${A.subject} --run ${run}${ids.length ? ' --known ' + ids.join(' ') : ''} --json\` once and return its home and its found list. Write nothing.`],
+      const l = await clerk('landed', [`Run \`${reviewsPy()} landed ${A.subject} --run ${run}${ids.length ? ' --known ' + ids.join(' ') : ''} --json\` once and return its home, its found list and its unparsed list. Write nothing.`],
         LANDED, `landed ${run}`, 'Review')
       if (!l || !sameHome(l)) return stop('unread', `whether it landed is not known (${l ? `the landed stage looked for ${l.home || 'no home'}` : 'the landed stage returned nothing'})`, { landed: null })
-      const here = l.found.find(f => f.here), there = l.found.find(f => !f.here)
+      const here = l.found.find(f => f.here), there = l.found.find(f => !f.here && (!f.ticket || f.ticket === A.ticket))   // not a run another ticket's pass landed meanwhile
+      const kept = (l.unparsed || []).find(f => !f.here)     // one of this home is the decide stage's to list, above
       if (here) {
         notes.push(`run ${run} landed (${here.path}), but the table said ${d.state}: read once more`)
         d = await readTable(`${here.path} is a landed run ${run} of this subject.`, 'decide (landed)')
         if (!d || !sameHome(d) || !moved(d)) return stop('unread', `it landed at ${here.path}, and the table still reads ${d ? d.state : 'nothing'}`, { landed: true, file: here.path })
       } else if (there) {
-        return stop('landed-elsewhere', `it landed at ${there.path}, in the home of ${there.instance || there.home}, not in ${HOME}`, { landed: true, file: there.path })
+        return await landedElsewhere(run, there)
+      } else if (kept) {
+        const why = (kept.problems || []).join('; ') || 'no problem named'
+        out.runs.push({ run, landed: false, unparsed: [`${kept.path}: ${why}`] })
+        return await block('unlanded', `run ${run}'s report could not be parsed and was kept in another home, at ${kept.path} (${why})`,
+          `read it there; the pass does not count it, and releasing the ticket (/academy:decide) has run ${run} done again`)
       } else if (d.state !== before) {
         return stop('unread', `the table went from ${before} back to ${d.state}`, { landed: false })
       } else {
@@ -564,6 +616,7 @@ if (MODE === 'settle-conclude') {
     `Copy the verdicts into the candidates file, then run \`${settlePy()} decide ${A.subject} --candidates "${A.candidates}" --json\` and \`${settlePy()} record ${A.subject} --candidates "${A.candidates}"\`; return the decision parsed and the record path.`,
   ], SETTLED, 'Record')
   out.settle = s
+  if (!s) notes.push('the settle-decide stage returned nothing: nothing is concluded and the ticket is not delivered; run settle-conclude again')
   for (const name of (s && CLEARED.includes(out.state) ? s.recordable : [])) {
     const row = (s.rows || []).find(r => r.name === name) || {}
     out.to_keeper = out.to_keeper || []
@@ -576,7 +629,9 @@ if (MODE === 'settle-conclude') {
 }
 
 // ---- the ticket -----------------------------------------------------------------
-const waiting = ['need-A', 'need-B'].includes(out.state) || out.to_file.length ||
+// a ticket is delivered on a decision of the table, never on a stage that returned nothing
+const decided = ['not-cleared', 'unresolved'].concat(CLEARED).includes(out.state) && !(MODE === 'settle-conclude' && !out.settle)
+const waiting = !decided || out.to_file.length ||
   MODE === 'settle-audit' || MODE === 'settle-review' || !!out.reproduction_ticket   // tickets are out
 if (A.ticket && !waiting) {
   const v = (d && d.verdicts || []).join(', ') || 'none'
