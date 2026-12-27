@@ -225,6 +225,21 @@ def _links(rec, field):
     return [_qualify(x, rec["ns"]) for x in _as_list(rec["meta"].get(field))]
 
 
+def _targets(rec, field):
+    """The records ``_links`` leads to: an item input ``ns:id#C1`` (#180) to its record."""
+    return [x if x.startswith("bib:") else re.sub(r"#\S+$", "", x)
+            for x in _links(rec, field)]
+
+
+def item_statuses(meta):
+    """``{key: status}`` of a structured record's ``items`` (a map, or the text the
+    lenient reading keeps of it: ``C1: [proved] C2: [proved-modulo, x]``)."""
+    v = meta.get("items")
+    if isinstance(v, dict):
+        return {str(k): str((_as_list(x) or [""])[0]) for k, x in v.items()}
+    return dict(re.findall(r"(\S+):\s*\[\s*([a-z-]+)", str(v or "")))
+
+
 def _latex_env(path, label, limit=MAX_TEXT):
     """The LaTeX environment carrying ``\\label{label}`` in ``path``, or ''."""
     text = _read(path)
@@ -358,6 +373,9 @@ def stmt(rec, role, depth=1):
     mod = _links(rec, "modulo")
     if mod:
         out["modulo"] = mod
+    items = item_statuses(meta)
+    if items:
+        out["items"] = items
     for f in ("evidence", "history", "open"):
         if meta.get(f):
             out[f] = meta[f]
@@ -373,7 +391,7 @@ def closure(index, start, depth=6):
         if not rec or d >= depth:
             continue
         for field in ("modulo", "depends_on"):
-            for nxt in _links(rec, field):
+            for nxt in _targets(rec, field):
                 if nxt in seen:
                     continue
                 seen.add(nxt)
@@ -389,7 +407,7 @@ def reverse_links(index, target):
         if rid.startswith("alias:") or rid == target:
             continue
         for f in LINK_FIELDS:
-            if target in _links(rec, f):
+            if target in _targets(rec, f):
                 out.append((rid, f))
                 break
     return sorted(out)

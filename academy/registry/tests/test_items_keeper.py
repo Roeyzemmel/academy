@@ -449,5 +449,147 @@ class ItemWordsOfTheRuns(KeeperFixture):
                          ("CONFIRMED", ["lab:x", "lab:y"], None))
 
 
+
+class AnItemAsAnInput(KeeperFixture):
+    """#180: `modulo` may name one item of a structured record (`GEO-140#C1`, recorded on a
+    verify whose two runs agreed on that input; set-status answered "does not resolve to a
+    record of this home"). The item's own status establishes it; a citation of the record
+    still needs the whole record."""
+
+    def claim(self, cid, modulo):
+        self.plain(cid, "proved-modulo")
+        p = self.lab / "claims" / "lab" / (cid + ".md")
+        p.write_text(p.read_text(encoding="utf-8").replace(
+            "lifecycle:", modulo_block(modulo) + "lifecycle:", 1), encoding="utf-8")
+        registry.clear_cache()
+        return p
+
+    def note(self, eid, status="sketch", modulo=(), items="C1: [proved]\n  C2: [sketch]"):
+        p = write(self.nb / "objects" / "claim" / (eid + ".md"), NB.format(
+            id=eid, status=status, modulo=modulo_block(modulo),
+            struct='hypotheses:\n  H1: "a hypothesis."\nitems:\n  %s\n' % items
+            if items else ""))
+        if not items:
+            p.write_text(p.read_text(encoding="utf-8").replace("**", ""), encoding="utf-8")
+        registry.clear_cache()
+        return p
+
+    def nb_check(self):
+        registry.clear_cache()
+        kb = s1kb.load_kb(self.nb)
+        s1kb.run_check(kb)
+        return kb
+
+    def inputs(self, *refs, ns="lab"):
+        return [(r["established"], r["status"]) for r in
+                (discharge.resolve_input(x, ns, self.lab) for x in refs)]
+
+    # -- what establishes it --------------------------------------------------
+    def test_the_citation_decides_whose_status_counts(self):
+        self.lab_claim()                      # C1 proved, C2 and the record proved-modulo
+        self.assertEqual(self.inputs("lab:s#C1", "lab:s#C2", "lab:s", "s#C1", "lab:s#it:C1"),
+                         [(True, "proved"), (False, "proved-modulo"),
+                          (False, "proved-modulo"), (True, "proved"), (True, "proved")])
+        r = discharge.resolve_input("lab:s#C2", "lab", self.lab)
+        self.assertIn("lab:s#C2 is proved-modulo", r["why"])
+        r = discharge.resolve_input("lab:s#C7", "lab", self.lab)
+        self.assertEqual((r["established"], r["status"]), (False, None))
+        self.assertIn("lab:s has no item C7 (its items: C1, C2)", r["why"])
+        # an item that is not there is not established by a proved record either
+        self.lab_claim(c2="proved", status="proved", modulo=())
+        self.assertEqual(self.inputs("lab:s#C7", "lab:s#C2"),
+                         [(False, None), (True, "proved")])
+        # a record without items: the pointer is only a pointer, the record decides
+        self.assertEqual(self.inputs("lab:in-a#C1", "lab:in-b#C1"),
+                         [(True, "proved"), (False, "open")])
+
+    def test_discharge_on_an_item_and_not_on_its_record(self):
+        self.lab_claim()
+        self.claim("on-item", ["lab:s#C1"])
+        self.claim("on-record", ["lab:s"])
+        self.assertEqual(self.lab_errors(), [])
+        self.assertFalse(discharge.assess("lab:on-record", self.lab)["dischargeable"])
+        # the item leads back to its record: what to look at once `s` moves
+        self.assertEqual(sorted(discharge.candidates(self.lab, inputs=["lab:s"])),
+                         ["lab:on-item", "lab:on-record"])
+        discharge.apply("lab:on-item", self.lab, date="2026-12-27")
+        c = self.rec("on-item")
+        self.assertEqual(c.status, "proved")
+        self.assertEqual(c.history[0],
+                         "2026-12-27 | proved | discharged: inputs lab:s#C1 proved")
+        self.assertIn("lab:s#C1", [r for r in c.evidence if r.startswith("discharge")][0])
+        self.assertEqual(self.lab_errors(), [])
+
+    # -- lab and paper records ------------------------------------------------
+    def test_fsl_stores_checks_and_links_it(self):
+        self.lab_claim()
+        self.claim("on-item", ["lab:s#C1"])
+        self.assertEqual(self.lab_errors(), [])
+        st = self.store()
+        self.assertIn(("modulo", "lab:s"), st.records["on-item"].links)
+        self.assertEqual(self.rec("on-item").modulo, ["lab:s#C1"])
+        for ref, why in (("lab:s#C7", "lab:s has no item C7"),
+                         ("lab:in-a#C1", "lab:in-a has no `items`"),
+                         ("lab:zz#C1", "`lab:zz` is not a claim"),
+                         ("s1:GEO-9#C1", "s1:GEO-9")):
+            self.claim("on-item", [ref])
+            errs = self.lab_errors()
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn(why, errs[0])
+
+    def test_fsl_set_status_with_an_item_input(self):
+        self.lab_claim()
+        self.plain("t", "sketch")
+        h = self.store().statement_hash("t")
+        g = {"basis": "proof", "producer_role": "researcher", "statement_hash": h,
+             "modulo": ["lab:s#C1"],
+             "verdicts": [{"verdict": "CONFIRMED", "run_id": i, "statement_hash": h,
+                           "grader_role": "expert", "ref": r}
+                          for r, i in self.reviews("t", h)]}
+        with self.assertRaises(fsl.Refused):
+            fsl.set_status(self.lab, "lab:t", "proved-modulo", dict(g, modulo=["lab:s#C9"]))
+        fsl.set_status(self.lab, "lab:t", "proved-modulo", g)
+        self.assertEqual(self.rec("t").modulo, ["lab:s#C1"])
+
+    # -- the notebook ---------------------------------------------------------
+    def test_the_notebook_keeps_an_item_of_its_own_and_of_another_home(self):
+        self.lab_claim()
+        self.note("GEO-1")
+        self.note("GEO-2", items=None)
+        kb = s1kb.load_kb(self.nb)
+        keep = s1kb._modulo_items
+        self.assertEqual(keep(kb, ["GEO-1#C1", "s1:GEO-1#it:C2", "lab:s#C1"]),
+                         (["GEO-1#C1", "GEO-1#C2", "lab:s#C1"], []))
+        for ref, why in (("GEO-1#C7", "GEO-1 has no item C7 (its items: C1, C2)"),
+                         ("GEO-2#C1", "GEO-2 has no `items`"),
+                         ("GEO-9#C1", "does not resolve to a record of this home"),
+                         ("GEO-1#", "does not resolve to a record of this home"),
+                         ("lab:s#C7", "lab:s has no item C7")):
+            out, bad = keep(kb, [ref])
+            self.assertEqual((out, len(bad)), ([], 1), ref)
+            self.assertIn(why, bad[0])
+
+    def test_the_notebook_checks_links_and_discharges_it(self):
+        self.note("GEO-1")
+        self.note("GEO-3", "proved-modulo", ["GEO-1#C1"], items=None)
+        self.assertEqual(self.nb_check().errors, [])
+        kb = self.nb_check()
+        self.assertIn(("GEO-1", "modulo"), list(s1kb._edges_of(kb, kb.entities["GEO-3"])))
+        self.assertIn("2 objects, 1 edges.", s1kb.view_graph(kb))
+        self.note("GEO-3", "proved-modulo", ["GEO-1#C1", "GEO-1#C2"], items=None)
+        kb = self.nb_check()
+        self.assertEqual(kb.errors, [])
+        self.assertIn("2 objects, 1 edges.", s1kb.view_graph(kb))
+        self.assertEqual([x for x in s1kb._edges_of(kb, kb.entities["GEO-3"])
+                          if x[1] == "modulo"], [("GEO-1", "modulo")])
+        self.note("GEO-3", "proved-modulo", ["GEO-1#C7"], items=None)
+        self.assertIn("GEO-1 has no item C7", " ".join(self.nb_check().errors))
+        self.note("GEO-3", "proved-modulo", ["GEO-1#C1"], items=None)
+        discharge.apply("s1:GEO-3", self.nb)
+        v2 = s1kb.load_kb(self.nb).entities["GEO-3"].v2
+        self.assertEqual(v2["status"], "proved")
+        self.assertIn("inputs s1:GEO-1#C1 proved", v2["history"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

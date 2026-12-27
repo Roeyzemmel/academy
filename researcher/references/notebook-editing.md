@@ -27,7 +27,12 @@ schema v2. The frontmatter is the registry's strict YAML subset
 (`academy/registry/core/fm.py`): `registry.py check` rejects anything else. Fields worth
 knowing beyond the obvious:
 
-- `modulo`: the missing inputs of a `proved-modulo` object (ids or plain text).
+- `modulo`: the missing inputs of a `proved-modulo` object: ids, one item of a structured
+  record as `GEO-140#C1` (`ns:id#C1` in another home; #180), a card pinpoint
+  `bib:KEY#PIN`, or plain text (which no discharge can follow). An item input is
+  established by that item's own status; `GEO-140` alone needs the whole record proved.
+  `check` refuses an item its record does not have, and a record without `items`.
+  `depends_on` names records only: put `GEO-140` there.
 - `depends_on` (ids the statement or proof uses), `bears_on` (ids it is evidence for, any
   namespace), `supersedes` (one-way; `superseded_by` is derived).
 - `lifecycle`: active · superseded · dropped (not a status).

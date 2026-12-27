@@ -93,7 +93,9 @@ YAML subset, `academy/registry/core/fm.py`).
 `refuted-as-stated`, plus `superseded` and `dropped` (`academy:status-vocabulary`).
 `supported` is a bounded computation that found no counterexample, **never a proof**: its
 evidence note states the bound and the class. `proved-modulo` lists its inputs under
-`open`. `supported` and `proved` need at least one evidence line; `refuted-as-stated`
+`modulo` (`open` in a schema-v1 record): ids, or one item of a structured record as
+`ns:id#C1` (`paper:lem:x#key`), which that item's own status establishes and which must
+exist (`check`). `supported` and `proved` need at least one evidence line; `refuted-as-stated`
 needs its `superseded_by`.
 
 ## Who writes what

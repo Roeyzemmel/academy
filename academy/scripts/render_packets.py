@@ -872,6 +872,8 @@ def deep_dive_blocks(bundle):
     if obj and not any(s.get("id") == obj.get("id") for s in stmts):
         stmts.insert(0, dict(obj, role="subject"))
     statuses = {str(s.get("id")): s.get("status") for s in stmts if s.get("id")}
+    for s in stmts:
+        statuses.update(_item_statuses(s))
     titles = {str(s.get("id")): str(s.get("title") or "") for s in stmts if s.get("id")}
     ctx = Ctx(statuses, titles=titles)
     title = str(bundle.get("title") or obj.get("title") or subject)
@@ -1003,6 +1005,14 @@ def merge_sections(written, gathered_path=None):
     return out
 
 
+def _item_statuses(s):
+    """``{id#key: status}`` of a statement's ``items`` (a structured record): an input may
+    name one of them (``modulo: [GEO-140#C1]``, #180)."""
+    items = s.get("items")
+    return {"%s#%s" % (s.get("id"), k): st for k, st in items.items() if st} \
+        if isinstance(items, dict) else {}
+
+
 def check_deep_dive(bundle, kind=None):
     """Problems that forbid publishing a deep-dive: [] when every status is shown.
 
@@ -1021,6 +1031,7 @@ def check_deep_dive(bundle, kind=None):
         st = s.get("status")
         if sid and st:
             statuses[sid] = st
+        statuses.update(_item_statuses(s))
     for s in stmts:
         if not s.get("status"):
             probs.append("statement %s has no status" % (s.get("id") or "(no id)"))

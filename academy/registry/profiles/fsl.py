@@ -355,7 +355,9 @@ class Claim:
         if self.v2:
             sup = self.fields.get("supersedes")
             out += [("supersedes", t) for t in (sup if isinstance(sup, list) else [sup] if sup else [])]
-            out += [("modulo", t) for t in self.modulo if schema.looks_like_id(t)]
+            # an item input `ns:id#C1` (#180) is a link to its record
+            out += [("modulo", t) for t in dict.fromkeys(
+                schema.split_item(m)[0] for m in self.modulo if schema.looks_like_id(m))]
             return out
         for rel in ("supersedes", "superseded_by"):
             if self.fields.get(rel):
@@ -587,6 +589,17 @@ def _check_common(c, repo, own_ns, known, by_id, e, w):
             continue
         if rel == "depends_on" and cls == projection.FALSE:
             w(f"depends on `{tgt}`, which is {_false_word(status)}")
+    for m in c.modulo:
+        tgt, key = schema.split_item(m)
+        if key and tgt in by_id:
+            why = structure.item_problem(by_id[tgt][0].fields, key, tgt)
+        elif key and schema.looks_like_id(tgt) and _is_foreign(tgt.split(":", 1)[0], repo) \
+                and _resolve_foreign(tgt, repo)[0] != "missing":   # missing: said above
+            why = _discharge_mod().item_problem(m, own_ns, repo)
+        else:
+            why = None
+        if why:
+            e(f"modulo `{m}`: {why}")
 
 
 def _check_v2(c, repo, root, by_id, e, w):

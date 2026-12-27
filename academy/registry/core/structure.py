@@ -355,6 +355,17 @@ def parse_items(fields):
     return out, probs
 
 
+def item_problem(fields, key, rid):
+    """Why ``rid#key`` names no item of the record with ``fields`` (None when it does)."""
+    items, _p = parse_items(fields)
+    if not items:
+        return ("%s has no `items`: name the record, or give it its items first "
+                "(registry.py structure)" % rid)
+    if key not in items:
+        return "%s has no item %s (its items: %s)" % (rid, key, ", ".join(items))
+    return None
+
+
 def derive(items):
     """``(status, modulo)`` a record's items derive (see the module text); ``modulo`` is
     the union of the items' inputs (in item order) when the status is proved-modulo.

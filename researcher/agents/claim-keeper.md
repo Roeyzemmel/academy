@@ -82,6 +82,9 @@ A definition listed in a CONFIRMED run's `modulo` is an input, so the target is
 human's ruling of 2026-11-20, #103, replacing T-0148): refuse a `proved` that drops any
 other definition.
 
+An input may be one item of a structured record: write it in `modulo` as the runs gave it,
+`s1:GEO-140#C1` (#180). Never replace it by the record, or by another item.
+
 A capped verdict (`capped: true` in the landed file), a PLAUSIBLE, a single run, a
 disagreement, or grounds you cannot find: **no status change**. Attach what exists
 as evidence (`claims_attach_evidence`, a row `type | ref | verdict | run_id | note`)

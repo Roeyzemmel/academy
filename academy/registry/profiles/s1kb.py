@@ -729,7 +729,12 @@ def _check_v2(kb, e):
         kb.error(e.path, f"form '{form}' is a {KIND_V2.get(form)}, not a {v.get('kind')}")
     own = _own_prefixes(kb)
     for item in v.get("modulo") or []:
-        s = item.strip() if isinstance(item, str) else ""
+        s, key = _schema.split_item(item) if isinstance(item, str) else ("", "")
+        if key:                 # one item of a record, `GEO-140#C1` (#180)
+            why = _item_input(kb, s, key)[1]
+            if why:
+                kb.error(e.path, f"modulo: {why}")
+            continue
         # this home's id, bare or as <own ns>:<id> (T-0361: a home without id prefixes,
         # like flat, writes `modulo: [FND-9]`): checked; another home's <ns>:<id> passes
         bare = s.split(":", 1)[1] if s.startswith(own) else s
@@ -1384,8 +1389,8 @@ def view_graph(kb) -> str:
                     edges.append((e.id, d, "depends_on"))
         if e.v2 is not None:
             for ref in e.v2.get("modulo") or []:
-                rid = lookup(kb, ref)[0] if isinstance(ref, str) else None
-                if rid:
+                rid = lookup(kb, _schema.split_item(ref)[0])[0] if isinstance(ref, str) else None
+                if rid and (e.id, rid, "modulo") not in edges:      # two items, one record
                     edges.append((e.id, rid, "modulo"))
     ids = sorted({x for s, t, _ in edges for x in (s, t)},
                  key=lambda i: kb.sort_key(kb.entities[i]))
@@ -2160,15 +2165,38 @@ def verdict_file_problems(kb, vrel, eid, label, human=False):
     return probs
 
 
+def _item_input(kb, head, key):
+    """``(ref, None)`` for the ``modulo`` input ``head#key``, one item of a structured
+    record (#180), as the record keeps it: ``<canonical bare id>#<key>`` for this home's,
+    ``head#key`` for another's; ``(None, why)`` when there is no such record or item. A
+    home that is not beside this one is not checked."""
+    own = _own_prefixes(kb)
+    bare = head.split(":", 1)[1] if head.startswith(own) else head
+    if ":" in bare:
+        from ..core import discharge as _dis
+        why = _dis.item_problem(f"{head}#{key}", own[0][:-1], Path(kb.root))
+        return (None, why) if why else (f"{head}#{key}", None)
+    rid = lookup(kb, bare)[0]
+    if rid is None:
+        return None, f"'{head}#{key}' does not resolve to a record of this home"
+    why = _structure.item_problem(kb.entities[rid].v2 or {}, key, rid)
+    return (None, why) if why else (f"{rid}#{key}", None)
+
+
 def _modulo_items(kb, items):
     """``set-status --modulo`` items as the record keeps them, and the refusals: an
     item of this home (bare, no whitespace, or ``<own ns>:<id>``) must resolve and is
     written as its canonical bare id; another home's ``<ns>:<id>`` is kept as given;
+    ``<id>#<item>`` (#180) must name an item of its record, in any home beside this one;
     text with whitespace is a plain-text input (the check warns on it); an empty item
     (``''``, ``'flat:'``) names nothing (T-0361 review)."""
     own, out, why = _own_prefixes(kb), [], []
     for raw in items:
-        s = str(raw).strip()
+        s, key = _schema.split_item(raw)
+        if key:                     # one item of a record (`GEO-140#C1`, #180)
+            ref, bad = _item_input(kb, s, key)
+            (why if bad else out).append(bad or ref)
+            continue
         mine = s.startswith(own)
         bare = s.split(":", 1)[1].strip() if mine else s
         if not bare:
@@ -2900,11 +2928,13 @@ def _edges_of(kb, e):
     if e.v2 is not None:
         for ref in e.v2.get("bears_on") or []:
             yield (lookup(kb, ref)[0] or ref) if ":" not in ref else ref, "bears_on"
-        for ref in e.v2.get("modulo") or []:
-            if isinstance(ref, str) and lookup(kb, ref)[0]:
+        # an item input `GEO-140#C1` (#180) is a link to its record, once
+        for ref in dict.fromkeys(_schema.split_item(m)[0] for m in e.v2.get("modulo") or []
+                                 if isinstance(m, str)):
+            if lookup(kb, ref)[0]:
                 yield lookup(kb, ref)[0], "modulo"
-            elif isinstance(ref, str) and _schema.looks_like_id(ref.strip()):
-                yield ref.strip(), "modulo"         # another home's input (#127)
+            elif _schema.looks_like_id(ref):
+                yield ref, "modulo"         # another home's input (#127)
     for p in e.meta.get("cleared_by", []) if isinstance(e.meta.get("cleared_by"), list) else []:
         yield verdict_id(kb, p), "cleared_by"
     lvl = e.meta.get("level")
