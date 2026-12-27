@@ -554,7 +554,7 @@ async function table(run) {
   return t
 }
 const unhashed = (what) => ({ claim: A.claim, outcome: 'table-anomaly', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
-  reason: `\`reviews.py hash --claim ${A.claim}\` gave no hash, so it is not known whether the statement is still the one reviewed: ${what}; the pass ${prep.pass} stays open: run the command, then rerun the ticket (the landed runs are kept)`,
+  reason: `\`reviews.py hash --claim ${A.claim}\` gave no hash, so it is not known whether the statement is still the one reviewed: ${what}; the pass ${prep.pass} stays open: run the command, then rerun the ticket (the landed runs are kept). If the statement did change, close the pass first: reviews.py abandon ${A.claim} ${prep.pass} --reason "statement changed"`,
   launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS })
 
 async function review(run) {

@@ -689,7 +689,6 @@ class HashFromRegistryTests(unittest.TestCase):
         code, out, err = self.run_cli("new-pass", "paper:prop:x", "--ticket", "T-0001", "--home", self.sb.lib)
         self.assertEqual(code, 0, err)
 
-    @unittest.expectedFailure
     def test_a_label_outside_every_statement_is_no_other_name(self):
         """Review of #166: ``_same_environment`` takes the last ``\\begin`` before the label,
         closed or not, and reads on to the next ``\\end`` of that name, so a section label
@@ -711,6 +710,42 @@ class HashFromRegistryTests(unittest.TestCase):
         code, out, err = self.run_cli("resolve", "paper:sec:s")
         self.assertEqual(code, 1, out)
         self.assertNotIn("is another name of", self.run_cli("hash", "--claim", "paper:sec:s")[2])
+
+    def test_only_a_label_directly_in_a_closed_statement_is_another_name(self):
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        for i in ("lem:b", "sec:rec"):
+            self.sb.write("paperhome/claims/paper/%s.md" % i.replace(":", "__"),
+                          "---\nid: paper:%s\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+                          "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n" % i)
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{sketch}\\label{w:out}\n\\begin{lem}\\begin{enumerate}\\item\\label{it:one} x\\end{enumerate}\n"
+                      "\\begin{equation}\\label{eq:b} 1\\end{equation} B. % \\label{lem:gone}\n"
+                      "\\[ 2 \\label{eq:c} \\]\n"
+                      "\\label{lem:b}\\label{lem:late}\\label{it:bare}\\end{lem}\n\\label{w:after}\\end{sketch}\n"
+                      "\\begin{proof}\\label{pf:b} P.\\end{proof}\n\\begin{figure}\\label{sec:rec}\\label{fig:x}\\end{figure}\n"
+                      "%\\begin{lem}\n\\section{S}\\label{sec:s}\n\\begin{lem}\\label{lem:open} never closed, \\label{lem:o2}\n")
+        self.assertEqual(self.run_cli("resolve", "paper:lem:late")[1], "paper:lem:b")
+        for name in ("w:out", "it:one", "eq:b", "eq:c", "lem:gone", "it:bare", "w:after", "pf:b", "fig:x", "sec:s", "lem:open", "lem:o2"):
+            code, out, err = self.run_cli("resolve", "paper:" + name)
+            self.assertEqual(code, 1, (name, out))
+
+    def test_an_id_with_an_ending_is_no_other_name_of_the_record(self):
+        """Review F7: the notebook reads ``GEO-1b`` as GEO-1, whose statement is another one."""
+        self.sb.write("nbhome/objects/claim/GEO-1.md", S1_GEO.replace(
+            "status: open\n", "status: open\naliases: [N22, N8p]\n", 1))
+        for given in ("s1:GEO-1b", "s1:GEO-1\u2032", "s1:GEO-1'", "s1:N22b"):
+            for args in (("resolve", given), ("hash", "--claim", given), ("snapshot", given, "2026-10-31-T-0001"),
+                         ("steps-json", given, "2026-10-31-T-0001"), ("new-pass", given, "--ticket", "T-0001", "--home", self.sb.lib)):
+                code, out, err = self.run_cli(*args)
+                self.assertEqual((code, out), (1, None), args)
+                self.assertIn("no record", err)
+                self.assertNotIn("another name", err)
+        self.assertEqual(self.run_cli("resolve", "s1:N8p")[1], "s1:GEO-1")       # a label that ends so
 
     def test_hash_claim_and_file_are_exclusive(self):
         code, out, err = self.run_cli("hash", "--claim", "s1:GEO-1", "--text", "x")

@@ -149,6 +149,7 @@ class GateTests(unittest.TestCase):
             self.assertNotIn("moved", " ".join(res["notes"]) + res["reason"])
             self.assertIn("B not launched", res["reason"])
             self.assertIn("stays open", res["reason"])
+            self.assertIn("reviews.py abandon paper:lem:x " + PREP["pass"], res["reason"])
         # a statement that did move is still said to have moved
         out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report",
                                       "table A": tab("CONFIRMED", "awaiting-b", True, hash_now="99999999"),

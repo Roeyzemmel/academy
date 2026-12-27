@@ -345,8 +345,9 @@ def registry_statement(subject):
 def resolve_subject(subject):
     """``(registry id, why)`` of the record ``subject`` names (#166): the id itself, or the
     record it is another name of -- an old label the registry resolves (a notebook's
-    ``aliases``), or for a paper a second ``\\label`` of the environment that carries the
-    record's. The id is None when there is none, or more than one, and ``why`` says so."""
+    ``aliases``), or for a paper a second ``\\label`` of the statement that carries the
+    record's. The id is None when there is none, or more than one, and ``why`` says so. An id
+    with an ending the registry only drops (``GEO-31b`` read as ``GEO-31``) is none."""
     ns, name = split_subject(subject)
     if not ns:
         return None, "%r is not a namespaced id (ns:id)" % subject
@@ -355,6 +356,9 @@ def resolve_subject(subject):
         return None, "the registry of %s cannot be read (no home, or no engine)" % ns
     try:
         rid, _exact = st.lookup(name)
+        if rid is not None and _ending_dropped(st, name):
+            return None, "%s is no record of %s (%s:%s, without the ending, is another statement)" % (
+                subject, ns, ns, rid)
         if rid is not None:
             return "%s:%s" % (ns, rid), ""
         named = _same_environment(ns, st, name)
@@ -368,22 +372,72 @@ def resolve_subject(subject):
     return None, "no record of %s has the id or the old label %s" % (ns, name)
 
 
+def _ending_dropped(st, name):
+    """Whether the notebook found ``name`` only by dropping its last letter or prime
+    (``s1kb.lookup``): the name itself is neither an id nor an old label."""
+    kb = getattr(st, "kb", None)
+    if kb is None or name in st.records:
+        return False
+    from registry.profiles import s1kb
+    return s1kb.normalize(name) not in kb.by_norm
+
+
+#: the statement environments of a paper whose ``author.theorems.all`` names none (pinned.py's)
+STATEMENT_ENVS = ("thm", "prop", "lem", "fact", "cor", "conj", "defn", "rmk", "ex", "exc", "exer",
+                  "quest", "claim", "claim*", "problem", "case")
+_RE_COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%[^\n]*")
+_RE_VERBATIM = re.compile(r"\\begin\{(verbatim\*?|lstlisting|minted|comment)\}.*?\\end\{\1\}", re.S)
+_RE_ENV_OR_LABEL = re.compile(r"\\(begin|end|label)\s*\{([^{}]*)\}")
+
+
+#: the labels of a statement's parts, never another name of the statement
+_PART_LABELS = ("it:", "eq:", "diag:", "fig:", "tab:", "sec:")
+
+
+def statement_labels(text, envs=STATEMENT_ENVS):
+    """``[[label]]``: for each statement environment of a LaTeX ``text``, the labels that stand
+    directly in it, between its ``\\begin`` and the ``\\end`` that matches it. Not a label of a
+    list or an equation inside it (``it:``, ``eq:``, .. wherever they stand), or one of an
+    environment never closed."""
+    out, stack = [], []
+    for m in _RE_ENV_OR_LABEL.finditer(_RE_VERBATIM.sub("", _RE_COMMENT.sub(r"\1", text))):
+        kind, name = m.group(1), m.group(2).strip()
+        if kind == "begin":
+            stack.append((name, []))
+        elif kind == "label":
+            if stack and not name.startswith(_PART_LABELS):
+                stack[-1][1].append(name)
+        elif any(e == name for e, _ls in stack):
+            while stack[-1][0] != name:
+                stack.pop()
+            env, labels = stack.pop()
+            if env in envs and labels:
+                out.append(labels)
+    return out
+
+
 def _same_environment(ns, st, label):
-    """The records of the paper ``ns`` whose own label stands on the environment that carries
-    ``label`` as its own."""
-    from registry.core import model
+    """The records of the paper ``ns`` whose own label stands on the statement that carries
+    ``label`` too (:func:`statement_labels`)."""
     from registry.profiles import fsl
     if _namespace_home(ns)[1] != "paper":
         return []
-    env = fsl._paper_statement(st.home, label) or ""
-    own = [re.search(r"\{([^{}]*)\}", env[s:e]).group(1).strip() for s, e in model.own_label_spans(env)]
-    return sorted(x for x in own if x in st.records) if label in own else []
+    try:
+        named = ((ex.ac.load_config(str(st.home)).get("author") or {}).get("theorems") or {}).get("all") or []
+    except ex.ac.AcademyError:
+        named = []
+    envs = set(STATEMENT_ENVS) | set(named)
+    return sorted({x for t in fsl._paper_texts(st.home) for ls in statement_labels(t, envs)
+                   if label in ls for x in ls if x in st.records})
 
 
 def _other_name(subject):
-    """The refusal for a ``subject`` that is only another name of a record, or ''."""
-    rid = resolve_subject(subject)[0]
-    if rid is None or rid == str(subject).strip():
+    """The refusal for a ``subject`` that is only another name of a record, or an id with an
+    ending no record has; '' otherwise."""
+    rid, why = resolve_subject(subject)
+    if rid is None:
+        return why if "without the ending" in why else ""
+    if rid == str(subject).strip():
         return ""
     return "%s is another name of %s: use that id (a pass and its runs are filed under it)" % (subject, rid)
 
