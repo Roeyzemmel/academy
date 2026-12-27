@@ -791,6 +791,13 @@ def _run_stale(home):
                           errors="replace", timeout=300)
 
 
+def _grades(rec):
+    """What else of a record a page shows as its standing: its items' statuses and its open
+    inputs, as the frontmatter has them."""
+    return json.dumps([rec["meta"].get(k) for k in ("items", "modulo", "open_inputs")],
+                      default=str, sort_keys=True)
+
+
 def mark_stale(bundle, index, run=_run_stale):
     """A statement reworded after its last review is not plain ``proved``: the registry's own
     comparison (``registry.py stale``) of each home, and its word, ``proved (stale)``. A home
@@ -798,6 +805,8 @@ def mark_stale(bundle, index, run=_run_stale):
     homes = {}
     for s in bundle["statements"]:
         r = index.get(s["id"])
+        if r:
+            s["grades"] = _grades(r)            # for changed_since
         if r and s.get("status") in POSITIVE and r["home"].path:
             homes.setdefault(r["home"].path, set()).add(r["ns"])
     stale = {}
@@ -822,8 +831,8 @@ def mark_stale(bundle, index, run=_run_stale):
 
 
 def changed_since(bundle, workspace, ids):
-    """[problem] for each record of ``ids`` whose status or statement is no longer the one
-    gathered: the page would show yesterday's word."""
+    """[problem] for each record of ``ids`` whose status, statement, items or open inputs are
+    no longer the ones gathered: the page would show yesterday's word."""
     index, out = load_index(workspace), []
     for s in bundle.get("statements") or []:
         rec = index.get(s.get("id")) if s.get("id") in ids else None
@@ -832,7 +841,9 @@ def changed_since(bundle, workspace, ids):
         was = str(s.get("status") or "").replace(" (stale)", "")
         now = str(status_of(rec["meta"]) or "")
         what = "is %s now, and was gathered as %s" % (now or "without a status", was) \
-            if now != was else "was reworded" if statement_of(rec) != s.get("statement") else ""
+            if now != was else "was reworded" if statement_of(rec) != s.get("statement") \
+            else "has other items or open inputs" if s.get("grades", _grades(rec)) != _grades(rec) \
+            else ""
         if what:
             out.append("%s %s: gather the bundle again" % (s["id"], what))
     return out

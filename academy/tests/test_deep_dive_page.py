@@ -862,6 +862,8 @@ class TestGatherForThePage(unittest.TestCase):
         write(p, text.replace("\nX.\n", "\nY.\n"))
         self.assertIn("was reworded", gd.changed_since(self.b, self.ws, ids)[0])
         self.assertEqual(gd.changed_since(self.b, self.ws, {"paper:lem:base"}), [])
+        write(p, text.replace("status: proved", "status: proved\nmodulo: [s1:GEO-9]"))
+        self.assertIn("open inputs", gd.changed_since(self.b, self.ws, ids)[0])
 
     def test_the_proof_and_its_declared_inputs(self):
         self.assertTrue(self.b["object"]["proof"].endswith("proofs/GEO-1/attempt-1.md"))
