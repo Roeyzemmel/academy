@@ -1356,6 +1356,17 @@ class StepFormTests(unittest.TestCase):
         self.assertIn("s1:GEO-9 is cited in the step but declared nowhere", calls[-1]["prompt"])
         self.assertIn("s1:GEO-9", res["dependency_gaps"][0])
 
+    @unittest.expectedFailure
+    def test_a_lost_parse_after_the_fix_round_is_not_noted_as_declared(self):
+        """Review of 9bb6636: the second steps stage returns nothing; the attempt is rightly
+        incomplete, but the notes say "one fix round declared the dependencies"."""
+        o = self.stepped(dependencies=self.DEPS)
+        bad = dict(STEPS_CLEAN, exit_code=1, inputs=self.DEPS, dependencies=self.DEPS, violations=[self.dep_violation()])
+        res, _l, _c = self.run_wf(self.plan(o, bad, **{"fix dependencies": ["fixed"], "outcome (after fix)": [o],
+                                                      "steps (after fix)": [None]}))
+        self.assertEqual(res["outcome"], "attempt-incomplete")
+        self.assertFalse([n for n in res["notes"] if "declared the dependencies" in n], res["notes"])
+
     def test_a_dropped_violation_or_kind_never_passes(self):
         o = self.stepped(dependencies=self.DEPS, inputs_listed=self.DEPS)
         v = self.dep_violation()

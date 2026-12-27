@@ -99,6 +99,13 @@ class ProveView(unittest.TestCase):
         # with the workspace's namespaces known, another prefix is no id
         self.assertEqual(self.undeclared("The map f:X of zz:GEO-7.", ns={"nb"}), [])
 
+    @unittest.expectedFailure
+    def test_a_longer_pinpoint_is_not_the_declared_shorter_one(self):
+        """Review of 9bb6636: a declared pinpoint is matched as a bare prefix of the step's
+        words, so Theorem 30 and Theorem 3.1 pass as the declared Theorem 3."""
+        for words in ("See bib:KEY#Theorem 30.", "See bib:KEY#Theorem 3.1 for this."):
+            self.assertEqual([x[2] for x in self.undeclared(words)], ["dependencies"], words)
+
     def test_a_wrong_declared_list_is_marked_as_such(self):
         for deps in ("[nb:LEM-2]", "[nb:LEM-2, bib:KEY#Theorem 3, nb:GEO-9]"):
             a, t = flat(deps=deps)

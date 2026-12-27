@@ -695,6 +695,22 @@ class TicketTests(TempDir):
         self.assertEqual(self.subject("Prove it", ["bib:K"])["mode"], "none")
         self.assertIsNone(self.subject("Register it", [], kind="research"))
 
+    @unittest.expectedFailure
+    def test_a_title_naming_another_claim_than_the_one_ref_is_not_guessed(self):
+        """Review of 9bb6636: T-0540 ("Repair flat:CHASE-1 step (3)", its one claim ref
+        paper:lem:illumination-chase) is read as the ref, the claim the title does not name."""
+        for title, refs in (("Repair flat:CHASE-1 step (3)", ["T-0529", "paper:lem:illumination-chase"]),
+                            ("Prove s1:GEO-150", ["s1:GEO-143"])):
+            self.assertEqual(self.subject(title, refs)["mode"], "ambiguous", title)
+
+    @unittest.expectedFailure
+    def test_new_claim_in_the_ask_takes_no_subject_from_the_refs(self):
+        """Issue #189's words: an ask that says "new claim" takes no subject from the refs,
+        also when the title names the context claim."""
+        s = self.subject("Corrected LMW16 Theorem 10 (see GEO-143)", ["s1:GEO-143"],
+                         ask="State it as a new claim and prove it.")
+        self.assertEqual(s["mode"], "ambiguous")
+
     def test_validate_catches(self):
         meta, body = ac.read_frontmatter(protocol_example())
         cases = [
