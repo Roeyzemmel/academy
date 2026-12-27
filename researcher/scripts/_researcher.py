@@ -11,8 +11,7 @@ Homes
                                         instance whose home contains ``path``
     notebook_paths(home, cfg)           objects/proofs/journal/audits/views dirs
     registry_homes(ws)                  every instance with a claim namespace
-    note_landing(home, ws)              remember a home a review landed in that
-                                        workspace.json does not list
+    listed_homes(ws)                    the Researcher homes of workspace.json
     review_homes(home, ws)              every home a review can have landed in
     record_roots(home, cfg)             where that home's registry records live
     record_for(path, ws)                the registry record ``path`` is, or None
@@ -152,43 +151,19 @@ def researcher_home(path, ws=None):
     return best[0], cfg, best[1]
 
 
-def _landings_dir():
-    """``landed-homes`` beside the caller handshake (``~/.claude/academy``)."""
-    return os.path.join(os.path.dirname(os.path.abspath(ac.caller_dir())), "landed-homes")
-
-
-def _listed(ws):
-    return [i["home"] for _, i in sorted(((ws or {}).get("instances") or {}).items())
-            if i.get("role") == "researcher" and i.get("home")]
-
-
-def note_landing(home, ws=None):
-    """Remember that a review landed in ``home`` when workspace.json does not list it (a
-    second checkout or a worktree: the land_review hook takes the session's cwd first), so
-    ``review_homes`` finds it from anywhere. One small file per home; best effort."""
-    ws = ws if ws is not None else workspace_or_none()
-    real = os.path.realpath(home)
-    if real in {os.path.realpath(h) for h in _listed(ws)}:
-        return
-    try:
-        ac.atomic_write(os.path.join(_landings_dir(), ac.call_key("landed", {"home": real}) + ".txt"),
-                        real.replace("\\", "/") + "\n")
-    except OSError:
-        pass
+def listed_homes(ws):
+    """``{instance: home}``: the Researcher homes of workspace.json, by instance name."""
+    return {n: i["home"] for n, i in sorted(((ws or {}).get("instances") or {}).items())
+            if i.get("role") == "researcher" and i.get("home")}
 
 
 def review_homes(home=None, ws=None):
     """``[(home, config|None, instance)]``, each once: ``home``, the Researcher homes of
-    workspace.json, those the hook noted (``note_landing``) and the one holding the cwd."""
+    workspace.json, and the one holding the cwd (where the land_review hook lands a review
+    whose ticket it cannot read)."""
     ws = ws if ws is not None else workspace_or_none()
-    noted = []
-    try:
-        for name in sorted(os.listdir(_landings_dir())):
-            noted.append((read_text(os.path.join(_landings_dir(), name)) or "").strip())
-    except OSError:
-        pass
     out, seen = [], set()
-    for h in ([home] if home else []) + _listed(ws) + noted + [os.getcwd()]:
+    for h in ([home] if home else []) + list(listed_homes(ws).values()) + [os.getcwd()]:
         found, cfg, instance = researcher_home(h, ws) if h and os.path.isdir(h) else (None, None, None)
         if found and os.path.realpath(found) not in seen:
             seen.add(os.path.realpath(found))

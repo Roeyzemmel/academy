@@ -3,7 +3,8 @@
 Same harness as test_review_experiment_home.py (fake clerks that run the real scripts from the
 other Researcher's home, fake reviewers that end in the real land_review hook). Each
 case that relaunched was an expectedFailure until its fix.
-Skipped where node is not installed.
+The hook now lands with the ticket, so a case that needs a run elsewhere has a board that does
+not answer it (``board=False``). Skipped where node is not installed.
 """
 
 import json
@@ -42,16 +43,16 @@ class RelaunchTests(home.HomeCase):
         inbox run takes it again. It reads need-A, only notes that runs have landed, and
         launches another blind A."""
         with mock.patch.object(home, "HARNESS", UNIQUE_IDS):
-            first, labels, _ = self.run_wf(hook_cwd=self.O)
+            first, labels, _ = self.run_wf(hook_cwd=self.O, board=False)
             self.assertEqual((first["outcome"], self.launched(labels)), ("landed-elsewhere", ["run A"]))
-            _, labels, _ = self.run_wf(hook_cwd=self.O)
+            _, labels, _ = self.run_wf(hook_cwd=self.O, board=False)
         self.assertEqual(self.launched(labels), [])
 
     def test_a_report_kept_unparsed_in_another_home_is_not_relaunched(self):
         """#93 keeps a malformed report under the landing home's _unparsed/. The clerk lists
         only this home's, and reviews.py landed reads no _unparsed/ at all."""
         with mock.patch.object(home, "HARNESS", KEEPS_UNPARSED):
-            _, labels, _ = self.run_wf(hook_cwd=self.O, reports=["GARBLED"])
+            _, labels, _ = self.run_wf(hook_cwd=self.O, reports=["GARBLED"], board=False)
         self.assertTrue(os.listdir(os.path.join(self.O, "audits", "_unparsed")))
         self.assertEqual(self.launched(labels), ["run A"])
 
@@ -69,7 +70,7 @@ class RelaunchTests(home.HomeCase):
         Researcher home is not in workspace.json, so reviews.py landed never looks there."""
         second = os.path.join(self.tmp, "second-checkout").replace("\\", "/")
         shutil.copytree(self.R, second)
-        _, labels, _ = self.run_wf(hook_cwd=second)
+        _, labels, _ = self.run_wf(hook_cwd=second, clerk_cwd=second, board=False)
         self.assertTrue(self.audits(second))
         self.assertEqual(self.launched(labels), ["run A"])
 
@@ -91,7 +92,6 @@ class RelaunchTests(home.HomeCase):
 
     # ---- second round, on the block and the kept reports ----
 
-    @unittest.expectedFailure
     def test_a_kept_report_with_no_record_block_in_this_home_is_not_relaunched(self):
         """The usual unparsed report restates nothing, so it has no subject. Elsewhere it now
         blocks; in the pass's own home the clerk is asked only for files of this subject, and
@@ -110,7 +110,6 @@ class RelaunchTests(home.HomeCase):
             second, labels, _ = self.run_wf(hook_cwd=self.L)
         self.assertNotIn("block", labels, second["notes"])
 
-    @unittest.expectedFailure
     def test_the_block_reason_reaches_the_human_through_decide(self):
         """The reason says to release with /academy:decide, whose item for a ticket blocked on
         the human carries the ask and the deliverable, never the reason: the file and the move

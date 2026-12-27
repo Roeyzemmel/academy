@@ -62,6 +62,7 @@ async function agent(prompt, opts) {
     const run = opts.label.slice(4, 5)
     const report = plan.reports[runs++ % plan.reports.length].replace('RUN', run)
     cp.spawnSync(plan.python, [plan.scripts + '/land_review.py'], { cwd: plan.tmp, encoding: 'utf8',
+      env: Object.assign({}, process.env, plan.hook_ws ? { ACADEMY_WORKSPACE: plan.hook_ws } : {}),
       input: JSON.stringify({ hook_event_name: 'SubagentStop', agent_type: opts.agentType, agent_id: 'ag-' + runs, cwd: plan.hook_cwd, last_assistant_message: report }) })
     return report
   }
@@ -100,19 +101,24 @@ class HomeCase(Workspace):
         ac.as_store(self.B).save(meta, body)
 
     def land(self, run, verdict="SOUND", home=None, agent_id="old", date="2026-09-27"):
+        """One landed run; in ``home``, the session's, when given: the board did not answer."""
+        ws = ac.load_workspace(self.no_board()) if home else None
         return land_review.land({"agent_type": "researcher:experiment-reviewer", "cwd": home or self.R,
-                                 "agent_id": agent_id, "last_assistant_message": report(run, verdict)}, date=date)[1]
+                                 "agent_id": agent_id, "last_assistant_message": report(run, verdict)}, ws=ws, date=date)[1]
 
 
 @unittest.skipUnless(NODE, "node is not installed")
 class PassHomeTests(HomeCase):
-    def run_wf(self, reports=("SOUND",), answers=None, hook_cwd=None, ticket_to="researcher@t", **args):
+    def run_wf(self, reports=("SOUND",), answers=None, hook_cwd=None, ticket_to="researcher@t",
+               board=True, clerk_cwd=None, **args):
+        """``board`` False: the hook's board does not answer, so its cwd chooses the home."""
         a = {"nested": True, "models": {}, "root": REPO.replace("\\", "/"), "subject": SUBJ, "ticket": "T-0003",
              "home": self.R, "instance": "researcher@t"}
         a.update(args)
         a = {k: v for k, v in a.items() if v is not None}
         plan = {"args": a, "answers": answers or {}, "subject": SUBJ, "python": sys.executable, "tmp": self.tmp,
-                "clerk_cwd": self.O, "hook_cwd": hook_cwd or self.tmp, "scripts": SCRIPTS, "ticket_to": ticket_to,
+                "clerk_cwd": clerk_cwd or self.O, "hook_cwd": hook_cwd or self.tmp,
+                "hook_ws": "" if board else self.no_board(), "scripts": SCRIPTS, "ticket_to": ticket_to,
                 "reports": [report(verdict=v) for v in reports]}
         h = write(os.path.join(self.tmp, "h.js"), HARNESS)
         pf = write(os.path.join(self.tmp, "plan.json"), json.dumps(plan))
@@ -240,7 +246,7 @@ class PassHomeTests(HomeCase):
 
     def test_a_run_landed_in_another_home_is_not_relaunched(self):
         """The hook takes the session's cwd first: a session in the other Researcher's home."""
-        res, labels, calls = self.run_wf(hook_cwd=self.O)
+        res, labels, calls = self.run_wf(hook_cwd=self.O, board=False)
         self.assertEqual(labels, ["prepare", "run A", "decide", "landed A", "block"])
         self.assert_blocked(res, calls, self.O + "/audits/ew-check/")
         self.assertEqual(res["outcome"], "landed-elsewhere")
@@ -252,7 +258,7 @@ class PassHomeTests(HomeCase):
         self.assertTrue(res["ticket_blocked"])
         p = next(c for c in calls if c["label"] == "block")["prompt"]
         for part in ("ticket: T-0003", 'waiting_on ["human"]', "landed at " + where,
-                     "move that file into %s/audits/ew-check;" % self.R, "release the ticket"):
+                     "move that file into %s/audits/ew-check;" % self.R, 'answer \'proceed\'', "Decline cancels the ticket"):
             self.assertIn(part, p)
 
     def test_a_run_landed_elsewhere_stops_a_resumed_pass_before_any_launch(self):
@@ -283,9 +289,7 @@ class PassHomeTests(HomeCase):
         self.land("A", agent_id="a1")
         second = os.path.join(self.tmp, "second").replace("\\", "/")
         shutil.copytree(self.R, second)
-        self.land("A", home=second, agent_id="other", date="2026-09-20")      # makes the hook note the checkout
-        os.remove(os.path.join(second, "audits", "ew-check", "2026-09-20-A.md"))
-        res, labels, _ = self.run_wf()
+        res, labels, _ = self.run_wf(clerk_cwd=second)
         self.assertEqual([x for x in labels if x.startswith("run ")], ["run B"], res["notes"])
 
     def test_a_report_kept_unparsed_elsewhere_is_named(self):
@@ -302,18 +306,16 @@ class PassHomeTests(HomeCase):
         self.assertNotIn("block", labels)
         self.assertIn("run A did not land twice", " ".join(res["notes"]))
 
-    def test_only_a_home_workspace_json_does_not_list_is_noted(self):
-        noted = os.path.join(self.tmp, "landed-homes")
-        self.land("A", agent_id="a1")
-        self.assertFalse(os.path.exists(noted))
-        second = os.path.join(self.tmp, "second")
+    def test_the_runs_land_with_the_ticket_wherever_the_session_sits(self):
+        """The other Researcher's home, an unlisted checkout: both runs land where the pass decides."""
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
         shutil.copytree(self.R, second)
-        self.land("B", home=second, agent_id="b1")
-        self.land("B", home=second, agent_id="b2")
-        self.assertEqual(len(os.listdir(noted)), 1)
-        shutil.rmtree(second)                    # a removed worktree is skipped
-        res, _, _ = self.run_wf()
-        self.assertEqual(res["outcome"], "cleared", res["notes"])
+        for cwd in (self.O, second):
+            with self.subTest(cwd=cwd):
+                res, labels, _ = self.run_wf(hook_cwd=cwd)
+                self.assertEqual([x for x in labels if x.startswith("run ")], ["run A", "run B"], res["notes"])
+                self.assertEqual((res["outcome"], self.audits(cwd), len(self.audits())), ("cleared", [], 2))
+                shutil.rmtree(os.path.join(self.R, "audits"))
 
     # ---- a home written another way, a stage that returned nothing ----
 

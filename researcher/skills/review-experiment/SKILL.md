@@ -45,7 +45,7 @@ read): run `reviews.py --home <home> decide <subject>` yourself, then call the w
 it resumes where the pair stands. `landed-elsewhere` means the hook landed the run in another
 home (another Researcher's, a second checkout), and `unlanded` that its report could not be
 parsed. `reason` names the file; when it is in another home the ticket is blocked on the human
-with that reason and what to do (`ticket_blocked`; false: block it by hand). Move no audit file
+with that reason and what to do, which `/academy:decide` shows (`ticket_blocked`; false: block it by hand). Move no audit file
 yourself. Nothing is relaunched on any of them.
 
 **By hand**, only when the Workflow tool cannot run: the human sets

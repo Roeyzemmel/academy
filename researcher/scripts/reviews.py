@@ -11,9 +11,8 @@ always gives it: the home a clerk happens to sit in is no answer, #184):
     py reviews.py decide SUBJECT [--json]        state, next step, proposed status, grounds
     py reviews.py landed SUBJECT --run A|B [--known ID ...] [--json]
                                                  the runs landed in ANY Researcher home (those of
-                                                 workspace.json, the unlisted checkouts the hook
-                                                 landed in, the cwd's), and the reports kept
-                                                 unparsed there, but for the ids already known
+                                                 workspace.json and the cwd's), and the reports
+                                                 kept unparsed there, but for the ids already known
     py reviews.py home [--ticket T-NNNN] [--instance researcher@x]
                                                  the home that ticket's (or instance's) pass
                                                  decides in, as JSON; an error, never a guess
@@ -129,9 +128,9 @@ def _slashes(path):
 
 def landed_anywhere(subject, home=None, ws=None):
     """``[(home, instance, run)]``: the landed runs of ``subject`` in ``home`` and in every
-    other home a review can have landed in (``rs.review_homes``). The land_review hook picks
-    its own home (the session's cwd first), so a run can land elsewhere than where the pass
-    decides. A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
+    other home a review can have landed in (``rs.review_homes``). The land_review hook lands in
+    the ticket's home, but in the session's cwd when it cannot read the ticket, so a run can
+    land elsewhere than where the pass decides. A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
     out, seen = [], set()
     for found, cfg, instance in rs.review_homes(home, ws):
         for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject):
@@ -143,7 +142,7 @@ def landed_anywhere(subject, home=None, ws=None):
 
 
 def kept_unparsed(subject, home=None, ws=None):
-    """``[(home, instance, id, path, problems)]``: the reports of ``subject`` (or of no
+    """``[(home, instance, id, path, problems, subject)]``: the reports of ``subject`` (or of no
     subject the hook could read) kept under ``_unparsed/`` in any of those homes."""
     out = []
     for found, cfg, instance in rs.review_homes(home, ws):
@@ -155,7 +154,8 @@ def kept_unparsed(subject, home=None, ws=None):
             except ac.AcademyError:
                 continue
             if name.endswith(".md") and meta.get("subject") in (None, "", subject):
-                out.append((_slashes(found), instance, name[:-3], _slashes(path), meta.get("problems") or []))
+                out.append((_slashes(found), instance, name[:-3], _slashes(path), meta.get("problems") or [],
+                            meta.get("subject") or ""))
     return out
 
 
@@ -353,8 +353,9 @@ def main(argv=None):
                       "ticket": _ticket(r), "move_to": move_to}
                      for h, i, r in landed_anywhere(args.subject, args.home or home)
                      if r["run"] == args.run and run_id(r) not in args.known]
-            unparsed = [{"home": h, "instance": i, "here": _inside(p, audits), "path": p, "problems": probs}
-                        for h, i, k, p, probs in kept_unparsed(args.subject, args.home or home)
+            unparsed = [{"home": h, "instance": i, "here": _inside(p, audits), "path": p, "problems": probs,
+                         "subject": subj}
+                        for h, i, k, p, probs, subj in kept_unparsed(args.subject, args.home or home)
                         if k not in args.known]
             if args.json:
                 print(json.dumps({"home": home, "found": found, "unparsed": unparsed}, ensure_ascii=False, indent=1))
@@ -384,7 +385,7 @@ def main(argv=None):
         everywhere = landed_anywhere(args.subject, args.home or home)
         d.update(home=home, instance=instance, uncounted=uncounted(runs),
                  landed=[run_id(r) for _, _, r in everywhere],
-                 kept=[k for _, _, k, _, _ in kept_unparsed(args.subject, args.home or home)],
+                 kept=[k for _, _, k, _, _, _ in kept_unparsed(args.subject, args.home or home)],
                  elsewhere=[{"run": r["run"], "path": r["path"], "home": h, "instance": i, "move_to": move_to,
                              "ticket": _ticket(r)}
                             for h, i, r in everywhere if not _inside(r["path"], audits)])

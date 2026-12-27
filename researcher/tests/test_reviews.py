@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import unittest
 
 from _fixtures import Workspace, write
@@ -184,6 +185,79 @@ class LandReviewTests(Workspace):
         rc, out = self.run_hook("land_review.py", self.event(report(), cwd=self.L))
         self.assertIn("NOT landed", out["systemMessage"])
 
+    # ---- the ticket chooses the home, the cwd only without one (#184, #174) ----
+
+    def checkout(self):
+        """A second checkout of researcher@t's home, which workspace.json does not list."""
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
+        shutil.copytree(self.R, second)
+        return second
+
+    def landed_under(self, path, home):
+        self.assertTrue(path.replace("\\", "/").startswith(home + "/audits/"), path)
+        return ac.read_frontmatter(rs.read_text(path))[0]
+
+    def test_the_tickets_home_wins_over_the_cwd(self):
+        self.put_ticket("T-0003", "researcher@t")
+        for cwd in (self.O, self.checkout(), self.R, self.L):
+            with self.subTest(cwd=cwd):
+                meta = self.landed_under(land_review.land(self.event(report(), cwd=cwd))[1], self.R)
+                self.assertEqual((meta["instance"], meta.get("home_note")), ("researcher@t", None))
+        # a report with no verdict but a ticket is kept there too
+        action, path = land_review.land(self.event(report(verdict="?"), cwd=self.O, stop_hook_active=True))
+        self.assertEqual(action, "unparsed")
+        self.landed_under(path, self.R)
+
+    def test_a_checkout_stands_for_its_listed_home_when_the_ticket_is_no_researchers(self):
+        self.put_ticket("T-0003", "scientist@t")
+        self.landed_under(land_review.land(self.event(report(), cwd=self.checkout()))[1], self.R)
+        self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+
+    def test_without_a_ticket_the_cwd_chooses_as_it_is(self):
+        second = self.checkout()
+        for cwd in (second, self.O):
+            text = report().replace("Ticket: T-0003", "Ticket: none")
+            meta = self.landed_under(land_review.land(self.event(text, cwd=cwd))[1], cwd)
+            self.assertNotIn("home_note", meta)
+
+    def test_a_board_that_cannot_be_read_falls_back_to_the_cwd_and_says_so(self):
+        self.put_ticket("T-0003", "researcher@t")
+        second = self.checkout()
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        for cwd in (self.O, second):
+            for text, extra in ((report(), {}), (report(verdict="?"), {"stop_hook_active": True})):
+                with self.subTest(cwd=cwd, extra=extra):
+                    meta = self.landed_under(land_review.land(self.event(text, cwd=cwd, **extra))[1], cwd)
+                    self.assertIn("T-0003 could not be read", meta["home_note"])
+        out = self.run_hook("land_review.py", self.event(report(), cwd=self.O))[1]["systemMessage"]
+        self.assertIn("landed at", out)
+        self.assertIn("T-0003 could not be read", out)
+
+    def test_a_board_that_raises_or_hangs_loses_no_review(self):
+        import time
+        orig, wait = ac.open_store, land_review.BOARD_DEADLINE
+        land_review.BOARD_DEADLINE = 0.3
+
+        def broken(ws):
+            raise RuntimeError("no network")
+        try:
+            for fail in (broken, lambda ws: time.sleep(3)):
+                ac.open_store = fail
+                meta = self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+                self.assertIn("could not be read", meta["home_note"])
+        finally:
+            ac.open_store, land_review.BOARD_DEADLINE = orig, wait
+
+    def test_a_tickets_home_that_is_not_on_this_machine_falls_back(self):
+        self.put_ticket("T-0003", "researcher@old")
+        shutil.rmtree(self.O)
+        meta = self.landed_under(land_review.land(self.event(report()))[1], self.R)
+        self.assertIn("is not there", meta["home_note"])
+        self.assertFalse(os.path.exists(self.O))
+        action, why = land_review.land(self.event(report(), cwd=self.L))
+        self.assertEqual(action, "nohome")
+        self.assertIn("is not there", why)
+
     def test_legacy_researcher_home_lands_under_default_audits(self):
         action, path = land_review.land(self.event(report(), cwd=self.O))
         self.assertEqual(action, "landed")
@@ -320,7 +394,8 @@ class HomeTests(Workspace):
 
     def land(self, run, verdict="SOUND", home=None, agent_id="a", date="2026-09-27"):
         return land_review.land({"agent_type": "researcher:experiment-reviewer", "cwd": home or self.R, "agent_id": agent_id,
-                                 "last_assistant_message": report(run=run, verdict=verdict)}, date=date)[1]
+                                 "last_assistant_message": report(run=run, verdict=verdict)},
+                                ws=ac.load_workspace(self.no_board()) if home else None, date=date)[1]
 
     def test_home_is_the_receivers_or_an_error(self):
         ok = {"home": self.R, "instance": "researcher@t"}

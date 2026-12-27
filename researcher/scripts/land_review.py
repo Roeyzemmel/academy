@@ -4,13 +4,19 @@ Plan section 8 and docs/protocol.md section 5 (the grader rule): experiment-revi
 read-only, so its verdict reaches the notebook through this hook, never through its own
 writes or an MCP write tool.
 
-Scope: the stopping agent is ``experiment-reviewer`` (namespace stripped). The Researcher
-home is the one the session's cwd lies in (``_researcher.researcher_home``); from anywhere
-else (an inbox run from the workspace root, #93) it is the home of the instance the
-record's ``Ticket`` is addressed to, else the workspace's only Researcher instance. A
-home workspace.json does not list (a second checkout, a worktree) is noted, so that
-``reviews.py landed`` looks there too (``rs.note_landing``). With no
-home found the report is not landed and the hook says so (a ``systemMessage``), never
+Scope: the stopping agent is ``experiment-reviewer`` (namespace stripped). Where it lands
+(``home_for``), so that the pass and its runs are in one home (#184, #174):
+
+1. the listed home (workspace.json) of the Researcher the record's ``Ticket`` is addressed
+   to, wherever the session sits: another Researcher's home, an unlisted checkout or worktree;
+2. a ticket addressed to no Researcher: the home the session's cwd lies in, an unlisted
+   checkout standing for the listed home of its instance;
+3. no ticket, or one the board does not answer for (unreachable, unknown, 20 s at most): the
+   home the cwd lies in as it is, else (an inbox run from the workspace root, #93) the
+   workspace's only Researcher instance. A ticket that was named and not followed is said in
+   the record (``home_note``) and in the hook's ``systemMessage``.
+
+With no home found the report is not landed and the hook says so (a ``systemMessage``), never
 silently: before #93 every review run from the workspace root was lost this way.
 
 The report's ``## Review record`` block (agents/experiment-reviewer.md) is parsed:
@@ -131,29 +137,48 @@ def _ticket_to(tid, ws, deadline=None):
     return box.get("to")
 
 
+def _listed(name, researchers):
+    """``(home, cfg, name)`` of a listed Researcher, or None when its home is not on this
+    machine (a review is never written into a folder that is not there)."""
+    h = os.path.abspath(researchers[name]).replace("\\", "/")
+    if not os.path.isdir(h):
+        return None
+    return h, rs._config_or_none(h) if os.path.isfile(os.path.join(h, ac.CONFIG_REL)) else None, name
+
+
 def home_for(event, fields, ws=None):
-    """``(home, cfg, instance, how)``: where the review lands (see the module docstring);
-    ``home`` None when there is nowhere, ``how`` then says why."""
+    """``(home, cfg, instance, note)``: where the review lands (see the module docstring).
+    ``note`` is '' or why the record's ticket was not followed; with no home at all
+    (``home`` None) it says why."""
+    ws = ws if ws is not None else rs.workspace_or_none()
+    researchers = rs.listed_homes(ws)
+    tid = str(fields.get("ticket") or "").strip()
+    named = bool(ac.RE_TICKET_ID.match(tid))
+    to = _ticket_to(tid, ws) if named and ws else None
+    note = ""
+    if to in researchers:
+        found = _listed(to, researchers)
+        if found:
+            return found + ("",)
+        note = "the home of %s, to which %s is addressed, is not there (%s)" % (to, tid, researchers[to])
+    elif named and not to:
+        note = "ticket %s could not be read from the board" % tid
     home, cfg, instance = rs.researcher_home(ac.event_cwd(event), ws)
     if home:
-        return home, cfg, instance, "cwd"
-    ws = ws if ws is not None else rs.workspace_or_none()
+        if to and instance in researchers:
+            home, cfg, instance = _listed(instance, researchers) or (home, cfg, instance)
+        return home, cfg, instance, note and note + ": landed in the home of the session's cwd"
     if not ws:
         return None, None, None, "the cwd is in no Researcher home and workspace.json cannot be read"
-    researchers = {n: i for n, i in (ws.get("instances") or {}).items()
-                   if i.get("role") == "researcher" and i.get("home")}
-    tid = str(fields.get("ticket") or "").strip()
-    to = _ticket_to(tid, ws) if ac.RE_TICKET_ID.match(tid) else None
-    name = to if to in researchers else (next(iter(researchers)) if len(researchers) == 1 else None)
-    if not name:
-        return None, None, None, (
-            "the cwd is in no Researcher home, and %s" % (
-                "ticket %s is addressed to %s, not a Researcher instance" % (tid, to) if to else
-                "the record names no ticket the board answered for (Ticket: %s) and the workspace "
-                "has %d Researcher instances" % (tid or "none", len(researchers))))
-    h = os.path.abspath(researchers[name]["home"]).replace("\\", "/")
-    cfg = rs._config_or_none(h) if os.path.isfile(os.path.join(h, ac.CONFIG_REL)) else None
-    return h, cfg, name, "ticket" if to == name else "only-researcher"
+    only = _listed(next(iter(researchers)), researchers) if len(researchers) == 1 else None
+    if only:
+        return only + (note and note + ": landed in the workspace's only Researcher home",)
+    return None, None, None, (
+        "the cwd is in no Researcher home, and %s" % (
+            note if to in researchers else
+            "ticket %s is addressed to %s, not a Researcher instance" % (tid, to) if to else
+            "the record names no ticket the board answered for (Ticket: %s) and the workspace "
+            "has %d Researcher instances" % (tid or "none", len(researchers))))
 
 
 def _malformed(probs):
@@ -181,9 +206,9 @@ def land(event, ws=None, date=None):
     if probs and not event.get("stop_hook_active"):
         # the restatement needs no home (and no board read): ask for it first
         return "block", _malformed(probs)
-    home, cfg, instance, how = home_for(event, fields, ws)
+    home, cfg, instance, note = home_for(event, fields, ws)
     if not home:
-        return "nohome", how
+        return "nohome", note
     audits = rs.notebook_paths(home, cfg)["audits"]
     date = date or ac.today()
     if probs:
@@ -192,8 +217,9 @@ def land(event, ws=None, date=None):
                                                            maxlen=20)))
         meta = {"subject": fields.get("subject") or None, "problems": probs,
                 "landed": date, "landed_by": "researcher/land_review"}
+        if note:
+            meta["home_note"] = note
         ac.atomic_write(path, render(meta, report or "(empty report)"))
-        rs.note_landing(home, ws)
         return "unparsed", path
     model_id = str(t_model or fields.get("model") or "").strip()
     model = model_family(model_id)
@@ -223,8 +249,9 @@ def land(event, ws=None, date=None):
         "landed": date,
         "landed_by": "researcher/land_review",
     }
+    if note:
+        meta["home_note"] = note
     ac.atomic_write(path, render(meta, report))
-    rs.note_landing(home, ws)
     return "landed", path
 
 
@@ -241,8 +268,10 @@ def main():
         ac.emit({"systemMessage": "researcher: experiment review NOT landed: %s; the report is "
                  "only in the agent's transcript" % detail})
     elif action in ("landed", "unparsed"):
-        ac.emit({"systemMessage": "researcher: experiment review %s at %s"
-                 % ("landed" if action == "landed" else "kept UNPARSED", detail)})
+        note = ac.read_frontmatter(rs.read_text(detail) or "")[0].get("home_note")
+        ac.emit({"systemMessage": "researcher: experiment review %s at %s%s"
+                 % ("landed" if action == "landed" else "kept UNPARSED", detail,
+                    " (%s)" % note if note else "")})
     return 0
 
 

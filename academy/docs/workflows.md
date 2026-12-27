@@ -235,13 +235,16 @@ Researcher's home, got `need-A` although run A had landed, and run A was launche
 - **The review pass checks what it read.** `decide --json` prints the home it looked in: a
   reading of another home is asked for once more, then the pass stops (`unread`). It never
   relaunches run X on the table's word alone: `reviews.py landed` looks for a new file of
-  that run (its `run_id`) in every Researcher home first: those of `workspace.json`, the
-  unlisted checkouts and worktrees the hook has landed a review in (it notes each under
-  `~/.claude/academy/landed-homes/`), and the cwd's. One in the pass's home: the table is
-  read once more, or the pass stops (`unread`). One in another home (the land_review hook takes
-  the session's cwd before the ticket): `landed-elsewhere`. A report kept unparsed in another home:
-  `unlanded`. Both block the ticket on the human, with the file and what to do in the reason,
+  that run (its `run_id`) in every Researcher home first: those of `workspace.json` and
+  the cwd's. One in the pass's home: the table is
+  read once more, or the pass stops (`unread`). One in another home (below): `landed-elsewhere`. A report kept unparsed in another home:
+  `unlanded`. Both block the ticket on the human, with the file and what to do in the reason
+  (`/academy:decide` shows it: "proceed" once the file is moved, decline cancels the ticket),
   so the next inbox run does not launch the run again. None: one relaunch.
+- **The hook lands a run where its pass decides**: `land_review` takes the listed home of the
+  ticket's receiver, wherever the session sits. Only when there is no ticket, or the board does
+  not answer for it, does the session's cwd choose; the second case is said in the record
+  (`home_note`) and the hook's message, and is how a run still lands in another home.
 - **A resumed pass looks before it launches**: `decide --json` lists the runs landed outside
   this home (`elsewhere`); one of this ticket stops the pass with the same block. A run of
   another ticket is only noted: it is another review of the subject.

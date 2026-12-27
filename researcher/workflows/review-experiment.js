@@ -167,7 +167,7 @@ const LANDED = { type: 'object', properties: {
     path: { type: 'string' }, run_id: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, verdict: { type: 'string' }, here: { type: 'boolean' }, ticket: { type: 'string' }, move_to: { type: 'string' } },
     required: ['path', 'here', 'ticket'] } },
   unparsed: { type: 'array', description: 'the unparsed list it printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
-    path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, here: { type: 'boolean' }, problems: { type: 'array', items: { type: 'string' } } },
+    path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, here: { type: 'boolean' }, problems: { type: 'array', items: { type: 'string' } }, subject: { type: 'string', description: 'empty when the report named none' } },
     required: ['path', 'here', 'problems'] } } }, required: ['home', 'found', 'unparsed'] }
 const WHERE = { type: 'object', properties: { home: { type: 'string', description: 'the home it printed, or empty when it printed an error' },
   instance: { type: 'string', description: 'the instance it printed, or empty' }, error: { type: 'string', description: 'its error line, or empty' } }, required: ['home', 'instance'] }
@@ -449,7 +449,7 @@ async function landedElsewhere(run, f) {
   out.runs.push({ run, landed: true, file: f.path })
   return block('landed-elsewhere', `run ${run} landed at ${f.path}, in ${f.home || 'another home'}${f.instance ? ` (${f.instance})` : ''}, not in ${HOME}`,
     `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the audits folder it is in; ` +
-    'then release the ticket (/academy:decide): the pass goes on from where the pair stands')
+    'then answer "proceed" for this ticket in /academy:decide, and the pass goes on from where the pair stands. Decline cancels the ticket')
 }
 
 // ---- Review: the table says which run; one relaunch for a run that did not land ----
@@ -497,7 +497,10 @@ if (!LATER) {
         LANDED, `landed ${run}`, 'Review')
       if (!l || !sameHome(l)) return stop('unread', `whether it landed is not known (${l ? `the landed stage looked for ${l.home || 'no home'}` : 'the landed stage returned nothing'})`, { landed: null })
       const here = l.found.find(f => f.here), there = l.found.find(f => !f.here && (!f.ticket || f.ticket === A.ticket))   // not a run another ticket's pass landed meanwhile
-      const kept = (l.unparsed || []).find(f => !f.here)     // one of this home is the decide stage's to list, above
+      const kept = (l.unparsed || []).find(f => !f.here)
+      // one of this home that names the subject is the decide stage's to list, above; one with no
+      // record block names none, so it is only found here
+      const bare = (l.unparsed || []).filter(f => f.here && !f.subject)
       if (here) {
         notes.push(`run ${run} landed (${here.path}), but the table said ${d.state}: read once more`)
         d = await readTable(`${here.path} is a landed run ${run} of this subject.`, 'decide (landed)')
@@ -508,7 +511,12 @@ if (!LATER) {
         const why = (kept.problems || []).join('; ') || 'no problem named'
         out.runs.push({ run, landed: false, unparsed: [`${kept.path}: ${why}`] })
         return await block('unlanded', `run ${run}'s report could not be parsed and was kept in another home, at ${kept.path} (${why})`,
-          `read it there; the pass does not count it, and releasing the ticket (/academy:decide) has run ${run} done again`)
+          `read it there; the pass does not count it. Answer "proceed" for this ticket in /academy:decide to have run ${run} done again. Decline cancels the ticket`)
+      } else if (bare.length) {
+        const list = bare.map(f => `${f.path}: ${(f.problems || []).join('; ') || 'no problem named'}`)
+        notes.push(`run ${run} did not land: a report that names no subject was kept unparsed (${list.join('; ')}); not relaunched`)
+        out.runs.push({ run, landed: false, unparsed: list })
+        return Object.assign(out, { outcome: 'unlanded', reason: `run ${run}'s report could not be parsed: ${list.join('; ')}` })
       } else if (d.state !== before) {
         return stop('unread', `the table went from ${before} back to ${d.state}`, { landed: false })
       } else {
