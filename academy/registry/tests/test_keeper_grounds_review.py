@@ -1,6 +1,5 @@
 """Review of #180 / #181 (independent): what the keeper now accepts that it refused before
-and should still refuse. Each ``expectedFailure`` is an open finding; the other tests are
-refusals that hold. Expected values come from the decision table's own reading of the same
+and should still refuse. Expected values come from the decision table's own reading of the same
 records and from the status-vocabulary tables, not from the keeper's code."""
 import json
 import unittest
@@ -39,7 +38,6 @@ class KeeperRefusals(K.KeeperFixture):
         self.refused(g, "C1", "proved-modulo", "modulo lab:in-b")
 
     # -- findings -------------------------------------------------------------
-    @unittest.expectedFailure
     def test_the_record_modulo_of_a_run_without_an_item_entry_is_not_lost(self):
         """Run B gives no ``items:``: CONFIRMED on the whole *modulo lab:in-b*, which is
         open. Run A is GAP (another item), C1 CONFIRMED. ``proved`` drops B's input."""
@@ -47,7 +45,6 @@ class KeeperRefusals(K.KeeperFixture):
         self.add("B", "modulo: [lab:in-b]")
         self.refused(g, "C1", "proved", "lab:in-b")
 
-    @unittest.expectedFailure
     def test_a_fallback_models_plausible_run_does_not_clear_an_item(self):
         """A verdict on a non-primary model is PLAUSIBLE at most and never counts
         (status-vocabulary; the decision table says ``degraded`` of these records)."""
@@ -68,14 +65,12 @@ class KeeperRefusals(K.KeeperFixture):
                                                              encoding="utf-8")
         return g
 
-    @unittest.expectedFailure
     def test_an_item_over_a_gap_step_is_refused(self):
         """The decision table reads such an item at GAP (#127, D5 (B)). Refused on main
         because the record says GAP."""
         g = self.steps_runs("<1>1 GAP; <1>2 GAP")
         self.refused(g, "C1", "proved")
 
-    @unittest.expectedFailure
     def test_a_step_modulo_under_the_item_is_not_lost(self):
         """The table reads this item as confirmed *modulo lab:in-b*."""
         g = self.steps_runs("<1>1 CONFIRMED modulo lab:in-b; <1>2 GAP")
@@ -113,7 +108,6 @@ class StaleItemInput(S.StaleHomes):
     def test_stale_when_the_record_is_proved(self):
         self.assertFalse(self.reworded("proved", "proved")["established"])
 
-    @unittest.expectedFailure
     def test_stale_when_the_record_is_still_open(self):
         self.assertFalse(self.reworded("sketch", "sketch")["established"])
 
