@@ -95,7 +95,9 @@ YAML subset, `academy/registry/core/fm.py`).
 evidence note states the bound and the class. `proved-modulo` lists its inputs under
 `modulo` (`open` in a schema-v1 record): ids, or one item of a structured record as
 `ns:id#C1` (`paper:lem:x#key`), which that item's own status establishes and which must
-exist (`check`). `supported` and `proved` need at least one evidence line; `refuted-as-stated`
+exist (`check`); or a cited result as its card pinpoint `bib:KEY#PIN`, with or without
+spaces in the pinpoint, in every registry (#181: it is no claim link; the discharge reads
+its card, and only a `match` establishes it). `supported` and `proved` need at least one evidence line; `refuted-as-stated`
 needs its `superseded_by`.
 
 ## Who writes what

@@ -110,7 +110,7 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
     refs = _grounds.check_verdict_refs(
         g, _resolver(st.home), rec.qid, supersedes=rec.fields.get("supersedes"),
         item=key if ih and g.get("item") == key else None,
-        input_lost=lambda x: _input_lost(x, g.get("modulo"), rec.ns, st.home))
+        input_lost=lambda x: _input_lost(x, _grounds.modulo_list(g), rec.ns, st.home))
     return (not refs), (refs or why)
 
 
@@ -118,7 +118,7 @@ def _input_lost(x, modulo, ns, home):
     """Why input ``x``, which a run names for an item, is lost by grounds with ``modulo``:
     None when that list names it (in any spelling) or it is established now."""
     key = _dis.input_key(x, ns, home)
-    if any(_dis.input_key(m, ns, home) == key for m in modulo or []):
+    if any(_dis.input_key(m, ns, home) == key for m in modulo):
         return None
     a = _dis.established_now(x, ns, home)
     return None if a["established"] else (a["why"] or "%s is not established" % x)
@@ -223,7 +223,7 @@ def set_item(qid, repo, key, status, grounds=None, note=None, human=False, date=
         if not ok:
             raise Refused("the grounds do not support %s item %s -> %s:\n- %s"
                           % (rec.qid, key, status, "\n- ".join(why_l)))
-        modulo = [str(m) for m in g.get("modulo") or []] if status == "proved-modulo" else []
+        modulo = _grounds.modulo_list(g) if status == "proved-modulo" else []
         from ..profiles import fsl
         held = (_v2_fields(st, rec) or {}).get("evidence") or []
         rows = fsl._verdict_rows(g, [str(r) for r in held])

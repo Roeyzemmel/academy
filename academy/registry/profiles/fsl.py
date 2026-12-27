@@ -355,9 +355,11 @@ class Claim:
         if self.v2:
             sup = self.fields.get("supersedes")
             out += [("supersedes", t) for t in (sup if isinstance(sup, list) else [sup] if sup else [])]
-            # an item input `ns:id#C1` (#180) is a link to its record
+            # an item input `ns:id#C1` (#180) is a link to its record; a cited one
+            # (`bib:KEY#PIN`, #181) is no claim: its card answers for it (core.discharge)
             out += [("modulo", t) for t in dict.fromkeys(
-                schema.split_item(m)[0] for m in self.modulo if schema.looks_like_id(m))]
+                schema.split_item(m)[0] for m in self.modulo
+                if schema.looks_like_id(m) and not m.strip().startswith("bib:"))]
             return out
         for rel in ("supersedes", "superseded_by"):
             if self.fields.get(rel):
@@ -1201,7 +1203,7 @@ def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=Fa
         else:
             doc.set_scalar("status", status, after=("form", "title") if claim.v2 else ("title",))
         if structured and not lifecycle:
-            mods = [str(m) for m in (grounds or {}).get("modulo") or []]
+            mods = _grounds.modulo_list(grounds)
             items, _p = structure.parse_items(claim.fields)
             doc.set_map("items", {k: structure.item_value(
                 status, mods if status == "proved-modulo" else ()) for k in items},
@@ -1210,7 +1212,7 @@ def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=Fa
             # the record's `modulo` is the grounds' missing inputs: written with
             # proved-modulo, dropped with proved (the schema refuses either without it)
             if status == "proved-modulo":
-                doc.set_list("modulo", [str(m) for m in (grounds or {}).get("modulo") or []],
+                doc.set_list("modulo", _grounds.modulo_list(grounds),
                              after=V2_AFTER[:V2_AFTER.index("modulo")])
             elif status == "proved":
                 doc.remove("modulo")

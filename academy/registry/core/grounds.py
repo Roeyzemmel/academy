@@ -122,6 +122,13 @@ def norm_verdict(v):
     return " ".join(str(v or "").replace("_", " ").replace("-", " ").upper().split())
 
 
+def modulo_list(grounds):
+    """The grounds' ``modulo`` as a list of texts: one given as a plain string is one
+    input, never its characters (#181)."""
+    v = (grounds or {}).get("modulo") or []
+    return [str(m) for m in ([v] if isinstance(v, str) else v)]
+
+
 def is_reword(d):
     """True when ``d`` (grounds, a verdict row or a record's fields) says ``mode: reword``."""
     return isinstance(d, dict) and str(d.get("mode") or "").strip().lower() == "reword"
