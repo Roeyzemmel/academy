@@ -1100,7 +1100,7 @@ def _short(text, n=120):
 
 
 def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
-           action=None, force=False):
+           action=None, force=False, lead=None):
     """Record the human's answer to ruling ``r`` and file its follow-up in the same step.
 
     ``choice`` is a letter (the ticket's own when its ask carries lettered options, #125,
@@ -1121,7 +1121,11 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
     different answer was acted on (the keeper set a status): a thread line names that
     answer and says its status stands until the new pass decides. Any other answer over an
     earlier, different one that was acted on is refused unless ``force``. A wait, split or
-    other own option files nothing."""
+    other own option files nothing.
+
+    ``lead`` is free text the human gave with this answer: its ``lead:`` line stands before the
+    answer line, which is then written even when it stands already, so it is part of the answer
+    and no later note on it."""
     date = date or ac.today()
     tid = r["id"]
     _path, meta, body = ticket or boardlib.get_ticket(board, tid)
@@ -1136,6 +1140,12 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
         rest += " [not one of the ticket's own options]"
     if str(comment).strip():
         rest += " -- " + " ".join(str(comment).split())
+    lead = " ".join(str(lead or "").split())
+
+    def say(marker=""):
+        if lead:
+            boardlib.append_to_ticket(board, tid, "lead: " + lead, as_instance=ac.HUMAN, date=date)
+        boardlib.append_to_ticket(board, tid, head + marker + rest, as_instance=ac.HUMAN, date=date)
     fus = follow_ups(board, tid, body)
     answered = _answered(body, letter, which)
     # an earlier accept that differs: another list by letter, or an answer with no letter
@@ -1148,6 +1158,8 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
     ws = workspace if workspace is not None else boardlib._workspace_or_none()
     on = _finished_on(meta, body) if status in ("delivered", "closed") else None
     if status == "delivered" and match and on is None:
+        if lead:
+            boardlib.append_to_ticket(board, tid, "lead: " + lead, as_instance=ac.HUMAN, date=date)
         return {"ref": tid, "status": status, "choice": letter, "follow_up": _best(match)[0],
                 "filed": False}
     if on and on[1] == which and (which in LETTER or on[0] == letter):
@@ -1155,10 +1167,9 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
         # after it, a close with a reason, a later decision on the pass; :func:`_withdrawn`)
         live = [f for f in fus if f[2] == cls and on[2] in (None, f[0])]
         if live or cls not in ("accept", "rerun"):
-            if not _last_word(body, letter, which) or (
+            if lead or not _last_word(body, letter, which) or (
                     cls == "accept" and _withdrawn(board, r, body, which, ws)):
-                boardlib.append_to_ticket(board, tid, head + _marker(board, r, ws) + rest,
-                                          as_instance=ac.HUMAN, date=date)
+                say(_marker(board, r, ws))
             f = _best(live)
             return {"ref": tid, "status": status, "choice": letter,
                     "follow_up": f[0] if f else None, "filed": False}
@@ -1179,8 +1190,8 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
             "%s is %s%s: a finished ruling takes no other answer; ask the Expert for a new ruling"
             % (tid, status, " on (%s) %s" % on[:2] if on else ""))
     if which == "decline":
-        if not _last_word(body, letter, which):
-            boardlib.append_to_ticket(board, tid, head + rest, as_instance=ac.HUMAN, date=date)
+        if lead or not _last_word(body, letter, which):
+            say()
         reason = " ".join(str(comment).split()) or "declined via /academy:decide"
         boardlib.transition_ticket(board, tid, "rejected" if status == "open" else "cancelled",
                                    reason=reason, as_instance=ac.HUMAN, date=date)
@@ -1202,9 +1213,8 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
             "answer stays done%s." % (
                 tid, _earlier(body) or "the keeper acted on the ruling", _acted(differing),
                 letter, which, advice))
-    if not _last_word(body, letter, which):
-        boardlib.append_to_ticket(board, tid, head + (_marker(board, r, ws) if answered else "")
-                                  + rest, as_instance=ac.HUMAN, date=date)
+    if lead or not _last_word(body, letter, which):
+        say(_marker(board, r, ws) if answered else "")
     filed, new, how, to = False, None, None, ""
     if match:
         new, how = _best(match)[:2]

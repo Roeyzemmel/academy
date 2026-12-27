@@ -85,7 +85,9 @@ phrases the questions. Neither one asks the human or records on its own.
    whole, with its file paths; `proceed` says the human has done what it asks, and
    `decline` cancels the ticket. The answers file is written before the next batch is asked, so an
    interrupted run loses nothing already answered (`record-batch` on it again records what
-   is missing; an answer already recorded is refused, not doubled).
+   is missing; an entry already recorded is marked `repeated`, a ruling with its earlier
+   result, and writes nothing, whatever else in the file changed). When the human really answered such
+   an item anew, record that answer alone, directly.
    These lines read plain `human`: they carry the human's own answer, so pass their
    free text verbatim as the `--comment`. Any other move this skill makes on a ticket
    (a note, a block) is the session's: `board.py ... --via session`, written
@@ -101,8 +103,10 @@ phrases the questions. Neither one asks the human or records on its own.
    the same pass, the claim-keeper no longer applies it and asks for a clear answer (#203): put
    the question again, and only on their new answer record it on the ruling's own ticket,
    delivered or closed (`record <id> --choice <the same letter>`; with `--force` when the
-   follow-up was cancelled or rejected, which files a new one). Never record it from their
-   earlier words: the new line says they answered again. When the dependency-settler stopped on a case that leaves no status
+   follow-up was cancelled or rejected, which files a new one). A repeated answer clears what
+   they wrote after the earlier one, so it is only for a new answer of the human: never
+   record it from their earlier words, nor to get past the refusal. A `--lead` given with an
+   answer is part of it; a lead recorded alone later withdraws it like any other note. When the dependency-settler stopped on a case that leaves no status
    (12, 11, or 7 with no existing result), only (c) and (d) are offered. A free-text
    answer that picks none of the offered options is not recorded: put the question
    again, quoting the answer, until the human picks one or skips it.

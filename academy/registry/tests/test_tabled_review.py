@@ -426,7 +426,6 @@ class ClearAnswer(RulingFixture):
         decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
         self.assertIn("yes, as it is", self.body(tid))
 
-    @unittest.expectedFailure
     def test_an_answers_file_rewritten_for_another_entry_is_no_new_answer(self):
         """Review of #203 point 2: the session puts a refused entry right in the same answers
         file (or a copy or ``touch`` renews its time). The file is then newer than its results,
@@ -444,6 +443,45 @@ class ClearAnswer(RulingFixture):
         later = os.path.getmtime(f) + 5
         os.utime(f, (later, later))
         decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
+        self.assertEqual(self.body(tid), before)
+
+
+    def test_a_lead_given_with_the_answer_is_part_of_it(self):
+        """Review F4: the ``lead:`` line a record call writes with its answer is no later note."""
+        self.ruling("Rule on the inputs of the pass, please.")
+        tid = self.tid
+        decisions.record(self.board, tid, "a", workspace=self.ws, date="2026-12-20", lead="And cite the source.")
+        self.assertIn("human: lead: And cite the source.", self.body(tid))
+        self.assertEqual(rulings.recorded(tid, self.ws, self.board)["which"], "union")
+        # the same answer once more, with a lead of its own
+        decisions.record(self.board, tid, "a", workspace=self.ws, date="2026-12-20", lead="In the remark.")
+        self.assertIn("human: lead: In the remark.", self.body(tid))
+        self.assertEqual(rulings.recorded(tid, self.ws, self.board)["which"], "union")
+        # a refused answer writes no lead, and a lead on its own later is a note
+        before = self.body(tid)
+        with self.assertRaises(ac.AcademyError):
+            decisions.record(self.board, tid, "b", workspace=self.ws, date="2026-12-20", lead="Or not.")
+        self.assertEqual(self.body(tid), before)
+        decisions.lead(self.board, tid, "Hold it.", date="2026-12-20")
+        with self.assertRaises(ac.AcademyError) as cm:
+            rulings.recorded(tid, self.ws, self.board)
+        self.assertIn("lead: Hold it.", str(cm.exception))
+
+    def test_a_recorded_lead_or_ticket_answer_is_not_recorded_again(self):
+        self.ruling("Rule on the inputs of the pass, please.")
+        tid = self.tid
+        f = str(self.tmp / "answers-1.json")
+        write(Path(f), json.dumps([{"id": tid, "lead": "Look at step 3."}, {"id": tid, "choice": "a"}]))
+        decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-20")
+        before = self.body(tid)
+        two = decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
+        self.assertEqual((self.body(tid), [x.get("repeated") for x in two["results"]]), (before, [True, True]))
+        self.assertEqual(rulings.recorded(tid, self.ws, self.board)["which"], "union")
+        # results that cannot be read say nothing of what was recorded: nothing is, then
+        write(Path(two["path"]), "{\"results\": [")
+        with self.assertRaises(ac.AcademyError) as cm:
+            decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
+        self.assertIn("answers-1.results.json", str(cm.exception))
         self.assertEqual(self.body(tid), before)
 
 
