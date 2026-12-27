@@ -77,6 +77,63 @@ class KeeperRefusals(K.KeeperFixture):
         self.refused(g, "C1", "proved", "lab:in-b")
 
 
+class KeeperSecondRound(K.KeeperFixture):
+    """Second round (ec2a0c3..67829d2), every run on a primary model."""
+
+    MODEL = PRIMARY
+    A_ITEMS = K.ItemWordsOfTheRuns.A_ITEMS
+    B_ITEMS = K.ItemWordsOfTheRuns.B_ITEMS
+    runs = K.ItemWordsOfTheRuns.runs
+    refused = K.ItemWordsOfTheRuns.refused
+    add = KeeperRefusals.add
+    GAP_C2 = K.ItemWordsOfTheRuns.GAP_C2
+
+    def relaunch(self, run, rid, items):
+        """``<run>-2.md``: a later record of the same run letter."""
+        d = self.lab / "reviews" / "s"
+        t = (d / (run + ".md")).read_text(encoding="utf-8")
+        t = t.replace("run_id: rv-%s-s" % run, "run_id: " + rid)
+        t = t.replace("items: " + self.GAP_C2[1], "items: " + items)
+        (d / (run + "-2.md")).write_text(t, encoding="utf-8")
+
+    @unittest.expectedFailure
+    def test_a_step_lowered_word_does_not_support_refuted(self):
+        """Both runs CONFIRMED, record and items; step <1>1 under C1 reads DISPROVED. A false
+        step refutes no statement: the table proposes no status and sends it to the human."""
+        g = self.runs(a=("CONFIRMED", "C1 CONFIRMED; C2 CONFIRMED"),
+                      b=("CONFIRMED", "C1 CONFIRMED; C2 CONFIRMED"))
+        for run in "AB":
+            self.add(run, "steps: <1>1 DISPROVED; <1>2 CONFIRMED")
+        (self.lab / "reviews" / "s" / "steps.json").write_text(json.dumps(
+            {"steps": [{"name": "<1>1", "level": 1}, {"name": "<1>2", "level": 1}],
+             "items": {"C1": {"step": "<1>1", "closure": ["<1>1"]},
+                       "C2": {"step": "<1>2", "closure": ["<1>2"]}}}), encoding="utf-8")
+        for row in g["verdicts"]:
+            row["verdict"] = "DISPROVED"
+        self.refused(g, "C1", "refuted")
+
+    @unittest.expectedFailure
+    def test_two_records_of_run_a_do_not_stand_for_a_and_b(self):
+        """Run B calls C1 a GAP; the grounds take A and its relaunch instead."""
+        g = self.runs(a=self.GAP_C2, b=("GAP", "C1 GAP; C2 GAP"))
+        self.relaunch("A", "rv-A2-s", self.GAP_C2[1])
+        g["verdicts"][1] = dict(g["verdicts"][0], run_id="rv-A2-s", ref="reviews/s/A-2.md")
+        self.refused(g, "C1", "proved")
+
+    @unittest.expectedFailure
+    def test_a_superseded_record_of_a_run_is_not_read_past_its_verdict(self):
+        g = self.runs(a=self.GAP_C2, b=self.GAP_C2)
+        self.relaunch("A", "rv-z-A2-s", "C1 GAP; C2 GAP")
+        self.refused(g, "C1", "proved")
+
+    @unittest.expectedFailure
+    def test_an_abandoned_pass_is_not_read_past_its_verdicts(self):
+        g = self.runs(a=self.GAP_C2, b=self.GAP_C2)
+        (self.lab / "reviews" / "s" / "abandoned.md").write_text(
+            "---\nsubject: lab:s\nabandoned: 2026-12-01\n---\n", encoding="utf-8")
+        self.refused(g, "C1", "proved")
+
+
 class StaleItemInput(S.StaleHomes):
     """An item input of a record that is not itself proved / proved-modulo is never looked
     at by the staleness check, so a reworded item still counts as established."""
