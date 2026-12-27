@@ -97,7 +97,8 @@ consistency checks first: a level-1 step without a word is the anomaly
 ``steps-incomplete``; an item (or the statement) a run calls CONFIRMED while a step of its
 closure is weaker is an anomaly, and the item is read at the weaker word (a GAP item then
 routes as any GAP); a CONFIRMED item lacking a modulo its closure's steps carry is read
-modulo it too; a ``blocking`` must name a step the run calls GAP; and (D8 (b)) the
+modulo it too; a step outside every item's closure (#202) adds its inputs to the whole's,
+read on every CONFIRMED item, and its weaker word to ``steps_note``; a ``blocking`` must name a step the run calls GAP; and (D8 (b)) the
 closure's proposed modulo and hypotheses against the run's item modulo and
 ``hypotheses_used`` are anomalies only, the run's word deciding. When A and B disagree,
 the steps where their words differ are named in the summary and on every item to file
@@ -1969,6 +1970,40 @@ def _read_weaker(run, what, word, closure, modulo, anomalies, prove_step=None):
     return word, extra
 
 
+def _outside(run, r, words, items, info):
+    """The words of the steps outside every item's closure (a QED, a step no item's proof
+    reaches; #202), read on the whole statement: an input they are CONFIRMED modulo, that no
+    item and not the run's own modulo line names, joins that line, so it is read on every
+    item the run CONFIRMED (:func:`_whole_inputs`, #190: a structured record's status is
+    derived from its items'); a weaker word holds no item (D5 (B)) and is said in the notes."""
+    if not items or not r["items"]:
+        return
+    read = {n for c in items.values() for n, _e in _closure_words(words, c.get("closure") or [])}
+    out = [(n, e) for n, e in words.items() if n not in read]
+    have = {_input_key(m) for v in r["items"].values() for m in v.get("modulo") or ()}
+    whole = r.get("_whole") or {"verdict": r["verdict"], "modulo": list(r.get("modulo") or [])}
+    have |= {_input_key(m) for m in whole["modulo"]}
+    more, at = [], []
+    for n, e in out:
+        new = [m for m in e.get("modulo") or () if _input_key(m) not in have and m not in more]
+        if e["verdict"] == "CONFIRMED" and new:
+            more += new
+            at.append(n)
+    if more:
+        r["_whole"] = dict(whole, modulo=list(whole["modulo"]) + more)
+        r["modulo"] = list(r.get("modulo") or []) + [m for m in more
+                                                     if m not in (r.get("modulo") or [])]
+        info["anomalies"].append("run %s: %s, outside every item's closure, is CONFIRMED modulo "
+                                 "%s, which neither an item nor the run's modulo names: read on "
+                                 "the whole statement" % (run, ", ".join(at), ", ".join(more)))
+    weak = ["%s %s" % (n, e["verdict"]) for n, e in out if e["verdict"] != "CONFIRMED"]
+    if weak:
+        note = ("run %s: %s, outside every item's closure: it holds no item (D5 (B)); no item's "
+                "proof uses it, so say whether the statement needs it" % (run, ", ".join(weak)))
+        info["notes"].append(note)
+        info["anomalies"].append(note)
+
+
 def _d8(run, k, c, item, established, anomalies):
     """D8 (b): item ``k``'s closure proposes its modulo (the closure's inputs not
     established at the pass's start) and its inputs; the run's word decides, a mismatch
@@ -2003,7 +2038,7 @@ def check_steps(rec_a, rec_b, data, established=()):
     Returns ``(rec_a, rec_b, info)``: copies of the runs, each item (and the whole verdict)
     read at the weaker word when a step of its closure is weaker (D5 (B): an item
     CONFIRMED by a run must have every step of its closure CONFIRMED, and its modulo must
-    contain those steps' modulo), and ``info`` = ``{"anomalies", "notes", "words",
+    contain those steps' modulo; a step outside every closure: :func:`_outside`), and ``info`` = ``{"anomalies", "notes", "words",
     "differ", "level1"}``. Decisions stay per item; nothing else changes. A run without a
     ``steps:`` line is read as today, with a note; one missing a level-1 step's word gives
     the anomaly ``steps-incomplete``; a ``blocking`` that names no step, or a step the run
@@ -2090,6 +2125,7 @@ def check_steps(rec_a, rec_b, data, established=()):
                 r["items"][k] = dict(it, verdict=w)
             elif extra:
                 r["items"][k] = dict(it, modulo=list(it.get("modulo") or []) + extra)
+        _outside(run, r, words, items, info)
         used = r.get("hypotheses_used") or []
         if used:
             proposed = hyps_items if items else all_hyps

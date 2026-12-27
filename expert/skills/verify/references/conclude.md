@@ -186,6 +186,10 @@ the consistency checks of the human's decision D5 (B), each an `anomaly` line:
   it, the steps its `BY` lines reach) is weaker: the item is read at the weaker word, so
   a GAP step holds exactly the items whose closure contains it and is routed as their
   GAP. A CONFIRMED item lacking the modulo of its steps is read modulo it too.
+- A step outside every item's closure (a QED, a step no item's proof reaches; #202): an
+  input it is CONFIRMED modulo, that no item and not the run's `modulo` names, is read on
+  every CONFIRMED item (the record's status is derived from the items'); a weaker word
+  holds no item and is said in `steps_note`: put it in `decision.md`.
 - A sub-step word stronger than its parent's, a step name that is not in the tree, a
   `blocking` that names no step or a step the run does not call GAP.
 - The closure check (decision D8 (b)): each item's closure proposes its modulo (its
