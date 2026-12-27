@@ -1049,8 +1049,10 @@ GROUNDS = {"type": "object", "description": "See check_grounds: basis (proof | "
 ITEM = {"type": "string", "description": "A structured record's item key (#127: C1, ... "
                                          "in a notebook; the paper's it: label without "
                                          "it:): sets that item, on grounds checked "
-                                         "against the item's hash (the decision "
-                                         "table's items.<key>.grounds); the record's "
+                                         "against the item's hash and each run's word "
+                                         "on it (the decision table's "
+                                         "items.<key>.grounds, with their item and "
+                                         "item_hash); the record's "
                                          "status is derived from its items"}
 
 TOOLS = [

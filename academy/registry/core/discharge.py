@@ -6,7 +6,13 @@ An input is established when it
 * resolves (through the federation, aliases included; a bare id is read in the record's
   own namespace) to a record whose status is ``proved`` -- not ``proved-modulo``: a chain
   discharges bottom-up -- or to a definition tagged ``notation-only`` (the decision
-  table drops such a definition from a verdict's modulo, #103); or
+  table drops such a definition from a verdict's modulo, #103). An input that names one
+  item of a structured record (``GEO-140#C1``, #180) is established by that item's own
+  status; the record alone needs the whole record proved, and an item never stands for
+  its record or for another item. An item's status is not re-read when the statement is
+  reworded, and the staleness check looks at settled records only, so in a record that is
+  not itself ``proved`` the item counts only when a verified version of the **current**
+  statement confirms it (:func:`_item_unverified`); or
 * is a card pinpoint ``bib:KEY#PIN`` whose card in the Expert's library (``cards/KEY/``,
   the card at that pinpoint) has verdict ``match``: a verified citation card, what the
   decision table counts as established for a ``bib:`` input.
@@ -31,7 +37,7 @@ import datetime
 import re
 from pathlib import Path
 
-from . import federation, schema, workspace
+from . import federation, schema, structure, workspace
 from . import grounds as _grounds
 
 #: the card verdict that makes a ``bib:`` input established
@@ -110,6 +116,23 @@ def _head(s):
     return head, pointer
 
 
+def _item_unverified(rec, key, repo):
+    """Why proved item ``key`` of ``rec``, a record that is not itself ``proved``, does not
+    count: no review pass or cited version of its current statement confirms it
+    (``core.itemread.unconfirmed``). None when one does, and, as for a whole record
+    (``core.stale``), when there is no library to ask or ``rec`` is not of the registered
+    home. An error reading the passes holds the input."""
+    from . import itemread, stale
+    root = stale.reviews_root(repo)
+    st = federation.store_from(rec.ns, repo)
+    if root is None or st is None or not stale.is_registered_home(st.ns, st.home):
+        return None
+    try:
+        return itemread.unconfirmed(st, rec, key, root)
+    except Exception as exc:            # noqa: BLE001 -- said as the reason
+        return "its review passes cannot be read (%s)" % exc
+
+
 def resolve_input(item, own_ns, repo):
     """One modulo input: ``{"input", "id", "status", "established", "why"}``."""
     s = " ".join(str(item or "").split()).strip("`'\"")
@@ -134,8 +157,22 @@ def resolve_input(item, own_ns, repo):
         out["why"] = ("%s does not resolve (%s%s)"
                       % (qid, state, ": " + detail if detail else ""))
         return out
-    out["id"] = rec.qid
-    st = rec.status or ""
+    out["id"], name, st = rec.qid, rec.qid, rec.status or ""
+    key = schema.split_item(s)[1]
+    items = structure.parse_items(rec.fields)[0] if key else {}
+    if items:                     # `ns:id#C1` of a structured record: that item's status
+        bad = structure.item_problem(rec.fields, key, rec.qid)
+        if bad:
+            out["why"] = bad
+            return out
+        out["item_cited"], st = key, items[key][0]
+        name = "%s#%s" % (rec.qid, key)
+        if st == "proved" and rec.status != "proved":
+            why = _item_unverified(rec, key, repo)
+            if why:
+                out.update(status=st, why="%s is proved in a record that is %s, and %s: "
+                           "re-verify it" % (name, rec.status or "without a status", why))
+                return out
     out["status"] = st or None
     tags = rec.fields.get("tags") if isinstance(rec.fields.get("tags"), list) else []
     kind = str(rec.fields.get("kind") or rec.type or "")
@@ -144,10 +181,44 @@ def resolve_input(item, own_ns, repo):
     elif kind in ("definition", "def", "defn") and "notation-only" in tags:
         out.update(status="notation-only", established=True)
     elif st == "proved-modulo":
-        out["why"] = "%s is proved-modulo (a chain discharges bottom-up)" % rec.qid
+        out["why"] = "%s is proved-modulo (a chain discharges bottom-up)" % name
     else:
-        out["why"] = "%s is %s" % (rec.qid, st or "without a status")
+        out["why"] = "%s is %s" % (name, st or "without a status")
     return out
+
+
+def item_problem(ref, own_ns, repo):
+    """Why the item input ``ref`` (``ns:id#key``, a bare id read in ``own_ns``) names no
+    item of a record this repo can read; None when it does, when ``ref`` names no item, or
+    when its home is not beside this repo."""
+    head, key = schema.split_item(ref)
+    if not key:
+        return None
+    qid = head if head.split(":", 1)[0] in workspace.namespaces() else \
+        "%s:%s" % (own_ns, head)
+    state, rec, detail = federation.resolve(qid, repo)
+    if state == "unchecked":
+        return None
+    if rec is None:
+        return "%s does not resolve%s" % (qid, (" (%s)" % detail) if detail else "")
+    return structure.item_problem(rec.fields, key, rec.qid)
+
+
+def _name(i):
+    """An input as a report names it: its id, with the item it cites."""
+    return (i.get("id") or i["input"]) + (("#" + i["item_cited"])
+                                          if i.get("item_cited") else "")
+
+
+def input_key(item, own_ns, repo):
+    """What two spellings of one modulo input share: the id it resolves to, a ``bib:``
+    key with its pinpoint compared by letters and digits, else its text."""
+    s = " ".join(str(item or "").split()).strip("`'\"")
+    if s.startswith("bib:"):
+        key, _, pin = s[len("bib:"):].partition("#")
+        return "bib", key.strip(), _norm_pin(pin)
+    r = resolve_input(s, own_ns, repo)
+    return ("id", r["id"], schema.split_item(s)[1]) if r["id"] else ("text", s, "")
 
 
 def established_now(item, own_ns, repo):
@@ -155,10 +226,14 @@ def established_now(item, own_ns, repo):
     a ``proved`` record whose statement changed after its last positive review pass
     (``core.stale``: its status shows as ``proved (stale)``) is not established for a
     new proposal, so ``established`` turns False and ``why`` says so. The decision
-    table's conclude step reads the registry through this, never a rule of its own."""
+    table's conclude step reads the registry through this, never a rule of its own. An
+    item of a record that is not ``proved`` is held to its current statement by
+    :func:`resolve_input` already."""
     out = resolve_input(item, own_ns, repo)
     if not out["established"] or out["status"] != "proved" or not out["id"]:
         return out
+    if out.get("item_cited") and federation.resolve(out["id"], repo)[1].status != "proved":
+        return out              # resolve_input asked the passes about the item itself
     try:
         from . import stale
         ns, rid = federation.split(out["id"])
@@ -257,22 +332,21 @@ def grounds(a):
 
 
 def _said(i):
-    return "%s %s" % (i.get("id") or i["input"], i.get("status") or "open")
+    return "%s %s" % (_name(i), i.get("status") or "open")
 
 
 def history_note(a):
     """``discharged: inputs X, Y proved`` (statuses named where not ``proved``)."""
     ins = a.get("inputs") or []
     if ins and all(i.get("status") == "proved" for i in ins):
-        return "discharged: inputs %s proved" % ", ".join(i.get("id") or i["input"]
-                                                          for i in ins)
+        return "discharged: inputs %s proved" % ", ".join(_name(i) for i in ins)
     return "discharged: inputs %s" % ", ".join(_said(i) for i in ins)
 
 
 def evidence_row(a):
     """The one evidence row a discharge adds (schema v2)."""
     ins = a.get("inputs") or []
-    ref = ", ".join(str(i.get("id") or i["input"]).replace("|", "/") for i in ins)
+    ref = ", ".join(_name(i).replace("|", "/") for i in ins)
     note = "; ".join("%s: %s%s" % (i["input"], i.get("status"),
                                    (" (%s)" % i["why"]) if i.get("why") else "")
                      for i in ins)
@@ -284,7 +358,7 @@ def explain(i):
     """One input as a report line."""
     if i.get("established"):
         extra = (" (%s)" % i["why"]) if i.get("why") else ""
-        return "%s %s%s" % (i.get("id") or i["input"], i.get("status"), extra)
+        return "%s %s%s" % (_name(i), i.get("status"), extra)
     return "%s: %s" % (i["input"], i.get("why") or "not established")
 
 

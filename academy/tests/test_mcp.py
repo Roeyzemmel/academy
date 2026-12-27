@@ -1875,6 +1875,16 @@ class TestRegistryBackend(McpTestBase):
             text = fh.read()
         self.assertIn("status: proved-modulo", text)
         self.assertIn("modulo:\n  - lab:ew", text)
+        # academy #181: a cited input was refused here unless its pinpoint had a space
+        err, res = s.call("claims_set_status", id="lab:pm", status="proved-modulo",
+                          grounds={"basis": "human", "quote": "fine modulo Q",
+                                   "modulo": ["bib:AB12#Prop6.2", "lab:ew",
+                                              "bib:AB12#Theorem 2.1"]})
+        self.assertFalse(err, res)
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn("modulo:\n  - bib:AB12#Prop6.2\n  - lab:ew\n"
+                      "  - bib:AB12#Theorem 2.1\n", text)
         err, res = s.call("claims_set_status", id="lab:pm", status="proved",
                           grounds={"basis": "human", "quote": "Q is in"})
         self.assertFalse(err, res)

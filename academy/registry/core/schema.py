@@ -136,6 +136,19 @@ def looks_like_id(item, id_re=None):
     return bool(id_re and id_re.match(s))
 
 
+def split_item(ref):
+    """``(id, item key)`` of a ``modulo`` input that names one item of a structured record
+    (#180): ``GEO-140#C1``, ``ns:id#C1``, ``paper:lem:x#key`` (an ``it:`` before the key is
+    read past). ``(ref, "")`` for anything else: a card pinpoint ``bib:KEY#PIN``, an id
+    alone, free text, a pointer with spaces."""
+    s = str(ref).strip()
+    head, _, key = s.partition("#")
+    key = key[3:] if key.startswith("it:") else key
+    if s.startswith("bib:") or not head or not key or re.search(r"\s", s):
+        return s, ""
+    return head, key
+
+
 def check_record(fields, *, extra_fields=(), status_kinds=STATUS_KINDS,
                  evidence_types=EVIDENCE_TYPES):
     """The generic rules of the schema, as ``[(level, message)]`` with level ``error``

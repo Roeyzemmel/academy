@@ -604,6 +604,28 @@ class TestGather(unittest.TestCase):
         self.assertEqual(gd.status_of({"kind": "claim"}), None)
         self.assertEqual(gd.status_of({"kind": "definition", "status": "open"}), "open")
 
+    def test_an_input_that_is_an_item_leads_to_its_record_and_shows_the_items_status(self):
+        # academy #180: `modulo: [GEO-1#C1]`, one item of a structured record
+        rec = ("---\nid: %s\nkind: claim\ntitle: %s\nstatus: proved-modulo\nmodulo:\n  - %s\n"
+               "%s---\n\n## Statement\n\nX.\n")
+        nb = self.homes["nb"]
+        write(os.path.join(nb, "claims", "GEO-1.md"), rec % (
+            "GEO-1", "g1", "D1", "items:\n  C1: [proved]\n  C2: [proved-modulo, D1]\n"))
+        write(os.path.join(nb, "claims", "GEO-2.md"), rec % ("GEO-2", "g2", "GEO-1#C1", ""))
+        b = json.loads(json.dumps(gd.gather("s1:GEO-2", self.ws), default=str))
+        self.assertIn("s1:GEO-1", self.ids(b))
+        self.assertNotIn("s1:GEO-1#C1", self.ids(b))
+        self.assertEqual(b["object"]["modulo"], ["s1:GEO-1#C1"])
+        self.assertEqual(rp.check_deep_dive(b), [])
+        chip = re.search(r'<code class="nomath">s1:GEO-1#C1</code><span class="badge[^"]*">'
+                         r'([^<]*)<', rp.render_deep_dive(b))
+        self.assertEqual(chip.group(1), "proved")
+        self.assertIn("s1:GEO-2", self.ids(gd.gather("s1:GEO-1", self.ws), "rests_on"))
+        write(os.path.join(nb, "claims", "GEO-2.md"), rec % ("GEO-2", "g2", "GEO-1#C7", ""))
+        b = json.loads(json.dumps(gd.gather("s1:GEO-2", self.ws), default=str))
+        self.assertIn("[[s1:GEO-1#C7]] is shown without a status",
+                      " ".join(rp.check_deep_dive(b)))
+
     def test_depth_limits_closure(self):
         b = gd.gather("paper:lem:x", self.ws, depth=1)
         self.assertNotIn("paper:lem:w", self.ids(b))

@@ -75,6 +75,28 @@ The roles in the grounds are declared by the caller. :func:`check_verdict_refs` 
 the rows to the files: each ``ref`` must be a landed review record on disk whose own
 ``verdict`` and ``run_id`` match the row, and whose ``subject``, ``statement_hash`` and
 reviewer (``agent``, or the hook that landed it), when it records them, agree too.
+
+One item of a structured record (#127, #180): a run on such a record gives its own word
+on each item (its ``items:`` line), beside one verdict for the whole. Grounds for an item
+are tied to the run's word **on that item** (:func:`item_word`): a CONFIRMED record does
+not carry an item it calls a GAP, and a GAP on C3 does not hold C1. The keeper asks for
+this only with grounds that name the item and carry its current ``item_hash``
+(``core.itemedit``); all other grounds, and a run with no entry for the item, are read by
+the record's verdict. The item's word is no stronger than the steps under it (a word lowered
+so supports nothing the record does not say: a false step refutes no statement), and it
+counts **against** the record's verdict only when all of this holds:
+
+* the record says GAP or DISPROVED, and another item of the same run is that weak; a
+  PLAUSIBLE (or capped) record, and a run on a model that is not a primary, are never
+  read past;
+* the two runs are the latest A and B of one pass that is not abandoned, and the decision
+  table, asked about them, proposes that status for the item;
+* no input is lost: those the runs name for the item, those its steps rest on, and the
+  whole ``modulo`` of a run that gives no word on the item are each in the grounds'
+  ``modulo`` or established now.
+
+An ``items:`` line that mentions the item in any form but one ``KEY VERDICT [modulo a,
+b]`` entry is refused, whatever the record's verdict.
 """
 
 import re
@@ -112,6 +134,13 @@ REWORD_SCOPES = ("equivalent", "weaker", "covered")
 
 def norm_verdict(v):
     return " ".join(str(v or "").replace("_", " ").replace("-", " ").upper().split())
+
+
+def modulo_list(grounds):
+    """The grounds' ``modulo`` as a list of texts: one given as a plain string is one
+    input, never its characters (#181)."""
+    v = (grounds or {}).get("modulo") or []
+    return [str(m) for m in ([v] if isinstance(v, str) else v)]
 
 
 def is_reword(d):
@@ -460,6 +489,124 @@ def record_fields(text):
     return {}
 
 
+#: the brackets inside which a ``;`` or ``,`` separates nothing (``x (a; b), y``)
+_OPEN, _CLOSE = "([{", ")]}"
+_NO_ITEMS = ("", "none", "-", "n/a", "[]", "null")
+_RE_ITEM_MODULO = re.compile(r"(?i)^modulo\b\s*")
+
+
+def _split_top(s, seps):
+    """``s`` split at the characters ``seps`` outside brackets, blanks dropped."""
+    out, depth, cur = [], 0, []
+    for ch in str(s):
+        if ch in seps and depth == 0:
+            out.append("".join(cur))
+            cur = []
+            continue
+        depth += (ch in _OPEN) - (ch in _CLOSE and depth > 0)
+        cur.append(ch)
+    out.append("".join(cur))
+    return [x.strip() for x in out if x.strip()]
+
+
+#: a line that starts another field of a review record (their names are lower case)
+_RE_FIELD = re.compile(r"^[a-z][a-z0-9_]*\s*:")
+
+
+def items_line(text):
+    """The ``items:`` value of a review record's leading frontmatter; '' when there is
+    none. Everything up to the next field belongs to it, however it is laid out (wrapped,
+    a YAML list or map), and a second ``items:`` line is joined on: :func:`item_word`
+    refuses what is not an entry, so nothing said of an item is passed over here."""
+    lines = str(text or "").replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return ""
+    vals, inside = [], False
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        if re.match(r"^items\s*:", ln):
+            vals.append([ln.split(":", 1)[1].strip()])
+            inside = True
+        elif _RE_FIELD.match(ln):
+            inside = False
+        elif inside:
+            vals[-1].append(ln.strip())
+    out = []
+    for v in vals:
+        s = " ".join(v).strip()
+        out.append(s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"" else s)
+    return "; ".join(x for x in out if x)
+
+
+_RE_WORD = re.compile(r"\b(?:%s)\b" % "|".join(PROOF_VERDICTS))
+#: ``C1-C3``, ``C1 to C3``: a range of numbered items
+_RE_RANGE = re.compile(r"(?i)(?<![\w#])([a-z]+)(\d+)\W*?(?:[-\u2013\u2014]|\.\.+|\bto\b)"
+                       r"\W*?([a-z]*)(\d+)(?!\w)")
+
+
+def _mentions(s, key):
+    """Whether ``s`` speaks of item ``key``: the key as a word (in any case or decoration,
+    not as the pointer of an input, ``x#C1``), or a range of items that contains it."""
+    if re.search(r"(?i)(?<![\w#-])%s(?!\w|-(?!(?:%s)\b)\w)"
+                 % (re.escape(key), "|".join(PROOF_VERDICTS)), s):
+        return True
+    m = re.match(r"^([A-Za-z]+)(\d+)$", key)
+    return bool(m) and any(
+        r.group(1).lower() == m.group(1).lower() == (r.group(3) or r.group(1)).lower()
+        and int(r.group(2)) <= int(m.group(2)) <= int(r.group(4))
+        for r in _RE_RANGE.finditer(s))
+
+
+def item_word(line, key):
+    """``(verdict, modulo, problem)``: a run's word on item ``key`` in its ``items:`` line
+    (entries ``KEY VERDICT [modulo a, b]`` separated by ``;``, the grammar of the Expert's
+    ``decision_table.parse_items``; ``KEY:`` and an ``it:`` prefix are read past).
+    ``(None, [], None)`` when the line does not speak of it; ``problem`` when it does in
+    any other form: an entry that cannot be read, two entries, a list, a range, a
+    decorated or differently written key, an entry run into another one's modulo."""
+    if str(line or "").strip().lower() in _NO_ITEMS:
+        return None, [], None
+    hits = []
+    for part in _split_top(line, ";"):
+        toks = part.split(None, 2)
+        k = toks[0].rstrip(":")
+        word = norm_verdict(toks[1]) if len(toks) > 1 else ""
+        rest = toks[2].strip() if len(toks) > 2 else ""
+        good = word in PROOF_VERDICTS and (not rest or bool(_RE_ITEM_MODULO.match(rest)))
+        own = (k[3:] if k.startswith("it:") else k) == key
+        # a second entry inside this one's modulo ("C1 GAP modulo x, C2 GAP")
+        run_in = good and _RE_WORD.search(rest) and (own or _mentions(rest, key))
+        if run_in or (not good if own else _mentions(toks[0] if good else part, key)):
+            return None, [], ("its items entry %r is not `KEY VERDICT [modulo ids]`, and it "
+                              "speaks of item %s" % (part, key))
+        if own:
+            hits.append((word, rest))
+    if not hits:
+        return None, [], None
+    if len(hits) > 1:
+        return None, [], "its items line gives item %s twice" % key
+    word, rest = hits[0]
+    mod = _split_top(_RE_ITEM_MODULO.sub("", rest, count=1), ",")
+    return word, [m for m in mod if m.lower() not in _NO_ITEMS], None
+
+
+def _override_problem(said, read):
+    """Why a run's word on an item does not count against its record's verdict ``said``
+    (None when it may)."""
+    if read is None:
+        return "the decision table cannot be read"
+    if said not in ("GAP", "DISPROVED"):
+        return "a record's %s is never read past" % (said or "verdict")
+    if read["model_problem"]:
+        return read["model_problem"]
+    weak = ("DISPROVED",) if said == "DISPROVED" else ("DISPROVED", "GAP")
+    if not any(w in weak for w in read["others"].values()):
+        return "no other item of that run is %s, so nothing says the %s is not on this one" \
+            % (said, said)
+    return None
+
+
 def _ids(v):
     """``supersedes`` as a list of ids, whether a scalar (v1) or a list (v2)."""
     if not v:
@@ -511,7 +658,8 @@ def supersedes_closure(claim_id, supersedes=(), supersedes_of=None, limit=64):
     return out
 
 
-def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersedes_of=None):
+def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersedes_of=None,
+                       item=None, runs=None):
     """Problems (empty when fine) tying each verdict row of proof/computation ``grounds``
     to its review record on disk. ``resolve(ref)`` returns a path or None. Each record
     must exist and carry the row's ``verdict`` and ``run_id``; when it records them,
@@ -531,7 +679,15 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
     On a reword chain (#127) an earlier link's record (a reword row that is not the last
     link) may be about such a superseded id too, on the same condition; each reword row
     is compared with its own ``base_hash`` / ``base_pass`` (the grounds' stand in only
-    for the last link's)."""
+    for the last link's).
+
+    ``item`` (#180; the caller has compared the grounds' ``item_hash`` with the item's
+    current one): each row's verdict is compared with the run's word on that item
+    (:func:`item_word`), lowered to the weakest step under it; a run that gives none is
+    read by its record's verdict. ``runs`` (``core.itemread.Runs``) reads the runs as the
+    decision table does. A word that differs from its record's verdict counts on the
+    conditions of the module's docstring only; without ``runs``, never. Reword grounds are
+    read by the record's verdict."""
     g = grounds or {}
     if g.get("basis") not in ("proof", "computation"):
         return []
@@ -545,6 +701,11 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
     admitted = []               # (base_subject, statement hash) of rows admitted so
     reword_recs = []            # (ref, record fields) of the reword rows
     probs = []
+    if g["basis"] != "proof" or is_reword(g):
+        item = None
+    named = []                  # (ref, input) the runs name for the item
+    paths = []                  # the records' files
+    on_item = False             # a run counts on the item against its record's verdict
     for r in rows_all:
         ref = str(r.get("ref") or "").strip()
         if not ref:
@@ -561,9 +722,35 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
             probs.append("review record %s: not a landed review record (no verdict and "
                          "run_id in its frontmatter)" % ref)
             continue
-        if norm_verdict(f["verdict"]) != norm_verdict(r.get("verdict")):
-            probs.append("review record %s says %s, the grounds say %s"
-                         % (ref, norm_verdict(f["verdict"]), norm_verdict(r.get("verdict"))))
+        said, row_says = norm_verdict(f["verdict"]), norm_verdict(r.get("verdict"))
+        word, inputs, bad, by = None, [], None, ""
+        if item:
+            paths.append(p)
+            word, inputs, bad = item_word(
+                items_line(text) or (runs.body_items(text) if runs else ""), item)
+            if not bad and f.get(item) and _RE_WORD.match(f[item].upper()):
+                bad = "it gives item %s as a field of its own, not in `items:`" % item
+            read = runs.read(p) if runs else None
+            own = word
+            if read and word is None:
+                inputs = read["whole"]
+            elif read and read["word"]:
+                inputs = inputs + [x for x in read["modulo"] if x not in inputs]
+                if PROOF_VERDICTS.index(read["word"]) > PROOF_VERDICTS.index(word):
+                    word, by = read["word"], " by its steps"
+        if bad:
+            probs.append("review record %s: %s" % (ref, bad))
+        elif (word or said) != row_says:
+            probs.append("review record %s says %s%s, the grounds say %s"
+                         % (ref, word or said, (" on item %s%s" % (item, by)) if word
+                            else "", row_says))
+        elif word and (own != said or by):      # a step lowers an item, it refutes none
+            on_item = True
+            why = _override_problem(said, read)
+            if why:
+                probs.append("review record %s says %s, and its %s on item %s%s does not "
+                             "count against it: %s" % (ref, said, word, item, by, why))
+        named += [(ref, x) for x in inputs]
         if f["run_id"] != str(r.get("run_id") or "").strip():
             probs.append("review record %s is run %s, the grounds say %s"
                          % (ref, f["run_id"], r.get("run_id")))
@@ -626,6 +813,17 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
         if who and who not in fit:
             probs.append("review record %s was written by %s, not a %s reviewer (%s)"
                          % (ref, who, g["basis"], " / ".join(fit)))
+    if on_item and runs is not None:
+        why = runs.proposal_problem(paths)
+        if why:
+            probs.append("the runs do not carry item %s against a record's verdict: %s"
+                         % (item, why))
+        for ref, x in named:
+            why = runs.lost(x)
+            if why:
+                probs.append("review record %s confirms item %s modulo %s, which the "
+                             "grounds' modulo does not name: %s (add it to grounds.modulo)"
+                             % (ref, item, x, why))
     # a base pass of a superseded id counts only with a reword run that was told of it:
     # the reword record resting on the admitted row records it as base_subject, or (a
     # chain link filed beside it) is about that id itself

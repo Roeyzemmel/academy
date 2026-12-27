@@ -10,8 +10,12 @@ byte for byte, and a notebook home must still build, as for every notebook mutat
 Grounds for one item are checked against **that item's hash** when they carry
 ``item_hash`` (the decision table gives it, #127): a pass on the item stands while the
 hypotheses and the item's own text are unchanged, whatever happened to the other items.
-Grounds without ``item_hash`` (a whole-statement pass, the human's word) are checked as
-for the whole record, against its current statement hash.
+Such grounds are also tied to each run's word **on that item** (its ``items:`` line), not
+to the run's verdict on the whole (#180): a GAP on C3 alone does not hold C1, where the
+decision table proposes C1 on the same two runs (``core.grounds``, ``core.itemread``).
+Grounds without ``item`` and ``item_hash`` (a whole-statement pass, the human's word) are
+checked as for the whole record, against its current statement hash and the runs' own
+verdicts.
 """
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ import datetime
 from pathlib import Path
 
 from . import discharge as _dis
-from . import federation, schema, structure
+from . import federation, itemread, schema, structure
 from . import grounds as _grounds
 from .edit import Doc
 from .fm import format_scalar_single
@@ -104,9 +108,29 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
                                          human=human)
     if not ok:
         return ok, why
-    refs = _grounds.check_verdict_refs(g, _resolver(st.home), rec.qid,
-                                       supersedes=rec.fields.get("supersedes"))
+    on_item = bool(ih) and g.get("item") == key
+    refs = _grounds.check_verdict_refs(
+        g, _resolver(st.home), rec.qid, supersedes=rec.fields.get("supersedes"),
+        item=key if on_item else None,
+        runs=itemread.Runs(st, rec, key, status, _grounds.modulo_list(g))
+        if on_item else None)
     return (not refs), (refs or why)
+
+
+def _record_words(g, home):
+    """``{ref: the review record's own verdict}`` of the grounds' rows, where it is not the
+    row's (the row stands on the run's word on the item, #180)."""
+    out, resolve = {}, _resolver(home)
+    for v in g.get("verdicts") or []:
+        ref = str(v.get("ref") or "").strip() if isinstance(v, dict) else ""
+        try:
+            f = _grounds.record_fields(Path(resolve(ref)).read_text(encoding="utf-8"))
+        except (OSError, TypeError, ValueError):
+            continue
+        said = _grounds.norm_verdict(f.get("verdict"))
+        if said and said != _grounds.norm_verdict(v.get("verdict")):
+            out[ref] = said
+    return out
 
 
 def _write(st, rec, items, rows, history_note, date):
@@ -192,11 +216,12 @@ def set_item(qid, repo, key, status, grounds=None, note=None, human=False, date=
         if not ok:
             raise Refused("the grounds do not support %s item %s -> %s:\n- %s"
                           % (rec.qid, key, status, "\n- ".join(why_l)))
-        modulo = [str(m) for m in g.get("modulo") or []] if status == "proved-modulo" else []
+        modulo = _grounds.modulo_list(g) if status == "proved-modulo" else []
         from ..profiles import fsl
         held = (_v2_fields(st, rec) or {}).get("evidence") or []
         rows = fsl._verdict_rows(g, [str(r) for r in held])
-        rows = [_item_row(r, key) for r in rows]
+        said = _record_words(g, st.home)
+        rows = [_item_row(r, key, said.get(schema.evidence_cells(r)[1])) for r in rows]
         basis = _grounds.summary(g, fsl._human_name()) if g else ""
         why = "; ".join(x for x in ("item %s %s -> %s" % (key, old, status),
                                     (note or "").strip(), basis) if x)
@@ -216,10 +241,12 @@ def set_all(st, rec, status, modulo=()):
             for k in items}
 
 
-def _item_row(row, key):
-    """An evidence row with ``item <key>`` in its note."""
+def _item_row(row, key, said=None):
+    """An evidence row with ``item <key>`` in its note, and the review record's own
+    verdict ``said`` when it is another one."""
     cells = list(schema.evidence_cells(row))
-    cells[4] = "; ".join(x for x in ("item %s" % key, cells[4]) if x)
+    cells[4] = "; ".join(x for x in ("item %s" % key, "record verdict %s" % said if said
+                                     else "", cells[4]) if x)
     return schema.evidence_row(*cells)
 
 
