@@ -251,10 +251,11 @@ const TABLE = {
     launch_b: { type: 'boolean', description: 'decision_table.py launch_b (false when absent)' },
     hash_now: { type: 'string', description: 'reviews.py hash of the statement as it stands now' },
     run_hash: { type: 'string', description: 'the statement_hash in the landed run file\'s own frontmatter (empty when not landed)' },
+    run_mode: { type: 'string', description: 'the mode in the landed run file\'s own frontmatter: amend, reword, or empty (a blind run)' },
     add_dependency: { type: 'array', items: { type: 'string' }, description: 'decision_table.py add_dependency: the dependencies the run suggests adding (empty when none)' },
     blocking_step: { type: 'string', description: 'for a GAP verdict: the blocking step the run file names (where it is and, in one line, what fails), as the run states it; else empty' },
   },
-  required: ['landed', 'run_file', 'verdict', 'outcome', 'launch_b', 'hash_now', 'run_hash'],
+  required: ['landed', 'run_file', 'verdict', 'outcome', 'launch_b', 'hash_now', 'run_hash', 'run_mode'],
 }
 const DONE = {
   type: 'object',
@@ -462,6 +463,10 @@ if (TEX && !TEX_REC) {
   notes.push(`no tex proof on record for ${A.claim} in the pass ${prep.pass}: ` +
     (String(SNAP.reviewed_hash || '').trim() && !SNAP.has_proof ? 'the snapshot found no proof environment after the statement' : SNAP.reason || 'the snapshot recorded none'))
 }
+// #164: a snapshot of a statement with no proof (a definition): there is no text to amend but
+// the statement itself, which an amendment never rewords
+const NO_PROOF = TEX && !!String(SNAP.reviewed_hash || '').trim() && !SNAP.has_proof
+const NO_PROOF_WHY = `${A.claim} has no proof environment, so there is no proof to amend (citing the inputs in the statement rewords it)`
 const LEVEL1 = STEPS && STEPS.written && Array.isArray(STEPS.level1) ? STEPS.level1.map(String) : []
 if (STEPS && STEPS.written) notes.push(`steps.json ${STEPS.kept ? 'kept (written at the pass\'s start)' : 'written'} in the pass folder: ${LEVEL1.length} level-1 steps${STEPS.violations ? `, ${STEPS.violations} violation(s) of the step grammar` : ''}`)
 else if (STEPS) notes.push(`no steps.json: ${STEPS.reason || 'no reason given'}`)
@@ -484,14 +489,22 @@ const brief = (run) => run === 'B' && amendBundle
     `Work through your obligation ledger before reading the proof.\n` + stepsBrief + ids.replace('RUN', run)
 
 // ---- 2. Review: one run, checked by the table, relaunched once when it did not land ----
-let amending = false      // run A suggested a dependency: B is an amend run (2026-11-20)
+let amending = false      // run A suggested a dependency: B is to be an amend run (2026-11-20)
+let blindB = false        // B had landed blind although A suggested a dependency
+let blindOutcome = ''     // what the table gives that pair: invalid-amend, or disproved / degraded first
+let blindRepair = ''      // the repair of A's suggestion still out, when there is one
+let suggestedByA = []
+// what B is, said only of what is known: a landed B may be a blind one (a pass of before #182)
+const pairIs = () => !amending ? 'the blind pair'
+  : landed.has('B') ? 'run A suggested a dependency; run B landed earlier, and its own mode: line says whether it is an amend run'
+    : 'an amend run, mode amend'
 const table = (run) => launch(STAGE('table', [
   `pass_dir: ${prep.pass_dir}`, `run: ${run}`, `claim: ${A.claim}`,
   `Check that ${run}.md landed in the pass folder; run ` +
   (run === 'B'
-    ? `\`decision_table.py "<pass_dir>/A.md" "<pass_dir>/B.md" --json\` (run B is tabled against A: ${amending ? 'an amend run, mode amend' : 'the blind pair'})`
+    ? `\`decision_table.py "<pass_dir>/A.md" "<pass_dir>/B.md" --json\` (run B is tabled against A: ${pairIs()})`
     : `\`decision_table.py "<pass_dir>/${run}.md" --json\` (no B argument)`) +
-  ` and report its outcome, launch_b, add_dependency (empty when none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash of the run file's own frontmatter (run_hash); re-hash the statement as it stands now ` +
+  ` and report its outcome, launch_b, add_dependency (the table's own field, never the run file's; empty when it has none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash and mode of the run file's own frontmatter (run_hash, run_mode); re-hash the statement as it stands now ` +
   `exactly as the prepare stage hashed it, through the registry engine (\`reviews.py hash --claim ${A.claim}\`; never \`hash\` on a copied extract). Write nothing.`,
 ].join('\n')), { label: `table ${run}`, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
 
@@ -637,10 +650,14 @@ async function requestFalsifier(gap) {
 // For a paper statement (#176) the attempt is the tex proof: the one run A reviewed is the
 // pass's snapshot (TEX_REC), and it was amended when the proof hash changed since.
 const PIN_GLUE = /(\b(?:thm|theorem|lem|lemma|prop|proposition|cor|corollary|defn?|definition|rmk|rem|remark|sect?|section|item|pp?|ex|example|eq|fig|figure|tab|table|claim|step|fact|obs|ch|chapter|app|appendix)|§)[\s.\-]+(?=\d)/gi
+// a pinpoint's items in one spelling (#168), as decision_table.py _norm_pin_items: 1.40 (a)--(c) -> 1.40(a)-(c)
+const PIN_ITEM = "\\((?:[A-Za-z]|[ivxIVX]{2,6}|\\d{1,2})['′]?\\)"
+const PIN_ITEMS = new RegExp(`(?<=[\\p{L}\\p{N}_])\\s*(${PIN_ITEM}(?:\\s*(?:-{1,3}|[–—])?\\s*${PIN_ITEM})*)(?=\\s|$)`, 'gu')
 function depKey(x) {
   const t = String(x || '').split(/\s+/).filter(Boolean).join(' ').replace(/^[`'"]+|[`'"]+$/g, '')
   const i = t.indexOf('#')
   return i < 0 ? t : t.slice(0, i) + '#' + t.slice(i + 1).trim().replace(PIN_GLUE, '$1')
+    .replace(PIN_ITEMS, (_m, items) => items.replace(/\s+/g, '').replace(/[-–—]+/g, '-'))
 }
 const REPAIR_DONE = /^(delivered|closed)$/
 const NO_ATTEMPT = /^\(?\s*(none|no attempt( reported)?|unknown|n\/a)\s*\)?$/i
@@ -656,7 +673,9 @@ function amendmentIn(deps) {
   // 'differed' from the current attempt, so an untouched proof passed)
   const rec = TEX ? TEX_REC : String(am.reviewed_attempt || '').trim()
   const attempt = TEX ? String(SNAP.current || '') : String(am.attempt || '')
-  if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) {
+  if (am.request && !open && NO_PROOF) {
+    why.push(NO_PROOF_WHY)
+  } else if (am.request && !open && (!rec || NO_ATTEMPT.test(rec))) {
     why.push('the pass did not record the attempt run A reviewed' + (TEX ? ' (no snapshot of the tex proof)' : ''))
   } else if (am.request && !open && TEX && (!String(SNAP.current_hash || '').trim() || SNAP.current_hash === SNAP.reviewed_hash)) {
     why.push(`the proof of ${A.claim} in the tex (${attempt || 'not read'}) is the one run A reviewed: the proof was not amended there`)
@@ -677,9 +696,13 @@ async function requestAmendment(deps, st) {
   // reviews the amended proof); for a tex proof not yet repaired, also the human's word that
   // it is unchanged since run A, which records it
   const attest = `reviews.py snapshot ${A.claim} ${prep.pass} --attest <the human's words>`
-  const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies added to the proof, then a new verify ticket)`
+  const fresh = `a fresh pass (reviews.py abandon ${A.claim} ${prep.pass}, the dependencies ${NO_PROOF ? 'added to its depends_on and, where the text needs them, cited in the statement' : 'added to the proof'}, then a new verify ticket)`
   const canAttest = TEX && !!String(SNAP.current_hash || '').trim() && !!SNAP.has_proof   // the proof reads now
-  const how = !st.open && !st.request && !reviewed
+  const how = !st.open && !st.request && NO_PROOF
+    ? [`${NO_PROOF_WHY}: file nothing. ` +
+       (T ? `Block ${T}: tickets_update status blocked, waiting_on [human], reason "run A suggests adding ${list} to ${A.claim}, but ${NO_PROOF_WHY}: the human decides (${fresh})".`
+          : 'There is no verify ticket to block.')]
+    : !st.open && !st.request && !reviewed
     ? [(TEX ? `The pass holds no snapshot of the tex proof of ${A.claim} that run A reviewed (${SNAP.reason || 'none recorded'})`
             : `The prepare stage reported no proof attempt for ${A.claim}`) +
        ', so the attempt run A reviewed is not on record and an amendment could not be checked: file nothing. ' +
@@ -724,10 +747,21 @@ if (MODE === 'reword') {
   const a = await review('A')
   runs.push(Object.assign({ run: 'A' }, a))
   const suggested = (!a.lost && Array.isArray(a.add_dependency)) ? a.add_dependency.filter(x => String(x || '').trim()) : []
+  suggestedByA = suggested
   // the table decides (it refuses a suggestion that names no existing result): an amend pass
   // is the table's awaiting-amendment with the suggestion it reports
   amending = !a.lost && a.outcome === 'awaiting-amendment' && suggested.length > 0
   if (!a.lost && a.outcome === 'awaiting-amendment' && !suggested.length) notes.push('ANOMALY: the table on A says awaiting-amendment but reports no add_dependency: not an amend pass')
+  // #182: awaiting-b and a suggestion contradict each other (the table routes a suggestion to
+  // awaiting-amendment, and reports none it ignored): never a blind B on the unamended proof
+  if (!a.lost && a.outcome === 'awaiting-b' && suggested.length) {
+    const why = `the table on A says awaiting-b but reports add_dependency ${suggested.join(', ')}: a suggested dependency is awaiting-amendment, and a blind B on the unamended proof would not be the second verdict`
+    notes.push('ANOMALY: ' + why)
+    log(`A: ${a.verdict} -> stopped: ${why}`)
+    return { claim: A.claim, outcome: 'table-anomaly', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes, add_dependency: suggested,
+      reason: `${why}. B not launched; the pass ${prep.pass} stays open: check \`decision_table.py "${prep.pass_dir}/A.md" --json\`, then rerun the ticket (A is kept)`,
+      launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
+  }
   if (a.lost) {
     // nothing to add
   } else if (!a.launch_b && !amending) {
@@ -782,9 +816,22 @@ if (MODE === 'reword') {
           }
           amendBundle = bb.bundle.trim()
         }
-        notes.push(`amend pass: A suggested ${suggested.join(', ')}; the producer added ${suggested.length > 1 ? 'them' : 'it'}; B reviews the amended proof, told the suggestion only`)
+        const resumed = landed.has('B')
         const b = await review('B')     // amend mode: a fresh agent told only A's suggestion (the bundle)
-        runs.push(Object.assign({ run: 'B', mode: 'amend' }, b))
+        // its file says what it is; only an amend run is ever confirmed or in disagreement here
+        blindB = resumed && !b.lost && String(b.run_mode || '').trim() !== 'amend' && !/^(confirmed|disagreement)/.test(b.outcome || '')
+        if (blindB) {
+          blindOutcome = b.outcome
+          blindRepair = st.request && st.open ? st.request : ''
+          notes.push(`run B had landed as a blind run on the proof without ${suggested.join(', ')}, which A suggested: not an amend run, so it is no second verdict (${b.outcome}); ` +
+            (blindRepair ? `the suggestion is out as the repair ${blindRepair}`
+              : blindOutcome === 'invalid-amend' ? 'the suggestion is filed for the producer at conclude' : 'the suggestion is named for the human at conclude') +
+            (blindOutcome === 'disproved' ? '; the counterexample is the human\'s first' : ', then a new pass'))
+        } else if (!b.lost) {
+          notes.push(`amend pass: A suggested ${suggested.join(', ')}; ` + (resumed ? `the landed B is tabled as its amend run (${b.outcome})`
+            : `the producer added ${suggested.length > 1 ? 'them' : 'it'}; B reviewed the amended proof, told the suggestion only`))
+        }
+        runs.push(Object.assign({ run: 'B', mode: blindB ? 'blind' : 'amend' }, b))
       } else {
         const b = await review('B')     // the identical brief, run B, a fresh agent told nothing of A
         runs.push(Object.assign({ run: 'B' }, b))
@@ -959,7 +1006,17 @@ const done = await launch(STAGE('conclude', [
         'Write the record decision.md (A\'s table, the falsifier and its evidence, the process notes), the evidence row for A, and route the counterexample as the decision table routes every counterexample (conclude.md section 4.3; decision_table follow_up, kind counterexample): ' +
         'one ticket, kind decision to human, at once, with the counterexample and where it is recorded (what becomes of the claim, a weaker statement or a repair, is the human\'s call); ' +
         'then the packet (the counterexample in Decisions needed, for the human), the ticket result and delivery, the blast radius, the report.'
-      : (amending && runs.some(r => r.run === 'B' && !r.lost)
+      : (blindB
+          ? `Run A suggested a dependency (${suggestedByA.join(', ')}) and run B had already landed, a blind run on the proof without it: no amend run, and the table gives ${blindOutcome} (conclude.md section 1b, "A blind B landed after A's suggestion"). ` +
+            'No status and never claims_propose_status; return proposed_status none. ' +
+            (blindOutcome === 'disproved' ? 'Route the counterexample as the table routes it, to the human, at once. '
+              : blindOutcome === 'degraded' ? 'Do not relaunch B blind, whatever the table says of re-running a run: a blind B is no second verdict here. ' : '') +
+            (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
+              : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
+              : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: it files its own verify ticket); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+            'Say in the record, the packet and the ticket result that B was blind and that ' +
+            (blindOutcome === 'disproved' ? 'what becomes of the claim is the human\'s call. Then: ' : 'a new pass is needed after the repair. Then: ')
+          : amending && runs.some(r => r.run === 'B' && !r.lost)
           ? 'An amend pass (conclude.md section 1b): run B reviewed the proof amended with A\'s suggested dependencies; decision_table.py A.md B.md decides it (mode amend), the added dependencies in its modulo until established. Then: '
           : '') +
         (settled && settled.outcome === 'confirmed-settled'

@@ -2444,3 +2444,376 @@ class ItemTests(unittest.TestCase):
         r = dt.decide(irec("GAP", it, blocking="x"), irec("CONFIRMED", it, run="B"))
         self.assertEqual(r["outcome"], "per-item")
         self.assertNotIn("item_hash", r["items"]["C1"]["grounds"])
+
+
+ALL3 = "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED"
+
+
+def with_items(r, items, hyps="H1"):
+    """The run record ``r`` with an ``items:`` line (#127)."""
+    r["items"], r["item_problems"] = dt.parse_items(items)
+    r["hypotheses_used"] = [h.strip() for h in hyps.split(",") if h.strip()]
+    return r
+
+
+class AmendItemsTests(unittest.TestCase):
+    """#182, #171, #169, #165: on a structured record (runs with ``items:``) the per-item
+    table overwrote the amend table's outcome, so a CONFIRMED A that suggested a dependency
+    came out ``awaiting-b`` (B launched blind), and that blind pair ``confirmed``."""
+
+    def sug(self, items=ALL3, **kw):
+        return with_items(arec(**kw), items)
+
+    def test_a_structured_a_with_a_suggestion_awaits_the_amendment(self):
+        # T-2692 (s1:GEO-130): C1-C3 CONFIRMED, add_dependency paper:cor:completion-topology
+        a = self.sug(add="paper:cor:completion-topology", subject="s1:GEO-130")
+        for reg in (items_of, None):
+            r = dt.decide(a, items_of=reg)
+            self.assertEqual((r["outcome"], r["launch_b"]), ("awaiting-amendment", False), r)
+            self.assertEqual(r["add_dependency"], ["paper:cor:completion-topology"])
+            self.assertEqual([i["kind"] for i in r["file_items"]], ["add-dependency"])
+            self.assertIn("whole statement", r["items_note"])
+        # T-1900 (paper:rmk:dihedral-unfolding): the items modulo an input
+        it = "C1 CONFIRMED modulo paper:lem:y; C2 CONFIRMED modulo paper:lem:y"
+        r = dt.decide(self.sug(it, modulo="paper:lem:y"), established=["paper:lem:y"])
+        self.assertEqual((r["outcome"], r["launch_b"]), ("awaiting-amendment", False), r)
+
+    def test_a_blind_b_after_a_structured_a_with_a_suggestion_confirms_nothing(self):
+        # T-2451, T-2494: B CONFIRMED on every item, blind, was tabled confirmed / proved
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        r = dt.decide(self.sug(), b, items_of=items_of)
+        self.assertEqual(r["outcome"], "invalid-amend", r)
+        self.assertIsNone(r["proposed_status"])
+        self.assertNotIn("proposed_items", r)
+        self.assertIsNone(r["grounds"])
+        # T-2291: B gave no items line; the A-only table and the pair table now agree
+        r = dt.decide(self.sug(), rec("CONFIRMED", run="B"), items_of=items_of)
+        self.assertEqual(r["outcome"], "invalid-amend", r)
+
+    def test_a_blind_structured_b_that_suggests_needs_a_new_pass(self):
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        b["add_dependency"] = ["paper:lem:x2"]
+        r = dt.decide(with_items(rec("CONFIRMED"), ALL3), b, items_of=items_of)
+        self.assertEqual(r["outcome"], "new-pass-after-amendment", r)
+        self.assertIsNone(r["proposed_status"])
+        self.assertNotIn("proposed_items", r)
+
+    def test_a_structured_amend_pair_is_decided_on_the_whole_statement(self):
+        r = dt.decide(self.sug(), with_items(amrec(), ALL3), items_of=items_of)
+        self.assertEqual((r["outcome"], r["modulo"]), ("confirmed-modulo", ["paper:lem:x2"]), r)
+        r = dt.decide(self.sug(), with_items(amrec(), ALL3), established=["paper:lem:x2"],
+                      items_of=items_of)
+        self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed", "proved"), r)
+
+    def test_the_whole_verdict_is_read_no_stronger_than_the_items(self):
+        """The amend table decides on the whole verdict, which is the weakest of the items'
+        and modulo their union (rigor-reviewer, "A structured statement")."""
+        # an item's modulo the whole line left out is still an input
+        it = "C1 CONFIRMED; C2 CONFIRMED modulo paper:lem:y; C3 CONFIRMED"
+        r = dt.decide(self.sug(it), with_items(amrec(), ALL3), established=["paper:lem:x2"])
+        self.assertEqual((r["outcome"], r["pending_inputs"]),
+                         ("confirmed-modulo", ["paper:lem:y"]), r)
+        # B says CONFIRMED over a GAP item
+        r = dt.decide(self.sug(), with_items(amrec(), "C1 CONFIRMED; C2 GAP; C3 CONFIRMED"))
+        self.assertEqual(r["outcome"], "disagreement", r)
+        self.assertTrue(any("item C2" in x for x in r["anomalies"]), r["anomalies"])
+        # A says CONFIRMED over a GAP item: read as GAP, the suggestion named as ignored
+        r = dt.decide(self.sug("C1 CONFIRMED; C2 GAP; C3 CONFIRMED"), items_of=items_of)
+        self.assertEqual((r["outcome"], r["launch_b"]), ("single-negative", False), r)
+        self.assertFalse(r.get("add_dependency"))
+        self.assertTrue(any("ignored" in x for x in r["anomalies"]), r["anomalies"])
+
+    def test_a_suggestion_that_is_no_result_makes_every_item_gap(self):
+        """The run counts as GAP (#121): on a structured record its items do too, else B is
+        launched on a proof that rests on a lemma still to be proved."""
+        r = dt.decide(self.sug(add="the lemma that the lift is continuous"), items_of=items_of)
+        self.assertEqual((r["outcome"], r["launch_b"]), ("single-negative", False), r)
+
+    def test_a_reword_on_a_structured_amend_base(self):
+        # #149 on a structured record: the base decided as its own table decides it
+        a, b = self.sug(), with_items(amrec(modulo="paper:lem:x2"), ALL3)
+        own = dt.decide(a, b, items_of=items_of)
+        r = dt.decide(rwrec(), base=(a, b), items_of=items_of)
+        self.assertEqual((r["outcome"], r["base_outcome"], r["modulo"]),
+                         ("confirmed-modulo", own["outcome"], own["modulo"]), r)
+        # a base whose blind B cannot count is invalid by both
+        b = with_items(rec("CONFIRMED", run="B"), ALL3)
+        r = dt.decide(rwrec(), base=(a, b), items_of=items_of)
+        self.assertEqual((r["outcome"], r["base_outcome"]), ("invalid-base", "invalid-amend"), r)
+
+    def test_the_cli_on_landed_structured_records(self):
+        import shutil
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        body = ("---\nsubject: s1:GEO-130\npass: 2026-12-24-T-2692\nrun: %s\nrun_id: rv-%s\n"
+                "verdict: CONFIRMED\nmodulo: []\n%smodel: " + rec("CONFIRMED")["model"] +
+                "\nstatement_hash: 0fb08476e105ee53\nitems: " + ALL3 +
+                "\nhypotheses_used: H1\n---\n\nr\n")
+        a, b = os.path.join(d, "A.md"), os.path.join(d, "B.md")
+        with open(a, "w", encoding="utf-8") as fh:
+            fh.write(body % ("A", "A", "add_dependency: [bib:Ha02#Prop1.31]\n"))
+        with open(b, "w", encoding="utf-8") as fh:
+            fh.write(body % ("B", "B", ""))
+        code, out, err = fixtures.run_script("decision_table.py", None, [a, "--json"])
+        self.assertEqual((code, out["outcome"], out["launch_b"]),
+                         (0, "awaiting-amendment", False), err)
+        code, out, err = fixtures.run_script("decision_table.py", None, [a, b, "--json"])
+        self.assertEqual((out["outcome"], out["proposed_status"]), ("invalid-amend", None), out)
+
+
+class ItemPinpointTests(unittest.TestCase):
+    """#168 (T-1809, paper:lem:quotient-flat-structure): a pinpoint naming a result's items
+    was read as free text, and the CONFIRMED run counted as GAP."""
+
+    AS_WRITTEN = ["bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#\u00a71.3 Exercise 23"]
+
+    def test_the_recorded_suggestion_is_a_citation(self):
+        r = dt.decide(arec(add=", ".join(self.AS_WRITTEN)))
+        self.assertEqual(r["outcome"], "awaiting-amendment", r)
+        self.assertEqual(r["add_dependency"],
+                         ["bib:Ha02#Prop1.40(a)-(c)", "bib:Ha02#\u00a71.3 Exercise 23"])
+        self.assertEqual(r["anomalies"], [])
+
+    def test_items_of_a_pinpoint(self):
+        for d in ("bib:Ha02#Prop1.40(a)-(c)", "bib:Ha02#Prop1.40 (a)", "bib:Ha02#Thm2.6(iii)",
+                  "bib:Ha02#Theorem 2.6 (1)\u2013(3)", "paper:lem:x2#item 2 (b)"):
+            with self.subTest(d=d):
+                self.assertTrue(dt.dependency_ok(d), d)
+        # still free text: words in the brackets, words after them, items of nothing
+        for d in ("bib:Ha02#Prop1.40 (a) for covers", "bib:Ha02#Prop1.40 (lifting)",
+                  "bib:Ha02#(a)", "bib:Ha02#(a) Prop1.40", "bib:Ha02#Prop1.40 (a)-",
+                  "bib:Ha02#Prop1.40 ([CHECK])", "paper:lem:y (a)"):
+            with self.subTest(d=d):
+                self.assertFalse(dt.dependency_ok(d), d)
+
+    def test_one_spelling(self):
+        want = "bib:Ha02#Prop1.40(a)-(c)"
+        for d in ("bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#Prop 1.40(a)--(c)",
+                  "bib:Ha02#Prop-1.40 (a) \u2013 (c)", want):
+            with self.subTest(d=d):
+                self.assertEqual(dt.canon_input(d), want)
+        # pointer text keeps its place: it may restrict the input
+        self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (T-1144)"), "bib:Ha02#Thm2.6 (T-1144)")
+        self.assertEqual(dt.canon_input("bib:Ha02#Thm 2.6 (first clause)"),
+                         "bib:Ha02#Thm2.6 (first clause)")
+
+
+class AmendReviewTests(unittest.TestCase):
+    """Review of 29f61e2, independent cases. Expected values from conclude.md: a run that
+    suggested a dependency, followed by a blind B, gives no status; an input counts once,
+    in canonical spelling. """
+
+    def test_no_whole_verdict_pairing_confirms_a_blind_b_after_a_suggestion(self):
+        """Every consistent structured A (CONFIRMED, suggesting) against every blind B."""
+        words = ("CONFIRMED", "PLAUSIBLE", "GAP", "DISPROVED")
+        a = with_items(arec(), ALL3)
+        for w in words:
+            for items in (ALL3.replace("CONFIRMED", w), None):
+                b = rec(w, run="B")
+                if items:
+                    b = with_items(b, items)
+                for reg in (items_of, None):
+                    with self.subTest(b=w, items=items, registry=bool(reg)):
+                        r = dt.decide(a, b, items_of=reg)
+                        self.assertIsNone(r["proposed_status"], r)
+                        self.assertFalse(r.get("proposed_items"), r)
+                        self.assertFalse(r["launch_b"], r)
+
+    def test_a_suggestion_of_a_run_with_a_gap_item_is_not_dropped(self):
+        """A says CONFIRMED over a DISPROVED item and suggests; B (no items line, T-2291)
+        is blind. main: invalid-amend. 29f61e2: confirmed, propose proved."""
+        a = with_items(arec(), "C1 CONFIRMED; C2 DISPROVED")
+        r = dt.decide(a, rec("CONFIRMED", run="B"))
+        self.assertIsNone(r["proposed_status"], r["summary"])
+
+    def test_b_suggesting_over_a_gap_item_does_not_confirm(self):
+        """The same on B's side. main: new-pass-after-amendment. 29f61e2: proved."""
+        b = with_items(rec("CONFIRMED", run="B"), "C1 CONFIRMED; C2 GAP")
+        b["add_dependency"] = ["paper:lem:x2"]
+        r = dt.decide(rec("CONFIRMED"), b)
+        self.assertIsNone(r["proposed_status"], r["summary"])
+
+    def test_a_reword_over_a_base_with_a_gap_item_and_a_suggestion_is_refused(self):
+        """main: invalid-base. 29f61e2: the base is read on its whole lines: proved."""
+        a = with_items(arec(), "C1 CONFIRMED; C2 GAP")
+        r = dt.decide(rwrec(), base=(a, rec("CONFIRMED", run="B")))
+        self.assertEqual(r["outcome"], "invalid-base", r["summary"])
+
+    def test_an_items_modulo_in_another_spelling_is_the_same_input(self):
+        """T-2782's records: the items name ``Theorem 2.1``, the canonical modulo line
+        ``Theorem2.1``; one input, listed once, and established when the card is."""
+        a = with_items(arec(modulo="bib:EMM15#Theorem 2.1"),
+                       "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        b = amrec(modulo="bib:EMM15#Theorem 2.1")
+        r = dt.decide(a, b, established=["bib:EMM15#Theorem 2.1", "paper:lem:x2"])
+        self.assertEqual((r["outcome"], r["modulo"]),
+                         ("confirmed", ["bib:EMM15#Theorem2.1", "paper:lem:x2"]), r["summary"])
+
+    def test_an_inconsistent_a_alone_is_read_at_its_weakest_item(self):
+        """No B is launched for it: whatever a blind B said could not count."""
+        for word, want in (("GAP", "single-negative"), ("DISPROVED", "disproved"),
+                           ("PLAUSIBLE", "degraded")):
+            with self.subTest(word=word):
+                r = dt.decide(with_items(arec(), "C1 CONFIRMED; C2 %s" % word))
+                self.assertEqual((r["outcome"], r["launch_b"]), (want, False), r)
+                self.assertFalse(r["add_dependency"])
+                self.assertTrue(any("ignored" in x for x in r["anomalies"]), r["anomalies"])
+                self.assertIsNone(r["proposed_status"])
+
+    def test_no_inconsistent_pairing_gives_a_status(self):
+        """A suggestion by either run and a weaker item in either: never a status, whole or
+        per item, for a blind or an amend B, and never as a reword's base."""
+        weak = ["C1 CONFIRMED; C2 %s" % w for w in ("GAP", "DISPROVED", "PLAUSIBLE")]
+        ok = "C1 CONFIRMED; C2 CONFIRMED"
+
+        def blind(items, add):
+            b = rec("CONFIRMED", run="B")
+            b["add_dependency"] = list(add)
+            return with_items(b, items) if items else b
+        x = ["paper:lem:x2"]
+        pairs = [(with_items(arec(), w), blind(i, z)) for w in weak for i in (ok, w, None)
+                 for z in ([], x)]
+        pairs += [(rec("CONFIRMED"), blind(w, x)) for w in weak]
+        pairs += [(with_items(rec("CONFIRMED"), ok), blind(w, x)) for w in weak]
+        pairs += [(with_items(arec(), w), with_items(amrec(), ok)) for w in weak]
+        pairs += [(with_items(arec(), ok), with_items(amrec(), w)) for w in weak]
+        for a, b in pairs:
+            with self.subTest(a=a["items"], b=b["items"], mode=b["mode"], add=b["add_dependency"]):
+                r = dt.decide(a, b)
+                self.assertIsNone(r["proposed_status"], r)
+                self.assertFalse(r.get("proposed_items"), r)
+                self.assertEqual(dt.decide(rwrec(), base=(a, b))["outcome"], "invalid-base")
+
+    def test_a_blind_bs_suggestion_after_a_gap_a_gives_no_item_a_status(self):
+        """T-2611: A GAP (one item CONFIRMED), B CONFIRMED and suggesting. On main the item
+        was proposed proved and the suggestion dropped (conclude.md 1b: no status)."""
+        a = irec("GAP", "C1 CONFIRMED; C2 GAP", blocking="C2: the lift is not proved")
+        b = with_items(rec("CONFIRMED", run="B"), "C1 CONFIRMED; C2 CONFIRMED")
+        b["add_dependency"] = ["paper:lem:x2"]
+        r = dt.decide(a, b)
+        self.assertEqual(r["outcome"], "new-pass-after-amendment", r)
+        self.assertIsNone(r["proposed_status"])
+        self.assertNotIn("proposed_items", r)
+        self.assertEqual([(i["run"], i["kind"], i["text"]) for i in r["file_items"]],
+                         [("B", "add-dependency", "paper:lem:x2"),
+                          ("A", "repair", "C2: the lift is not proved")])
+        self.assertTrue(all(i["route"]["to_role"] == "researcher" for i in r["file_items"]))
+        # with no suggestion the items are decided as before (#127)
+        b["add_dependency"] = []
+        self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved"]})
+
+    def test_a_blind_b_after_a_suggestion_files_the_suggestion(self):
+        """The pair counts for nothing; A's suggestion still goes to the producer."""
+        r = dt.decide(with_items(arec(), ALL3), with_items(rec("CONFIRMED", run="B"), ALL3))
+        self.assertEqual(r["outcome"], "invalid-amend")
+        self.assertEqual([(i["run"], i["kind"], i["text"]) for i in r["file_items"]],
+                         [("A", "add-dependency", "paper:lem:x2")])
+        self.assertIn("new pass", r["summary"])
+
+    def test_an_item_only_input_is_looked_up_as_established(self):
+        a = with_items(arec(), "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        known = {"bib:EMM15#Theorem2.1", "paper:lem:x2"}
+        r = dt.decide(a, amrec(), established_of=lambda items, _s: {
+            i: {"status": "proved"} for i in items if i in known})
+        self.assertEqual((r["outcome"], r["pending_inputs"]), ("confirmed", []), r)
+
+    def test_a_structured_amend_base_of_a_reword_is_read_in_one_spelling(self):
+        m = "bib:EMM15#Theorem 2.1"
+        a = with_items(arec(modulo=m), "C1 CONFIRMED modulo " + m)
+        b = with_items(amrec(modulo=m), "C1 CONFIRMED modulo " + m)
+        r = dt.decide(rwrec(modulo=m + ", paper:lem:x2"), base=(a, b),
+                      established_of=lambda items, _s: {
+            i: {"status": "proved"} for i in items if i in ("bib:EMM15#Theorem2.1",
+                                                            "paper:lem:x2")})
+        self.assertEqual((r["outcome"], r["pending_inputs"]), ("confirmed", []), r)
+
+    def test_the_items_of_a_blind_pair_keep_their_spelling(self):
+        """Only the amend table adds the items' inputs to the run's own."""
+        m = "bib:EMM15#Theorem 2.1"
+        a, b = (with_items(rec("CONFIRMED", modulo=m, run=x), "C1 CONFIRMED modulo " + m)
+                for x in "AB")
+        self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved-modulo", m]})
+
+
+class WeakItemTests(unittest.TestCase):
+    """A run is read no stronger than its weakest item wherever its whole verdict decides:
+    one run without an ``items:`` line, the other CONFIRMED over a weaker item, came out
+    proved (also before #182)."""
+    WORDS = (("GAP", "disagreement"), ("DISPROVED", "disproved"), ("PLAUSIBLE", "degraded"))
+
+    def run_(self, run, items=None, verdict="CONFIRMED", **kw):
+        r = rec(verdict, run=run, **kw)
+        return with_items(r, items) if items else r
+
+    def named(self, r, run, word):
+        self.assertTrue(any("run %s" % run in x and "C2 is %s" % word in x and "read as" in x
+                            for x in r["anomalies"]), r["anomalies"])
+
+    def no_status(self, r):
+        self.assertIsNone(r["proposed_status"], r)
+        self.assertFalse(r.get("proposed_items"), r)
+        self.assertFalse(r["recolour"])
+        self.assertIsNone(r.get("grounds"))
+
+    def test_one_run_without_items_in_both_orders(self):
+        for word, outcome in self.WORDS:
+            weak = "C1 CONFIRMED; C2 " + word
+            for mod in ("none", "paper:lem:z"):
+                for items_of in (None, lambda _q: {"hash": "abc123", "items": {
+                        "C1": {"hash": "1", "status": "sketch"},
+                        "C2": {"hash": "2", "status": "sketch"}}}):
+                    with self.subTest(word=word, mod=mod, reg=bool(items_of), weak="B"):
+                        r = dt.decide(self.run_("A", modulo=mod), self.run_("B", weak, modulo=mod),
+                                      items_of=items_of)
+                        self.no_status(r)
+                        self.assertEqual(r["outcome"], outcome)
+                        self.named(r, "B", word)
+                    with self.subTest(word=word, mod=mod, reg=bool(items_of), weak="A"):
+                        r = dt.decide(self.run_("A", weak, modulo=mod), self.run_("B", modulo=mod),
+                                      items_of=items_of)
+                        self.no_status(r)
+                        self.named(r, "A", word)
+
+    def test_differing_inputs_over_a_weak_item_are_not_settled(self):
+        r = dt.decide(self.run_("A", modulo="paper:lem:z"),
+                      self.run_("B", "C1 CONFIRMED; C2 GAP", modulo="paper:lem:y"))
+        self.no_status(r)
+        self.assertNotEqual(r["outcome"], "settle-dependencies")
+
+    def test_a_weak_item_only_one_run_names(self):
+        """Without a structured record the first run's items are the list: a further item of
+        the other run is not dropped when it is weaker."""
+        for a, b in (("C1 CONFIRMED", "C1 CONFIRMED; C2 GAP"),
+                     ("C1 CONFIRMED; C2 GAP", "C1 CONFIRMED")):
+            with self.subTest(a=a, b=b):
+                self.no_status(dt.decide(self.run_("A", a), self.run_("B", b)))
+
+    def test_a_consistent_pair_is_decided_as_before(self):
+        ok = "C1 CONFIRMED; C2 CONFIRMED"
+        for a, b in ((None, ok), (ok, None), (ok, "C1 CONFIRMED"), ("C1 CONFIRMED", ok)):
+            with self.subTest(a=a, b=b):
+                r = dt.decide(self.run_("A", a), self.run_("B", b))
+                self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed", "proved"))
+                self.assertFalse(any("read as" in x for x in r["anomalies"]))
+        r = dt.decide(self.run_("A"), self.run_("B", "C1 CONFIRMED; C2 GAP", "GAP",
+                                                blocking="C2: no"))
+        self.assertEqual(r["outcome"], "disagreement")
+        self.assertFalse(any("read as" in x for x in r["anomalies"]))
+
+    def test_both_runs_with_the_items_are_still_decided_per_item(self):
+        weak = "C1 CONFIRMED; C2 GAP"
+        r = dt.decide(self.run_("A", weak), self.run_("B", weak))
+        self.assertEqual((r["outcome"], r["proposed_items"]), ("per-item", {"C1": ["proved"]}))
+        self.assertEqual(dt.decide(self.run_("A", weak))["outcome"], "awaiting-b")
+
+    def test_a_reword_run_and_its_base_are_read_so_too(self):
+        weak = "C1 CONFIRMED; C2 GAP"
+        r = dt.decide(with_items(rwrec(), weak), base=(self.run_("A"), self.run_("B")))
+        self.no_status(r)
+        self.assertEqual(r["outcome"], "reword-gap")
+        for a, b in ((None, weak), (weak, None), (weak, weak)):
+            with self.subTest(a=a, b=b):
+                r = dt.decide(rwrec(), base=(self.run_("A", a), self.run_("B", b)))
+                self.no_status(r)
+                self.assertEqual(r["outcome"], "invalid-base")
+                self.assertTrue(any("read as GAP" in x for x in r["anomalies"]), r["anomalies"])

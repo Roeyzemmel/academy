@@ -630,6 +630,18 @@ class AmendAfterATests(unittest.TestCase):
                                      "conclude": dict(DONE, run_files=["A.md", "B.md"])})
         self.assertIn("run B", labels)                   # canonical spelling: Thm-11 == Thm11
 
+    def test_a_pinpoint_with_items_is_compared_in_one_spelling(self):
+        """#168: depKey spells a pinpoint's items as decision_table.canon_input does."""
+        sug = dict(self.A_SUG, add_dependency=["bib:Ha02#Prop1.40(a)-(c)"])
+        for have in ("bib:Ha02#Prop. 1.40 (a)-(c)", "bib:Ha02#Prop 1.40 (a)--(c)",
+                     "bib:Ha02#Prop1.40(a) \u2013 (c)"):
+            prep = dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=[have])
+            _o, labels, _ = self.run_wf({"prepare": prep, "table A": sug, "amend-brief": self.BUNDLE,
+                                         "run B": "r", "table B": tab("CONFIRMED", "confirmed-modulo", run="B"),
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            self.assertIn("run B", labels, have)
+        self._not_done({}, inputs=["bib:Ha02#Prop1.40(a)"], a_tab=sug)
+
     def test_the_repair_ask_records_the_attempt_and_the_verify_marker(self):
         am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
         _o, _l, calls = self.run_wf({"prepare": dict(PREP, amendment=am), "run A": "r",
@@ -651,6 +663,136 @@ class AmendAfterATests(unittest.TestCase):
                                       "table A": t, "conclude": DONE})
         self.assertEqual(labels, ["prepare", "run A", "table A", "conclude"])
         self.assertTrue(any("ANOMALY" in n for n in out["result"]["notes"]), out["result"]["notes"])
+
+    def test_awaiting_b_with_a_suggestion_stops_instead_of_launching_b_blind(self):
+        """#182 (T-2692), #171, #169, #165: a table that says awaiting-b, launch_b, and still
+        reports an add_dependency contradicts itself: no blind B, no conclusion."""
+        t = dict(tab("CONFIRMED", "awaiting-b", True), add_dependency=["paper:cor:completion-topology"])
+        am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
+        for prep in (dict(PREP, amendment=am), dict(PREP, amendment=am, landed=self.LANDED_A)):
+            out, labels, _ = self.run_wf({"prepare": prep, "run A": "r", "table A": t})
+            self.assertEqual(labels[-1], "table A")
+            r = out["result"]
+            self.assertEqual(r["outcome"], "table-anomaly")
+            self.assertEqual(r["add_dependency"], ["paper:cor:completion-topology"])
+            self.assertIn("paper:cor:completion-topology", r["reason"])
+            self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r["notes"])
+
+    def test_a_resumed_blind_b_is_not_called_an_amend_run(self):
+        """Review of 29f61e2: a structured pass of before #182 resumed with its blind B
+        landed. Nothing was amended, so neither the notes nor the concluder may say so."""
+        prep = dict(PREP, amendment=self.NO_AM,
+                    landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+        out, labels, calls = self.run_wf({
+            "prepare": prep, "table A": self.A_SUG,
+            "table B": tab("CONFIRMED", "invalid-amend", run="B"),
+            "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+        self.assertEqual(labels, ["prepare", "table A", "table B", "conclude"])
+        self.assertNotIn("the producer added", " ".join(out["result"]["notes"]))
+        self.assertNotIn("reviewed the proof amended", calls[-1]["prompt"])
+
+    def _landed_b(self, am, tab_b):
+        prep = dict(PREP, amendment=am, inputs=["paper:lem:lift"],
+                    landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+        out, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG, "table B": tab_b,
+                                      "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+        return (" ".join(out["result"]["notes"]), out["result"]["runs"][-1],
+                {c["label"]: c["prompt"] for c in calls})
+
+    def test_a_resumed_blind_bs_suggestion_is_filed_or_named(self):
+        blind = tab("CONFIRMED", "invalid-amend", run="B")
+        notes, run, p = self._landed_b(self.NO_AM, blind)
+        self.assertEqual(run["mode"], "blind")
+        self.assertIn("blind run", notes)
+        self.assertIn("paper:lem:lift", p["conclude"])
+        self.assertIn("File the table's add-dependency item", p["conclude"])
+        self.assertIn("never claims_propose_status", p["conclude"])
+        self.assertNotIn("an amend run, mode amend", p["table B"])
+        self.assertIn("run_mode", p["table B"])
+        # a repair of it still out is named, not filed twice
+        notes, _r, p = self._landed_b(dict(self.DONE_AM, request_status="open"), blind)
+        self.assertIn(self.DONE_AM["request"], notes)
+        self.assertIn("do not file it again", p["conclude"])
+
+    def test_a_resumed_amend_b_is_still_called_one(self):
+        for outcome in ("confirmed-modulo", "invalid-amend"):
+            notes, run, p = self._landed_b(
+                self.DONE_AM, dict(tab("CONFIRMED", outcome, run="B"), run_mode="amend"))
+            self.assertEqual(run["mode"], "amend")
+            self.assertIn("amend pass", notes)
+            self.assertIn("reviewed the proof amended", p["conclude"])
+
+    # review of 9ead4be: what is left of the landed-B description.
+
+    def test_a_resumed_amend_b_whose_mode_was_not_reported_is_not_called_blind(self):
+        """run_mode is optional in the table stage's schema, and an absent one reads as blind:
+        a true amend B that is invalid-amend for another reason (amended_with, a further
+        suggestion) is then recorded as blind. Either the schema requires it, or an absent
+        one claims nothing."""
+        with open(SCRIPT, encoding="utf-8") as fh:
+            src = fh.read()
+        required = src.split("const TABLE = {", 1)[1].split("\n  required: [", 1)[1].split("]", 1)[0]
+        if "'run_mode'" in required:
+            return
+        _notes, run, p = self._landed_b(self.DONE_AM, tab("CONFIRMED", "invalid-amend", run="B"))
+        self.assertNotEqual(run["mode"], "blind")
+        self.assertNotIn("a blind run on the proof without it", p["conclude"])
+
+    def test_a_resumed_blind_b_that_is_disproved_or_degraded_is_not_called_an_amend_run(self):
+        """The table says disproved / degraded before it says invalid-amend; B's file still
+        has no mode line, so nobody may record that it reviewed the amended proof
+        (conclude.md 1b: "never call B an amend run")."""
+        for verdict, outcome in (("DISPROVED", "disproved"), ("PLAUSIBLE", "degraded")):
+            with self.subTest(outcome=outcome):
+                notes, run, p = self._landed_b(
+                    self.NO_AM, dict(tab(verdict, outcome, run="B"), run_mode=""))
+                self.assertNotEqual(run["mode"], "amend")
+                self.assertNotIn("tabled as its amend run", notes)
+                self.assertNotIn("reviewed the proof amended", p["conclude"])
+
+    def test_a_resumed_blind_b_that_is_disproved_or_degraded_names_the_suggestion(self):
+        """The table files no add-dependency item then, so the concluder names it."""
+        for verdict, outcome in (("DISPROVED", "disproved"), ("PLAUSIBLE", "degraded")):
+            with self.subTest(outcome=outcome):
+                b = dict(tab(verdict, outcome, run="B"), run_mode="")
+                notes, run, p = self._landed_b(self.NO_AM, b)
+                self.assertEqual(run["mode"], "blind")
+                self.assertIn("the table gives " + outcome, p["conclude"])
+                self.assertIn("name A's suggestion in the packet's Decisions needed", p["conclude"])
+                self.assertNotIn("File the table's add-dependency item", p["conclude"])
+                self.assertEqual("counterexample" in p["conclude"].split("Then: ")[0],
+                                 outcome == "disproved")
+                self.assertEqual("Do not relaunch B blind" in p["conclude"], outcome == "degraded")
+                notes, _r, p = self._landed_b(dict(self.DONE_AM, request_status="open"), b)
+                self.assertIn(self.DONE_AM["request"], notes)
+                self.assertIn("do not file it again", p["conclude"])
+                # a true amend B with that outcome is an amend run
+                _n, run, p = self._landed_b(self.DONE_AM, dict(b, run_mode="amend"))
+                self.assertEqual(run["mode"], "amend")
+                self.assertIn("reviewed the proof amended", p["conclude"])
+
+    def test_dep_key_and_canon_input_agree_on_pinpoint_items(self):
+        """#168: verify.js depKey and decision_table.canon_input, one shared list and every
+        pairing of its parts (bib inputs, where canon_input touches the pinpoint only)."""
+        import itertools
+        import decision_table as dt
+        parts = ["Prop", "Prop.", "Thm ", "item", "\u00a7", "1.40", " ", "  ", ".", "-",
+                 "--", "\u2013", "(a)", "(iii)", "(1)", "(ab)", "(a\u2032)", "for", "x"]
+        items = ["bib:K#" + "".join(p) for p in itertools.product(parts, repeat=3)]
+        items += ["bib:K#Prop. 1.40 (a)-(c)", "bib:K#Theorem 2.6 (1)\u2013(3)",
+                  "bib:K#\u00a71.3 Exercise 23", "bib:K#Prop-1.40 (a) \u2013 (c)",
+                  "paper:lem:x2#item 2 (b)", "bib:K#Thm 2.6 (T-1144)"]
+        with open(SCRIPT, encoding="utf-8") as fh:
+            src = fh.read()
+        code = src[src.index("const PIN_GLUE"):src.index("const REPAIR_DONE")] + (
+            "const L = JSON.parse(require('fs').readFileSync(0, 'utf8'))\n"
+            "process.stdout.write(JSON.stringify(L.map(depKey)))\n")
+        p = subprocess.run([NODE, "-e", code], input=json.dumps(items), capture_output=True,
+                           text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        want = [dt.canon_input(i, "", lambda _q: None) for i in items]
+        self.assertEqual([(i, w, j) for i, w, j in zip(items, want, json.loads(p.stdout))
+                          if w != j][:5], [])
 
     def test_the_prepare_stage_is_asked_for_the_amendment(self):
         _o, _l, calls = self.run_wf({"prepare": PREP, "run A": "r",
@@ -767,6 +909,29 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertNotIn("another repair", p)
         self.assertNotIn("--attest", p)       # the proof was repaired: no attestation now
         self.assertIn("fresh pass", p)
+
+    def test_a_statement_with_no_proof_environment_is_told_so_and_offered_a_fresh_pass(self):
+        """#164 (T-2268, paper:defn:geodesic): a definition has no proof to amend: a repair
+        of its text rewords it, one of its depends_on alone is not an amendment. No repair
+        is filed, and the human is not told of a missing record or an attestation."""
+        why = "no proof environment follows the statement: the snapshot holds the statement alone"
+        for prep in (dict(PREP, amendment=self.NO_AM, snapshot=snap(has_proof=False, reason=why)),
+                     dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
+                          snapshot=snap(has_proof=False, reason=why, kept=True))):
+            out, labels, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
+                                              "amendment": self.HUMAN})
+            self.assertEqual(labels[-1], "amendment")
+            p = calls[-1]["prompt"]
+            self.assertIn("file nothing", p.lower())
+            reason = p.split('reason "', 1)[1].rsplit('".', 1)[0]
+            self.assertIn("has no proof environment", reason)
+            self.assertIn("fresh pass", reason)
+            self.assertIn("depends_on", reason)
+            self.assertNotIn("not on record", reason)
+            self.assertNotIn("did not record", reason)
+            self.assertNotIn("added to the proof", reason)
+            self.assertNotIn("--attest", p)
+            self.assertNotIn("another repair", p)
 
     def test_a_notebook_claim_without_an_attempt_is_offered_a_fresh_pass_only(self):
         prep = dict(PREP, amendment=self.NO_AM)

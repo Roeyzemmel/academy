@@ -54,7 +54,8 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   with their statement_hash, so the workflow tables them instead of relaunching). Conclude
   another ticket's pass first, or, if it is dead (a
   stalled run, a changed statement), close it with
-  `py $E/reviews.py abandon <id> <pass> --reason "..."` and say so in the thread.
+  `py $E/reviews.py abandon <id> <pass> --reason "..."` and say so in the thread. A rerun
+  of the same ticket then opens a fresh pass, on the same day too (its name ends `-2`, #171).
 - **Report the falsifier on record** (a blind pass; section 1a uses it on a GAP verdict,
   and a counterexample on record stops B). The
   sources are the ones `researcher/workflows/prove.js` accepts (#117): a falsifier that
@@ -102,7 +103,8 @@ returns, the `land_verdict` hook has written `<pass dir>/A.md`. Then
   `run: B`, telling it nothing of A (a counterexample already on record stops it: section
   1a). No falsifier is waited for.
 - `awaiting-amendment` (A CONFIRMED with `add_dependency`): the amendment (section 1b);
-  B runs in amend mode.
+  B runs in amend mode. `awaiting-b` never comes with an `add_dependency` in the table's
+  output: if it does, stop, launch no B (#182; the workflow returns `table-anomaly`).
 - Otherwise conclude on A alone (`single-negative`, `degraded`, `disproved`,
   `incomplete`) and say in the record that B was **skipped by design**, not lost.
 
@@ -132,8 +134,16 @@ awaiting B -> `awaiting-b` (`launch_b`: A CONFIRMED on at least one item launche
 which reviews every item); otherwise `per-item`: no whole status, and
 `proposed_items` gives the status of each item that has one. So a GAP on one item holds
 only that item: its repair is filed from `file_items` (each names its `item`), and the
-other items are proposed as decided. A run without `items:` on a structured record:
-the table decides on the whole statement and says so (`items_note`).
+other items are proposed as decided. A suggested dependency is not decided per item (#182):
+once A, CONFIRMED as a whole, names an `add_dependency`, the amend table (section 1b)
+decides on the whole statement, each run read no stronger than its weakest item and modulo
+its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. An A whose
+whole verdict says CONFIRMED over a weaker item is tabled on that weaker word alone, its
+suggestion ignored (an anomaly), and launches no B. A run without `items:` on a structured record:
+the table decides on the whole statement and says so (`items_note`). There, in a reword run
+and in a reword's base, a run is read no stronger than its weakest item: CONFIRMED over a GAP
+item reads as GAP, with an anomaly (`it says CONFIRMED but item C2 is GAP`), and the pair
+gives no status. An item weaker than CONFIRMED that only one run names is not dropped either.
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
 hash now; absent, with an anomaly, when the statement moved since the runs: re-verify).
@@ -239,7 +249,8 @@ bib:key#pinpoint>` (a missing argument is still GAP). On run A alone the table t
 `awaiting-amendment` (no `launch_b`), with an `add-dependency` item routed as a `prove`
 ticket in mode `repair`. A counterexample already on record (section 1a) spends no
 amendment; no falsifier is waited for. Each suggested dependency must be an existing result (a registry id
-`ns:id` the registry knows, or `bib:key[#pinpoint]`); anything else (a lemma still to be
+`ns:id` the registry knows, or `bib:key[#pinpoint]`, the pinpoint with its items where
+it names some: `#Prop1.40(a)-(c)`, however it is spaced, #168); anything else (a lemma still to be
 proved, a statement in words) makes the run GAP for this route, with an anomaly, and no
 amendment is asked for.
 
@@ -269,6 +280,10 @@ amendment is asked for.
   (an anomaly). The repair asks for the tex proof amended (the Author lands it), not a new
   attempt file; a repair delivered before the tex proof is amended leaves the human to wait
   for the Author to land it and rerun (the pass resumes), or another repair, or a fresh pass.
+  A statement with no proof environment (a definition whose check lives in its text, #164)
+  has no proof to amend: citing the inputs in it rewords the statement, and declaring them in
+  `depends_on` alone is no amendment (below). No repair is filed; the ticket is blocked on
+  the human, who is offered a fresh pass once the dependencies are in.
   A pass where a run landed before any snapshot (opened before #176) has nothing on
   record: the human is offered only what can succeed, never a repair that no rerun could
   recognise: if the proof is unchanged since run A, the human's word recorded with
@@ -299,13 +314,30 @@ amendment is asked for.
   B CONFIRMED gives `confirmed-modulo` on the union of both modulo lists and the added
   dependencies (`confirmed`, propose proved, when every one is established), grounds
   naming both runs (`mode: amend`); B GAP is a `disagreement` (no status; B's blocking
-  step is filed); a B on another pass, hash, statement or set of dependencies, or a B
-  whose A suggested nothing, is `invalid-amend` (no status). A blind B (no amend mode,
+  step is filed); a B on another pass, hash, statement or set of dependencies, a blind B
+  on the unamended proof after an A that suggested one, or an amend B
+  whose A suggested nothing, is `invalid-amend` (no status), with or without `items:`
+  (section 1-items). A blind B (no amend mode,
   A suggested nothing) that is CONFIRMED with its own `add_dependency` is
-  `new-pass-after-amendment`: no status; file the `add-dependency` item to the producer as
+  `new-pass-after-amendment`: no status, and no item's status either when A was GAP on some
+  items and CONFIRMED on others (A's repair is filed too); file the `add-dependency` item to the producer as
   a repair (no marker: it files its own verify ticket), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
+- **A blind B landed after A's suggestion** (a pass opened before #182, resumed). Nothing
+  was amended, and B is no second verdict: no status, and never call B an amend run. A
+  repair of this pass for A's suggestion that is still out is named, not filed again. Else
+  it depends on what the table gives:
+  - `invalid-amend` (B CONFIRMED or GAP): file the table's `add-dependency` item (A's
+    suggestion) to the producer as a repair without the marker; a refused `tickets_create`
+    puts the suggestion in the packet's `## Decisions needed` for the human. A new pass is
+    needed after the repair.
+  - `disproved` (B DISPROVED): the counterexample goes to the human at once (section 4.3).
+    The table files no `add-dependency` item: name A's suggestion in `## Decisions needed`;
+    what becomes of the claim is the human's call.
+  - `degraded` (a PLAUSIBLE run, or CONFIRMED off a primary): no `add-dependency` item
+    either: name A's suggestion in `## Decisions needed`. Do not relaunch B blind; a new
+    pass follows the repair.
 
 ## 2. The table, input by input
 

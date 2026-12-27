@@ -48,6 +48,35 @@ class NewPassTests(unittest.TestCase):
         code, out3, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-0011")
         self.assertEqual(code, 0, err)
 
+    def test_an_abandoned_pass_is_not_reopened_by_the_same_ticket_on_the_same_day(self):
+        """#171 (T-2495): new-pass gave the abandoned folder back, its stale A.md in it."""
+        code, name, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-2495")
+        code, d, err = self.run_cli("dir", SUBJ, name)
+        os.makedirs(d)
+        with open(os.path.join(d, "A.md"), "w") as fh:
+            fh.write("---\nrun: A\n---\n")
+        for want in (name + "-2", name + "-3"):
+            code, out, err = self.run_cli("abandon", SUBJ, name if want.endswith("2") else
+                                          name + "-2", "--reason", "statement changed")
+            self.assertEqual(code, 0, err)
+            code, out, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-2495")
+            self.assertEqual((code, out), (0, want), err)
+            # a rerun resumes it
+            code, out, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-2495")
+            self.assertEqual((code, out), (0, want), err)
+
+    def test_a_suffixed_pass_is_its_tickets_own_on_another_day(self):
+        import reviews
+        d = os.path.join(self.sb.lib, "reviews", "paper", "lem-strip-bound",
+                         "2026-09-28-T-2495-2")
+        os.makedirs(d)               # no .open note: the name says the ticket
+        with open(os.path.join(d, "A.md"), "w") as fh:
+            fh.write("---\nrun: A\n---\n")
+        code, out, err = self.run_cli("new-pass", SUBJ, "--ticket", "T-2495")
+        self.assertEqual((code, out), (0, "2026-09-28-T-2495-2"), err)
+        for n in ("2026-09-28-T-2495", "2026-09-28-T-2495-2-reword", "2026-09-28-T-2495-reword"):
+            self.assertEqual(reviews._pass_ticket(self.sb.lib, SUBJ, n), "T-2495", n)
+
     def test_landed_runs_without_decision_count_as_open(self):
         d = os.path.join(self.sb.lib, "reviews", "paper", "lem-strip-bound", "2026-09-28-x")
         os.makedirs(d)

@@ -8,7 +8,8 @@
                                                       longer in the registry: a reword old.txt)
     py reviews.py dir SUBJECT PASS [--home H]         the pass folder for a subject
     py reviews.py new-pass SUBJECT [--ticket T-NNNN]  open a pass: its name (date + ticket or time);
-                                                      refused while another pass on SUBJECT is open
+                                                      refused while another pass on SUBJECT is open;
+                                                      -2 is added when that name was abandoned
     py reviews.py new-pass SUBJECT --reword-of BASE [--ticket T-NNNN]
                                                       open a reword pass (T-0347) on a
                                                       statement reworded after BASE, a
@@ -399,7 +400,8 @@ def open_pass(home, subject, ticket=None, now=None, reword_of=None, base_subject
     (the hash the base confirmed), the chain's ``root_pass`` / ``root_hash`` and
     ``chain`` (root first). ``base_subject``
     (T-0476) reads the base pass under that id instead, refused unless ``subject``'s
-    record supersedes it (``check_base_subject``)."""
+    record supersedes it (``check_base_subject``). A pass abandoned under the name is never
+    given back: the name takes ``-2``, ``-3``, ... (before ``-reword``; #171)."""
     name = new_pass(ticket, now)
     base_hash = None
     chain = None
@@ -412,7 +414,7 @@ def open_pass(home, subject, ticket=None, now=None, reword_of=None, base_subject
         a, _b, res = base_decision(home, base_subject or subject, reword_of)
         base_hash = a.get("statement_hash") or ""
         chain = base_chain(res, reword_of, base_hash)
-        name += REWORD_SUFFIX
+    name = _not_abandoned(home, subject, name, REWORD_SUFFIX if reword_of else "")
     others = [p for p in open_passes(home, subject) if p != name]
     mine = [p for p in others if ticket and _pass_ticket(home, subject, p) == ticket
             and p.endswith(REWORD_SUFFIX) == bool(reword_of)]
@@ -440,13 +442,24 @@ def open_pass(home, subject, ticket=None, now=None, reword_of=None, base_subject
     return name
 
 
+def _not_abandoned(home, subject, name, suffix=""):
+    """``name + suffix``, or ``name-2`` + ``suffix``, ... : the first that is no abandoned
+    pass of ``subject`` (#171: a rerun of the ticket on the day its pass was abandoned got
+    the closed folder back, with the runs the abandoning set aside)."""
+    n, out = 1, name + suffix
+    while os.path.isfile(os.path.join(subject_dir(home, subject), out, "abandoned.md")):
+        n += 1
+        out = "%s-%d%s" % (name, n, suffix)
+    return out
+
+
 def _pass_ticket(home, subject, pass_name):
     """The ticket a pass was opened for: its ``.open`` note's ``ticket:``, else the
-    ``T-NNNN`` its name ends with; '' when neither says."""
+    ``T-NNNN`` its name ends with (before ``-2`` and ``-reword``); '' when neither says."""
     t = pass_note(home, subject, pass_name).get("ticket", "")
     if t and t != "none":
         return t
-    m = re.search(r"(T-\d{4,})(?:%s)?$" % re.escape(REWORD_SUFFIX), pass_name)
+    m = re.search(r"(T-\d{4,})(?:-\d+)?(?:%s)?$" % re.escape(REWORD_SUFFIX), pass_name)
     return m.group(1) if m else ""
 
 

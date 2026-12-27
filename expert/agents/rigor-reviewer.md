@@ -227,7 +227,10 @@ ticket: <as in the brief, or none>
 
 `add_dependency` is optional (omit it or say `none` when the proof lists every input it
 uses); it goes only with CONFIRMED (step 5, "An unlisted input is a suggestion"), and each
-entry is an existing result: `ns:id` or `bib:key#pinpoint`, never words.
+entry is an existing result: `ns:id` or `bib:key#pinpoint`, never words. A pinpoint is a
+number with its kind and items, one result per entry (`bib:Ha02#Prop1.40(a)-(c)`, `bib:Ha02#§1.3
+Exercise 23`); a sentence after it, or two results joined by "and", is read as words, and
+the run then counts as GAP. What you rely on it for goes in the report.
 
 In reword mode the block also carries, after `run: R`, the four lines the bundle gives
 plus your scope:
