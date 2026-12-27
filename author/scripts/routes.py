@@ -163,6 +163,17 @@ RE_BESIDE_A_PAIR = re.compile(r"(?i:\bdisagree(?:s|ment)?\b|\bnot proved\b|\bunp
 #: ... but a gap that a run or an item has is its verdict, in any case
 RE_LABELLED_GAP = re.compile(r"(?i)(?:\b(?:[AB]|C\d+|items?\s+\S+)|\([ivx]+\)),?\s+(?:is\s+)?(?:an?\s+)?gaps?\b"
                              r"|\bgaps?(?=\s*(?:by\b|at\s+<|x\s*2))")
+#: brackets that say a defect, or what is still to be repaired: never dropped
+RE_BRACKET_DEFECT = re.compile(r"(?i)\bgaps?\b|\bdisprov|\bcounterexample\b|\brepair(?!ed\b)")
+#: a gap of an earlier pass, said as repaired before the pair's word (T-0147)
+RE_REPAIRED_GAP = re.compile(r"(?i)\bgaps?\b(?:\s*\([^()]*\))?\s+(?:is\s+|are\s+|was\s+|were\s+)?repaired\b")
+#: what a result says of an input's own proof (T-1815: "input risk: prop:x GAP (T-1382)")
+#: and in the bracket after an input: "modulo lem:x (sketch, GAP T-0025)"
+RE_INPUT_STATE = re.compile(r"(?i)(\bmodulo\s+(?:[a-z][\w:.#-]*[:-][\w:.#-]+(?:\s*,\s*|\s+and\s+)?)+\s*)"
+                            r"\((?:sketch|open|conjectured|supported|proved(?:-modulo)?|not proved|cited)\b(?:(?!\b(?:run|DISPROVED|C\d+)\b)[^()])*\)")
+#: a bracket on a pass this one replaces: "(...; supersedes pass 0649, A CONFIRMED/B GAP)"
+RE_SUPERSEDED_PASS = re.compile(r"\bsupersedes\s+(?:the\s+|T-\d+\s+)?pass\b[^();]*(?=\))")
+RE_INPUT_RISK = re.compile(r"(?i)\binput risks?:\s*[a-z][\w:.-]*:[\w:.-]+\s+GAP(?:\s*\(T-\d+\))?(?=\s*(?:[;.]|$))")
 #: a review that has said what it found: delivered, or partial (#100)
 REVIEWED_STATUSES = ("delivered", "closed", "partial")
 #: words before "<who>'s decision" that say it is still wanted, not taken
@@ -384,11 +395,18 @@ def named_attempt(meta, ticket_of=None):
 
 def _review_refuses(t):
     """Whether a ``verify`` ticket's result refuses what it reviewed. A result that says the
-    pair is CONFIRMED x2 is read without its brackets (an input's state, an earlier pass) and
-    without the words of ``RE_BESIDE_A_PAIR``: a disagreement is then one on the inputs, and
+    pair is CONFIRMED x2 is read without its brackets (an input's state, an earlier pass),
+    unless they say a defect or a repair, without a gap it says was repaired before that pair
+    or is an input's ("input risk: <id> GAP", "modulo <id> (sketch, GAP T-1)") or a superseded
+    pass's, and without the words of ``RE_BESIDE_A_PAIR``: a disagreement is then one on the inputs, and
     "not proved" the status. A GAP of a run or an item beside it still refuses."""
     res = str(t.get("result") or "")
-    bare = re.sub(r"\((?=[^()]*\s)[^()]*\)", " ", res)
+    bare = re.sub(r"\((?=[^()]*\s)[^()]*\)",
+                  lambda m: m.group(0) if RE_BRACKET_DEFECT.search(m.group(0)) else " ",
+                  RE_SUPERSEDED_PASS.sub("", RE_INPUT_STATE.sub(r"\1", RE_INPUT_RISK.sub(" ", res))))
+    first = RE_CONFIRMED_PAIR.search(bare)
+    if first:
+        bare = RE_REPAIRED_GAP.sub(" ", bare[:first.start()]) + bare[first.start():]
     pair = RE_CONFIRMED_PAIR.search(bare)
     if pair and not RE_NOT_CONFIRMED_PAIR.search(bare[:pair.start()]):
         res = RE_BESIDE_A_PAIR.sub(" ", RE_LABELLED_GAP.sub(" GAP ", bare))
