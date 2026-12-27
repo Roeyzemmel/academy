@@ -88,7 +88,7 @@ RE_NEEDS_ARGUMENT = re.compile(
     r"(?i)(?<!\bno )(?<!\bnot a )\b(missing|new|own|fresh)\s+(argument|proof|lemma|step)s?\b"
     r"|\bfill (in )?the gap\b|\brepair (the|its) (proof|argument)\b"
     r"|\bconstruct (a|the) proof\b|\b(find|give|write) a (new )?proof\b"
-    r"|\bprove (that|it|the)\b|\bcleaner formulation\b|\bunifying lemma\b"
+    r"|\bprove (that|it|the|items?)\b|\bcleaner formulation\b|\bunifying lemma\b"
     r"|\b(add|drop|weaken|strengthen) (a |the )?hypothes"
     # removing an exception strengthens the statement (T-0368, review of badbc50)
     r"|\b(remove|drop|without) (the |its |an |any )?([\w-]+ )?exceptions?\b(?! list)")
@@ -98,16 +98,36 @@ RE_EDITORIAL = re.compile(
     r"(?i)\beditorial(?:\s+only|\s*:)|\b(?:needs?|requires?|with) no (?:new )?(?:argument|proof)s?\b"
     r"|\bno new (?:argument|proof)s? (?:is )?(?:needed|required)\b"
     r"|\bis not a new argument\b")
-#: #183: an ask to land something, the words that still want an argument beside it, and a
-#: proof attempt's path (``attempt-<n>`` alone is another one of the same claim)
-RE_LANDING = re.compile(r"(?i)(?<!not )(?<!never )\bland\b(?! later)|\btranscribe\b"
-                        r"|\bwrite\b[^.;:]{0,60}\bfrom\b")
-RE_STILL_WANTED = re.compile(
-    r"(?i)\b(missing|fresh)\s+(argument|proof|lemma|step)s?\b|\bfill (in )?the gap\b"
-    r"|\brepair (the|its) (proof|argument)\b|\bconstruct (a|the) proof\b"
-    r"|\b(find|give|write) a (new )?proof\b|\bcleaner formulation\b|\bunifying lemma\b"
-    r"|\b(drop|weaken|strengthen) (a |the )?hypothes"
-    r"|\b(remove|drop|without) (the |its |an |any )?([\w-]+ )?exceptions?\b(?! list)")
+#: #183: an ask to land something
+RE_LANDING = re.compile(r"(?i)\bland\b|\btranscribe\b")
+#: the phrases of a landing that hold a word of ``RE_LANDING_DOUBT`` and want nothing more:
+#: what the attempt proves, the proof to be landed, the review owed afterwards
+_ATTEMPT = r"(?:both |the |these |all )?(?:attempts?|\S*proofs/\S+?/attempt-\d+\.md)"
+RE_LANDING_PHRASE = re.compile(
+    r"(?i)\b%s proves? the (?:statement|proposition|lemma|theorem|corollary|claim)\b(?: under [A-Z]\d+\b)?"
+    r"|\bland (?:the|its) new proof (?:of|from)\b|\bthe new proof's (?:inputs|dependencies)\b"
+    r"|\bneeds its own verify ticket\b|\bland later \(Recommended\)"
+    r"|\bthe repairs? (?=\S+ delivered\b)|\bdelivered for verify T-\d+(?:'s)? GAPs?\b"
+    # T-2687: a clause the attempts assume, added as such or shown to be there already
+    r"|\bwhich the (?:written )?statement does not say\b"
+    r"|\badd that clause to the statement as an added assumption\b"
+    r"|\bor say why the (?:existing )?wording already implies it\b" % _ATTEMPT)
+#: a word that may want an argument, or take the landing back: with one, it is research
+RE_LANDING_DOUBT = re.compile(
+    r"(?i)\b(?:prov(?:e|es|ing)|disprov\w*|show(?:s|ing)?|deriv\w*|establish\w*|justif\w*|deduc\w*|"
+    r"extend\w*|extension|generali[sz]\w*|convers\w*|argu\w*|missing|fresh|gaps?|repair|fix\w*|find|"
+    r"construct\w*|strengthen\w*|weaken\w*|drop\w*|remov\w*|refut\w*|counterexamples?|false|wrong|"
+    r"incorrect|invalid|incomplete|new (?:lemma|proof|step|statement|case)s?|a proof|hypothes\w*|"
+    r"assum\w*|cases?|implies|so that|need(?:s|ed)?|unless|until|once|if|when|after|before|first|yet|"
+    r"later|instead|except\w*|but|however|without|not|never|nothing|none|no|cannot|wait\w*|"
+    r"hold)\b|n['\u2019]t\b|\?")
+#: the words a clause of a landing opens with: what a landing does, or no verb at all. A
+#: clause opening with any other plain word is work of its own
+LANDING_HEADS = frozenset(
+    "land transcribe write keep record mark declare cite the its their each both all this that "
+    "these it which with in into from per so as at on of for to under statement item items proof "
+    "proofs reviewed confirmed delivered proved attempt attempts lemma proposition theorem corollary one two three".split())
+RE_CLAUSE = re.compile(r"(?:[.;:,!]|\s-{1,2})(?=\s|$)|\b(?:and|or|then)\b")
 _PATH_CHAR = r"[^\s;,'\"()\[\]<>`]"
 RE_ATTEMPT_PATH = re.compile(r"(?:file:([^/\s]+)/+)?(%s*?)(proofs/%s+?/attempt-)(\d+)\.md"
                              % (_PATH_CHAR, _PATH_CHAR))
@@ -130,7 +150,12 @@ RE_NOT_DELIVERED = re.compile(
     r"(?i:\bunproved\b|\bnot proved\b|\brefuted\b|\bgap (?:remains|stands|is still open)\b)"
     r"|\bGAP\b")
 #: a review's result that does not let its attempt be landed
-RE_REVIEW_REFUSED = re.compile(r"\bDISPROVED\b|(?i:\bdisagree(?:s|ment)?\b)")
+RE_REVIEW_REFUSED = re.compile(
+    r"(?i)\bdisprov(?:ed|es)\b|\bdisagree(?:s|ment)?\b|\bsingle-negative\b|\bcounterexample\b"
+    r"|\bgaps?\b|\bnot cleared\b|\binvalid-(?:amend|pair|base)\b|\bdegraded\b|\bincomplete\b"
+    r"|\bnew-pass-after-amendment\b|\bawaiting-amendment\b|\bfull-pass-needed\b")
+#: a review that has said what it found: delivered, or partial (#100)
+REVIEWED_STATUSES = ("delivered", "closed", "partial")
 #: words before "<who>'s decision" that say it is still wanted, not taken
 RE_DECISION_WANTED = re.compile(
     r"(?i)\b(?:needs?|needing|awaits?|awaiting|pending|to be|wait(?:s|ing)? for|"
@@ -160,8 +185,8 @@ RULES = (
      "delivered it"),
     ("a missing argument, in a named attempt (`named_attempt`)",
      ", ".join(ROUTED_WRITER_KINDS), "agent", "(the kind's)",
-     "land it: the ask lands a proof attempt whose outcome is complete and whose newest "
-     "review, if any, did not refuse it (#183)"),
+     "land it: the ask is a landing and nothing else, of a proof attempt whose outcome is "
+     "complete and which no review refused (#183)"),
     ("a missing argument asked separately (`separate_argument`)",
      ", ".join(ROUTED_WRITER_KINDS), "wait", "(the child)",
      "an argument child still out that the ticket does not wait on: block on it, file "
@@ -277,23 +302,46 @@ def _outcome(path):
         return ""
 
 
+def only_lands(meta):
+    """Whether the title and the ask are a landing and nothing else (#183): in doubt False,
+    and the ticket goes to research. Without the phrases of ``RE_LANDING_PHRASE``, no word of
+    ``RE_LANDING_DOUBT`` is left, brackets and quotes included, and every clause opens with a
+    word of ``LANDING_HEADS`` or with a label, an id or a path. An ask that does not land,
+    or a title alone, is none."""
+    ask = " ".join(str(meta.get("ask") or "").split())
+    title = " ".join(str(meta.get("title") or "").split())
+    if not RE_LANDING.search(ask):
+        return False
+    for text in (title, ask):
+        left = RE_LANDING_PHRASE.sub(" , ", text)
+        if RE_LANDING_DOUBT.search(RE_ATTEMPT_PATH.sub("proofs/x", left)):
+            return False
+        while re.search(r"\([^()]*\)", left):
+            left = re.sub(r"\([^()]*\)", " ", left)
+        for clause in RE_CLAUSE.split(left):
+            head = (clause.split() or [""])[0].strip("\"'")
+            if re.match(r"^[A-Za-z]+$", head) and len(head) > 1 and \
+                    head.lower() not in LANDING_HEADS and not re.match(r"^[A-Z][a-z]+ allowed\b", clause.strip()):
+                return False
+    return True
+
+
 def named_attempt(meta, ticket_of=None):
     """``(attempt, why not)`` (#183: T-2687 and T-2701 asked to land an attempt they named
     by path, and were sent to research on "prove the statement" and "the new proof's
     inputs"): the proof attempt this ticket lands, or ``""`` with what held it back (``""``
-    when it names none). The ask must be a landing (``RE_LANDING``) that wants no further
-    argument (``RE_STILL_WANTED``), and name an attempt, by its path or through a ref's
-    CONFIRMED ``verify`` ticket that names it. Every attempt named must exist and be
-    ``complete`` (one ``superseded`` beside a complete one is passed over), and the newest
-    delivered ``verify`` ticket naming it, if there is one, must not have refused it. An
+    when it names none). The ask must be a landing and nothing else (``only_lands``), and
+    name an attempt, by its path or through a ref's CONFIRMED ``verify`` ticket that names
+    it. Every attempt named must exist and be ``complete`` (one ``superseded`` beside a
+    complete one is passed over), and no review may have refused it (``_refused``). An
     unreviewed attempt is landed as a delivered ``prove`` ticket's is: landing gives no
     status."""
-    text = " ".join(str(meta.get(k) or "") for k in ("title", "ask"))
-    if not RE_LANDING.search(text) or RE_STILL_WANTED.search(text):
-        return "", ""
     insts = _instances()
     refs = [str(r).strip() for r in _as_list(meta.get("refs"))]
+    text = " ".join(str(meta.get(k) or "") for k in ("title", "ask"))
     found = _attempts_in([text] + refs, insts)
+    if not only_lands(meta):
+        return "", "it names %s, and is not a landing only" % found[0][0] if found else ""
     if ticket_of is None:
         ticket_of = _workspace_tickets()
     if not found:
@@ -304,7 +352,7 @@ def named_attempt(meta, ticket_of=None):
                 t = ticket_of(tid) or {}
             except Exception:    # a routing table answers even when the board cannot
                 continue
-            if (t.get("kind") == "verify" and t.get("status") in DELIVERED_STATUSES
+            if (t.get("kind") == "verify" and t.get("status") in REVIEWED_STATUSES
                     and re.search(r"\bCONFIRMED\b", str(t.get("result") or ""))):
                 found = _attempts_in(_as_list(t.get("refs")), insts)
             if found:
@@ -318,28 +366,81 @@ def named_attempt(meta, ticket_of=None):
             continue
         if outcome != "complete":
             return "", "%s is %s" % (shown, outcome or "without an outcome")
-        review = _newest_review(full, ticket_of, insts)
-        res = str(review.get("result") or "")
-        if RE_NOT_DELIVERED.search(res) or RE_REVIEW_REFUSED.search(res):
-            return "", "%s was refused by its review %s" % (shown, review.get("id"))
+        tid = _refused(full, ticket_of, insts)
+        if tid:
+            return "", "%s was refused by its review %s" % (shown, tid)
         good = good or shown
     return good, "" if good or not found else "every attempt it names is superseded"
 
 
-def _newest_review(path, ticket_of, insts):
-    """The newest delivered ``verify`` ticket whose refs or ask name the attempt ``path``."""
+def _review_refuses(t):
+    """Whether a ``verify`` ticket's result refuses what it reviewed."""
+    res = str(t.get("result") or "")
+    return bool(RE_NOT_DELIVERED.search(res) or RE_REVIEW_REFUSED.search(res))
+
+
+def _refused(path, ticket_of, insts):
+    """The review that refused the attempt ``path``, or ``""``. The newest finished
+    ``verify`` ticket whose refs or ask name the attempt's file decides. A newer one that
+    names the attempt's claim and no attempt refuses it too: which proof it read is not
+    said, so it can hold the attempt back and never clears it. One not newer than the ticket
+    the attempt was written for (its first "ticket T-NNNN"; without one, not newer than its
+    ``date``) reviewed an earlier proof."""
     import os
     metas = getattr(ticket_of, "metas", None)
     try:
         rows = list(metas() or ()) if metas else []
     except Exception:    # a routing table answers even when the board cannot
         rows = []
-    name = os.path.basename(path)
-    hits = [t for t in rows if t.get("kind") == "verify" and t.get("status") in DELIVERED_STATUSES
-            and name in " ".join([str(t.get("ask") or "")] + [str(x) for x in _as_list(t.get("refs"))])
-            and any(f and os.path.realpath(f) == os.path.realpath(path) for _s, f in _attempts_in(
-                [t.get("ask") or ""] + _as_list(t.get("refs")), insts))]
-    return max(hits, key=lambda m: _ticket_num(m.get("id")) or 0) if hits else {}
+    rows = [t for t in rows if t.get("kind") == "verify" and t.get("status") in REVIEWED_STATUSES]
+    claim, born, date = _attempt_subject(path)
+    by_path, by_claim = [], []
+    for t in rows:
+        words = [str(t.get("ask") or "")] + [str(x) for x in _as_list(t.get("refs"))]
+        if any(RE_ATTEMPT_PATH.search(w) for w in words):
+            if any(f and os.path.realpath(f) == os.path.realpath(path)
+                   for _s, f in _attempts_in(words, insts)):
+                by_path.append(t)
+        elif claim and _names_claim(t, claim):
+            num = _ticket_num(t.get("id")) or 0
+            if num > born if born else not date or str(t.get("updated") or "9") >= date:
+                by_claim.append(t)
+
+    def newest(ts):
+        return max(ts, key=lambda m: _ticket_num(m.get("id")) or 0) if ts else {}
+
+    last = newest(by_path)
+    if last and _review_refuses(last):
+        return str(last.get("id"))
+    after = newest([t for t in by_claim
+                    if (_ticket_num(t.get("id")) or 0) > (_ticket_num(last.get("id")) or 0)])
+    return str(after.get("id")) if after and _review_refuses(after) else ""
+
+
+def _names_claim(t, claim):
+    """Whether a ``verify`` ticket is about ``claim``: its title names it, or its first ref."""
+    refs = [str(x).split("#", 1)[0].strip() for x in _as_list(t.get("refs"))]
+    label = claim.split(":", 1)[1] if claim.count(":") else claim
+    return refs[:1] == [claim] or bool(re.search(
+        r"(?<![\w-])%s(?![\w-])" % re.escape(label), str(t.get("title") or "")))
+
+
+def _attempt_subject(path):
+    """``(claim, ticket number, date)`` of an attempt file: its ``object:`` (a paper claim
+    proved in a notebook is ``<notebook>:paper:<label>``), the ticket it was written for (0
+    when it names none) and its ``date:``."""
+    try:
+        import _academy as ac
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        fm = ac.read_frontmatter(text)[0] or {}
+    except Exception:    # unreadable: no subject
+        return "", 0, ""
+    obj = str(fm.get("object") or "").strip()
+    m = re.match(r"^[a-z][a-z0-9]*:((?:[a-z][a-z0-9]*:){2}.+)$", obj)
+    born = re.search(r"\bticket\s+(T-\d+)", text)
+    return (m.group(1) if m else obj, _ticket_num(born.group(1)) if born else 0,
+            str(fm.get("date") or "").strip())
 
 
 #: registry statuses that say the argument exists (a write ticket then only lands it)

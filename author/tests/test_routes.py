@@ -235,7 +235,6 @@ class NamedAttemptTests(unittest.TestCase):
                   dict(B183["T-2694"], refs=["paper:prop:normal-coverings"])):
             self.assertFalse(self.lands(meta, {"T-2694": t}))
 
-    @unittest.expectedFailure
     def test_a_landing_that_also_wants_an_argument_goes_to_research(self):
         """Review of edf3721: the attempt is named and "land" is said, and the ask also
         wants an argument the attempt does not have."""
@@ -252,7 +251,6 @@ class NamedAttemptTests(unittest.TestCase):
                            "refs": ["paper:prop:normal-coverings"]})]
         self.assertEqual(landed, [])
 
-    @unittest.expectedFailure
     def test_an_attempt_a_partial_or_lowercase_review_refused_is_not_landed(self):
         """Review of edf3721: a ``partial`` verify ticket is not read at all, and the
         refusal words are matched in capitals only."""
@@ -265,6 +263,60 @@ class NamedAttemptTests(unittest.TestCase):
             if self.lands(T2701, dict(B183, **{"T-2694": review})):
                 landed.append(result)
         self.assertEqual(landed, [])
+
+    def test_a_landing_is_read_whole(self):
+        """Review of edf3721: in doubt it is research, whatever the words."""
+        path = "NotebookF/proofs/paper-prop-normal-coverings/attempt-1.md"
+        base = {"id": "T-1", "kind": "write", "to": "author@t", "refs": ["paper:prop:normal-coverings"],
+                "title": "Land the new proof of prop:normal-coverings"}
+        for ask, ok in (("Land the new proof of prop:normal-coverings from %s.", True),
+                        ("Land the new proof of prop:normal-coverings from %s, the statement as it is; "
+                         "record its inputs in depends_on, and cite bib:Ha02#Prop. 1.30.", True),
+                        ("Transcribe %s (the new proof's inputs in depends_on).", True),
+                        ("Land the new proof of prop:normal-coverings from %s and tidy lem:y.", False),
+                        ("Land the new proof of prop:normal-coverings from %s, with a proof for "
+                         "infinite covers.", False),
+                        ("Land the new proof of prop:normal-coverings from %s once T-9 is back.", False),
+                        ("Land the new proof of prop:normal-coverings from %s (is step 2 right?).", False),
+                        ("The new proof of prop:normal-coverings is in %s.", False)):
+            self.assertEqual(self.lands(dict(base, ask=ask % path)), ok, ask)
+            r = self.route(dict(base, ask=ask % path))
+            if not ok:
+                self.assertIn("not a landing only", r["why"])
+        self.assertFalse(self.lands(dict(base, title="Generalise the new proof of prop:x",
+                                         ask="Land the new proof of prop:x from %s." % path)))
+
+    def test_a_review_is_found_through_the_attempts_claim(self):
+        """Review of edf3721: a review whose ticket names the claim and no path. One of the
+        proof before this attempt (T-2611, whose GAPs it repairs) is none."""
+        def attempt(extra, body):
+            with open(self.n1, "w", encoding="utf-8") as fh:
+                fh.write("---\nobject: flat:paper:prop:normal-coverings\n%soutcome: complete\n---\n\n%s\n"
+                         % (extra, body))
+        claim = {"kind": "verify", "status": "delivered", "refs": ["paper:prop:normal-coverings"],
+                 "title": "Verify prop:normal-coverings", "result": "GAP at step 2 (A)"}
+        meta = dict(T2701, ask=T2701["ask"])
+        attempt("", "for ticket\nT-2690")
+        for t, lands in (({"id": "T-2695"}, False), ({"id": "T-2695", "status": "partial"}, False),
+                         ({"id": "T-2695", "result": "disproved"}, False),
+                         ({"id": "T-2695", "refs": []}, False),              # named by its title
+                         ({"id": "T-2695", "status": "in-progress"}, True),
+                         ({"id": "T-2695", "result": "CONFIRMED x2"}, True),
+                         ({"id": "T-2650"}, True),                           # before the attempt
+                         ({"id": "T-2695", "refs": ["paper:prop:other"], "title": "Verify prop:other"}, True)):
+            board = dict(B183, **{t["id"]: dict(claim, **t)})
+            self.assertEqual(self.lands(meta, board), lands, t)
+            if not lands:
+                self.assertIn(t["id"], self.route(meta, board)["why"])
+        # a review by claim never clears what a review of the file refused
+        board = dict(B183, **{"T-2694": dict(B183["T-2694"], result="GAP"),
+                              "T-2695": dict(claim, id="T-2695", result="CONFIRMED x2")})
+        self.assertFalse(self.lands(meta, board))
+        # no ticket in the file: by its date, the same day in doubt
+        attempt("date: 2026-12-24\n", "proof")
+        for day, lands in (("2026-12-23", True), ("2026-12-24", False), ("2026-12-25", False)):
+            board = {"T-2650": dict(claim, id="T-2650", updated=day)}
+            self.assertEqual(self.lands(meta, board), lands, day)
 
     def test_research_says_what_it_found_missing(self):
         r = routes.route({"kind": "write", "ask": "Fill the gap in step 2 of lem:x",

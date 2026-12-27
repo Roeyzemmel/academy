@@ -42,7 +42,7 @@ Before the kind, `route` applies these rules, in order (the first that matches w
 | the human's decided edit (`decided_edit`), needing an argument | question, other | agent | `math-writer` | make the decided change; file `research` for the argument |
 | the human's decided edit (`decided_edit`) | question, other | agent | `math-editor` | the edit is already decided, as an `apply` ticket |
 | a missing argument, delivered (`delivered_argument`, `proved_source`) | write, copy, note, question, other | agent | (the kind's) | land it: a ref, a wait, or the newest child (none still out, not unproved) delivered it |
-| a missing argument, in a named attempt (`named_attempt`) | write, copy, note, question, other | agent | (the kind's) | land it: the ask lands a proof attempt whose outcome is complete and whose newest review, if any, did not refuse it (#183) |
+| a missing argument, in a named attempt (`named_attempt`) | write, copy, note, question, other | agent | (the kind's) | land it: the ask is a landing and nothing else, of a proof attempt whose outcome is complete and which no review refused (#183) |
 | a missing argument asked separately (`separate_argument`) | write, copy, note, question, other | wait | (the child) | an argument child still out that the ticket does not wait on: block on it, file nothing new |
 | a missing argument, not delivered (`needs_argument`) | write, copy, note, question, other | research | `expert` | file `research` to the Expert, final_to researcher; park on it |
 <!-- /routes:rules -->
@@ -85,8 +85,9 @@ whose argument came back (a delivered `research`/`prove` ticket in its refs or i
 result does not say unproved, GAP or refuted; the release empties `waiting_on`) is
 landed by its kind's agent, never sent to research again (#92, T-1494, T-1385; not
 T-0876, T-1341). So is a ticket that asks to land a proof attempt it names by path, when
-the attempt's `outcome` is `complete` and its newest review did not refuse it (#183,
-T-2687, T-2701); an ask to repair, fill or strengthen it is still research. The
+the attempt's `outcome` is `complete` and no review refused it (#183, T-2687, T-2701).
+The title and the ask are read whole: with anything beside the landing, or in doubt, it is
+still research. The
 relay hop limit (T-0961) waits for the human's ruling and is unchanged. `figure-maker` runs on opus
 when the picture carries data.
 
