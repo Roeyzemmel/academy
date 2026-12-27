@@ -689,6 +689,29 @@ class HashFromRegistryTests(unittest.TestCase):
         code, out, err = self.run_cli("new-pass", "paper:prop:x", "--ticket", "T-0001", "--home", self.sb.lib)
         self.assertEqual(code, 0, err)
 
+    @unittest.expectedFailure
+    def test_a_label_outside_every_statement_is_no_other_name(self):
+        """Review of #166: ``_same_environment`` takes the last ``\\begin`` before the label,
+        closed or not, and reads on to the next ``\\end`` of that name, so a section label
+        between two lemmas resolves to the later one, and ``hash`` then tells the caller to
+        use it. On the paper: ``paper:sec:basics-local`` -> ``paper:lem:chart-disc-separation``,
+        and four more section labels."""
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        self.sb.write("paperhome/claims/paper/lem__b.md",
+                      "---\nid: paper:lem:b\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+                      "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n")
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{lem}\\label{lem:a} A. \\end{lem}\n\\section{S}\\label{sec:s}\n"
+                      "\\begin{lem}\\label{lem:b} B. \\end{lem}\n")
+        code, out, err = self.run_cli("resolve", "paper:sec:s")
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("is another name of", self.run_cli("hash", "--claim", "paper:sec:s")[2])
+
     def test_hash_claim_and_file_are_exclusive(self):
         code, out, err = self.run_cli("hash", "--claim", "s1:GEO-1", "--text", "x")
         self.assertNotEqual(code, 0, out)

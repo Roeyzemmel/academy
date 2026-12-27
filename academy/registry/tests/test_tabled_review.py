@@ -426,6 +426,26 @@ class ClearAnswer(RulingFixture):
         decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
         self.assertIn("yes, as it is", self.body(tid))
 
+    @unittest.expectedFailure
+    def test_an_answers_file_rewritten_for_another_entry_is_no_new_answer(self):
+        """Review of #203 point 2: the session puts a refused entry right in the same answers
+        file (or a copy or ``touch`` renews its time). The file is then newer than its results,
+        so every entry is recorded again, and the ruling's old answer clears what the human
+        wrote since."""
+        self.ruling("Rule on the inputs of the pass, please.")
+        tid = self.tid
+        f = str(self.tmp / "answers-1.json")
+        write(Path(f), json.dumps([{"id": tid, "choice": "a"}, {"id": "T-9999", "choice": "a"}]))
+        one = decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-20")
+        self.assertIn("error", one["results"][1])
+        self.note(tid, "Hold it.")
+        before = self.body(tid)
+        write(Path(f), json.dumps([{"id": tid, "choice": "a"}]))      # the other entry taken out
+        later = os.path.getmtime(f) + 5
+        os.utime(f, (later, later))
+        decisions.record_batch(self.board, f, workspace=self.ws, date="2026-12-21")
+        self.assertEqual(self.body(tid), before)
+
 
 class ListedPasses(K.KeeperFixture):
     """#182 / ``core.stale.TABLED_PER_ITEM``: the passes the table confirmed when they were
