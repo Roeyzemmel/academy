@@ -362,9 +362,31 @@ class FromHumanTests(unittest.TestCase):
 
     def test_a_verify_ticket_on_a_card_parked_by_cite_is_resumed(self):
         """#172: the inbox routes it here, so what the human read must find it again."""
-        res, labels, _ = self.run_wf(self.plan(start=[dict(PARKED, kind="verify", ref="bib:HU95#Lemma 4.1")]),
+        res, labels, _ = self.run_wf(self.plan(start=[dict(PARKED, kind="verify", ref="bib:HU95#Lemma 4.1",
+                                                           refs=["bib:HU95#Lemma 4.1", "s1:GEO-1"], title="Verify bib:HU95#Lemma 4.1 (modulo input of s1:GEO-1)")]),
                                      ticket="T-0904", from_human={"text": HUMAN_TEXT})
         self.assertEqual(res["outcome"], "cited (human-supplied)", res)
+
+    def test_a_verify_ticket_is_on_a_card_by_its_refs_not_by_the_clerks_reading(self):
+        """Review of d879c7f: the clerk's ``ref`` is its reading of the ask; a review of a claim
+        that only cites a card was resumed as a citation."""
+        card, claim = "bib:HU95#Lemma 4.1", "paper:lem:x"
+        for refs, title, ref, ok in (
+                ([claim, card], "Verify paper:lem:x", card, False),
+                ([card, claim], "Verify lem:x", card, False),
+                ([claim], "Verify it", card, False),
+                ([], "", card, False), (None, None, card, False),
+                ([card, claim], "Verify the input (input of lem:x)", "Hu, 1995", True),
+                ([claim, card], "Verify bib:HU95#Lemma 4.1 (modulo input of paper:lem:x)", "", True)):
+            st = dict(PARKED, kind="verify", ref=ref)
+            st.update({k: v for k, v in (("refs", refs), ("title", title)) if v is not None})
+            res, labels, _ = self.run_wf(self.plan(start=[st]), ticket="T-0904",
+                                         from_human={"text": HUMAN_TEXT})
+            if ok:
+                self.assertEqual(res["outcome"], "cited (human-supplied)", res)
+            else:
+                self.assertEqual((labels, res["outcome"]), (["start"], "not-started"), (refs, title))
+                self.assertIn("verify ticket", res["reason"])
 
     def test_a_ref_that_is_not_the_parked_key_is_refused(self):
         res, labels, _ = self.run_wf({"start": [PARKED]}, ticket="T-0904", from_human={"text": HUMAN_TEXT}, ref="Ot99")
