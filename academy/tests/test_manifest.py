@@ -264,7 +264,7 @@ class LiveRunsFilesTests(Base):
         repos = {"sub": ["claims/x.md", "main.tex"], "other": ["o.md"]}
         own, left = self.split(repos, {"sub": ["claims/x.md"]})
         self.assertEqual(own, {"sub": ["claims/x.md"], "other": ["o.md"]})
-        self.assertEqual(left, {"run-a": ["sub/main.tex"]})
+        self.assertEqual(left, {"sub": {"main.tex": "run-a"}})
         ac.lease_release(self.root, "run-a")
         self.assertEqual(self.split(repos), (repos, {}))
 
@@ -276,7 +276,7 @@ class LiveRunsFilesTests(Base):
         own, left = self.split({"board": paths})
         self.assertEqual(own, {"board": [".errors/workspace.jsonl", ".ids/next-packet",
                                          "packets/author@t2/P-3.md", "packets/expert@t/P-2.md"]})
-        self.assertEqual(left, {"run-a": ["board/.errors/author@t.jsonl", "board/packets/author@t/P-1.md"]})
+        self.assertEqual(left, {"board": {".errors/author@t.jsonl": "run-a", "packets/author@t/P-1.md": "run-a"}})
 
 
 class CliTests(Base):

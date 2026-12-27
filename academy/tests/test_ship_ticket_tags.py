@@ -3,6 +3,7 @@ retried; ``status`` and ``tags`` show the tags only this clone has; ``tickets`` 
 merged branch's tickets with or without them. Temp repos only."""
 import json
 import os
+import shlex
 import subprocess
 import sys
 import unittest
@@ -88,6 +89,15 @@ class RefusalTests(TagBase):
     def test_the_reason_keeps_the_403_line(self):
         self.assertTrue(ship.TAG_REFUSAL.search(CLOUD_403))
         self.assertIn("HTTP 403", ship.push_reason(CLOUD_403))
+        def note(text):
+            return ship.note_tag_push(self.sub, "origin", text)
+        cut = "\n".join(CLOUD_403.splitlines()[1:])
+        for text in ("fatal: unable to access: Could not resolve host: x", "Connection timed out\n" + cut,
+                     "error: RPC failed; HTTP 502\n" + cut, " ! [rejected] t -> t (already exists)"):
+            self.assertEqual([note(text), note(text)], [False, False], text)
+        self.assertEqual([note(cut), note(cut)], [False, True])       # cut off, no reason, twice
+        ship.note_tag_push(self.sub, "origin")
+        self.assertTrue(note(CLOUD_403 + "send failure: Broken pipe\n"))     # an answer all the same
 
     def test_a_network_failure_is_retried(self):
         for text in ("fatal: unable to access 'https://x/': Could not resolve host: x",
@@ -165,12 +175,57 @@ class LocalTagTests(TagBase):
         self.assertIn("2 ticket tag(s) of this branch are only in this clone", text)
         run(self.sub, "switch", "-q", RUN_BRANCH)
         self.ticket("T-0003", "three.txt")
-        obj = run(self.sub, "rev-parse", "ticket/T-0001/1")
+        was = run(self.sub, "for-each-ref", "--format=%(*objectname) %(contents)", "refs/tags/ticket/T-0001/1")
         rc, out, err = self.ship("tags", "sub", "--drop-merged")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.tags(), ["ticket/T-0003/1"])
         self.assertIn("dropped ticket/T-0001/1", out)
-        self.assertIn(obj, out)                              # the object that restores it
+        # the printed command makes the same tag again, the dropped object pruned
+        run(self.sub, "reflog", "expire", "--expire=now", "--all")
+        run(self.sub, "gc", "-q", "--prune=now")
+        cmd = [l for l in out.splitlines() if "dropped ticket/T-0001/1" in l][0].split("undo: ")[1][:-1]
+        p = subprocess.run(shlex.split(cmd), cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(run(self.sub, "for-each-ref", "--format=%(*objectname) %(contents)",
+                             "refs/tags/ticket/T-0001/1"), was)
+
+    def test_drop_merged_asks_the_remote_for_its_main(self):
+        # finding 12: the remote's main was rewound since the last fetch, by somebody else
+        before = run(self.remote, "rev-parse", "main")
+        self.merged()
+        run(self.remote, "update-ref", "refs/heads/main", before)
+        rc, out, err = self.ship("tags", "sub", "--drop-merged")
+        self.assertNotIn("dropped ticket/", out)
+        self.assertEqual(len(self.tags()), 2, out + err)
+        run(self.remote, "update-ref", "-d", "refs/heads/main")      # no main to fetch: refused
+        rc, out, err = self.ship("tags", "sub", "--drop-merged")
+        self.assertEqual(rc, 1)
+        self.assertIn("nothing is dropped", err)
+        self.assertEqual(len(self.tags()), 2)
+
+    def test_a_name_the_remote_has_on_another_commit_is_not_the_same_tag(self):
+        # finding 8: clones that could not push tags all number theirs from 1
+        os.remove(self.hookfile)
+        other = run(self.remote, "rev-parse", "main")
+        run(self.remote, "tag", "-a", "-m", "another clone's", "ticket/T-0001/1", other)
+        self.assertRegex(self.ship("status")[1], r"(?m)^  sub\s+2 ticket tag\(s\) not on origin.*, "
+                                                 r"1 under a name it has on another commit")
+        rc, out, err = self.ship("tags", "sub", "--push")
+        self.assertEqual(rc, 1)
+        self.assertRegex(out, r"not pushed ticket/T-0001/1 .*origin has that name on " + other[:9])
+        self.assertIn("  pushed ticket/T-0002/1", out)               # the other one went
+        self.assertEqual(run(self.remote, "rev-parse", "ticket/T-0001/1^{commit}"), other)
+        self.assertIn("1 ticket tag(s) only in this clone", self.ship("tags", "sub")[1])
+
+    def test_a_checkpoint_says_when_the_remote_has_the_name_on_another_commit(self):
+        name = run(self.sub, "branch", "--show-current")
+        os.remove(self.hookfile)
+        os.remove(ship._refusal_file(self.sub))
+        run(self.remote, "tag", "-a", "-m", "another clone's", "ticket/T-0001/1", "main")
+        res = ship.push_tip(self.sub, name, run(self.sub, "rev-parse", "HEAD"), "origin", {"files": 1})
+        self.assertEqual((res["status"], res["tags_clash"]), ("pushed", ["ticket/T-0001/1"]))
+        self.assertEqual(run(self.remote, "rev-parse", "ticket/T-0001/1^{commit}"),
+                         run(self.remote, "rev-parse", "main"))
 
     def test_a_tag_the_remote_has_is_never_dropped(self):
         os.remove(self.hookfile)
@@ -240,7 +295,6 @@ class PushTimeoutTests(TagBase):
 class TagReviewTests(TagBase):
     """Review of 31959dd."""
 
-    @unittest.expectedFailure
     def test_the_printed_restore_command_works_from_the_workspace_root(self):
         self.hook("echo 'HTTP 403' >&2; exit 1")
         self.ticket("T-0001", "one.txt")
@@ -252,7 +306,6 @@ class TagReviewTests(TagBase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(self.tags(), ["ticket/T-0001/1"])
 
-    @unittest.expectedFailure
     def test_tags_push_does_not_publish_what_the_push_gate_refused(self):
         self.ticket("T-0001", "one.txt")
         self.write(self.sub, "ship.json", json.dumps({"pushGate": [{"name": "s", "run": [
@@ -265,7 +318,6 @@ class TagReviewTests(TagBase):
         p = subprocess.run(["git", "-C", self.remote, "cat-file", "-e", tip], capture_output=True)
         self.assertNotEqual(p.returncode, 0, "the refused commit reached the remote")
 
-    @unittest.expectedFailure
     def test_two_network_errors_are_not_a_refusal(self):
         self.hook("echo 'Connection reset by peer' >&2; exit 1")
         self.ticket("T-0001", "one.txt")

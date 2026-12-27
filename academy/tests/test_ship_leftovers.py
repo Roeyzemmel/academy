@@ -40,11 +40,11 @@ class LeftoverBase(CheckpointBase):
             rc = ship.main(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
-    def pending(self, tid, repos, run_id=OLD, hashes=True):
+    def pending(self, tid, repos, run_id=OLD, hashes=True, kept=None):
         path = os.path.join(self.root, ".academy", "manifests", tid + ".json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
-            json.dump({"ticket": tid, "run": run_id, "repos": repos, "hashes": {
+            json.dump({"ticket": tid, "run": run_id, "repos": repos, "kept": kept or {}, "hashes": {
                 t: {p: ac.manifest_hash(os.path.join(self.root, t, p)) for p in ps}
                 for t, ps in repos.items()} if hashes else None}, f)
         return path
@@ -159,7 +159,6 @@ class CarriedTests(LeftoverBase):
 class CarriedReviewTests(LeftoverBase):
     """Review of 31959dd."""
 
-    @unittest.expectedFailure
     def test_files_carried_into_a_refusal_after_the_switch_are_listed(self):
         self.author_home(self.sub)
         run(self.sub, "commit", "-q", "-am", "author home")
@@ -170,7 +169,6 @@ class CarriedReviewTests(LeftoverBase):
         self.assertEqual((rc, ship.current(self.sub)), (1, self.new))     # moved, then refused
         self.assertIn("reviews/A.md", out)
 
-    @unittest.expectedFailure
     def test_a_finished_tickets_deletion_is_not_undone_by_the_switch(self):
         self.write(self.sub, "reviews/A.md", "v1\n")
         run(self.sub, "add", "-A")
@@ -183,6 +181,51 @@ class CarriedReviewTests(LeftoverBase):
         self.pending("T-0001", {"sub": ["reviews/A.md"]})
         self.check(["claims/c.md"])
         self.assertFalse(os.path.exists(os.path.join(self.sub, "reviews", "A.md")))
+
+
+    def test_the_tickets_own_deletion_is_not_undone_either(self):
+        run(self.sub, "switch", "-q", "-c", self.new)
+        self.write(self.sub, "main.tex", "v2\n")
+        run(self.sub, "commit", "-q", "-am", "differs")
+        run(self.sub, "switch", "-q", self.old)
+        os.remove(os.path.join(self.sub, "main.tex"))
+        path = self.pending("T-0002", {"sub": ["main.tex"]}, NEW)
+        rc, out, err = self.cp("--ticket", "T-0002", "--role", "expert", "--manifest", path)
+        self.assertEqual((rc, ship.current(self.sub)), (1, self.old))
+        self.assertRegex(out, r"REFUSED: deleted here and different on .*main\.tex")
+        self.assertEqual(self.dirty(), ["main.tex"])
+
+    def test_a_carried_deletion_that_the_switch_keeps_is_carried(self):
+        self.write(self.sub, "reviews/A.md", "v1\n")
+        run(self.sub, "add", "-A")
+        run(self.sub, "commit", "-q", "-m", "a")
+        os.remove(os.path.join(self.sub, "reviews", "A.md"))
+        self.pending("T-0001", {"sub": ["reviews/A.md"]})
+        rc, out, err = self.check(["claims/c.md"])
+        self.assertEqual((rc, ship.current(self.sub)), (0, self.new), out + err)
+        self.assertEqual(self.dirty(), ["reviews/A.md"])
+
+    def test_a_file_kept_back_as_perhaps_anothers_is_not_carried(self):
+        self.write(self.sub, "main.tex", "whose?\n")
+        self.pending("T-0001", {"sub": ["main.tex"]}, kept={"sub": ["main.tex"]})
+        rc, out, err = self.check(["claims/c.md"])
+        self.assertEqual((rc, ship.current(self.sub)), (1, self.old))
+        self.assertIn("main.tex", out)
+
+    def test_a_gate_that_ran_over_carried_files_says_so(self):
+        # finding 9: the gate judges the working tree; the commit alone would fail it here
+        self.write(self.sub, "ship.json", json.dumps({"pushGate": [{"name": "s", "run": [
+            "{python}", "-c", "import sys; sys.exit(open('INDEX.md').read() == '0\\n')"]}]}))
+        run(self.sub, "add", "-A")
+        run(self.sub, "commit", "-q", "-m", "gate")
+        self.write(self.sub, "INDEX.md", "rebuilt\n")
+        rc, out, err = self.check(["claims/c.md"])
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"push gate passed on the working tree, not on the commit alone: .*INDEX\.md")
+        run(self.sub, "commit", "-q", "-am", "clean")
+        rc, out, err = self.check(["claims/d.md"], tid="T-0004")
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("push gate passed on", out)
 
 
 class StatusTests(LeftoverBase):

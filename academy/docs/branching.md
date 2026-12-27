@@ -77,12 +77,15 @@ branches to merge after each night. Now:
   refuses tag refs); `"shipPushTags": false` in workspace.json keeps the tags local, where
   `tickets` reads them. A **refused** tag push (HTTP 403, a declined hook; or twice cut off
   with no reason while the branch went through, #160: a cloud session's git proxy refuses
-  every tag ref) is recorded in the clone (`<git dir>/ship-tags-refused.json`, per remote
+  every tag ref; a network error never counts) is recorded in the clone (`<git dir>/ship-tags-refused.json`, per remote
   url), said once, and never repeated by a checkpoint: later tags are marked `local only`.
-  `status` counts the ticket tags the remote lacks; `ship.py tags <sub>` lists them, `tags
-  <sub> --push` offers them again (and clears the record when they land), `tags <sub>
-  --drop-merged` deletes those whose commit is on the published `main`, naming each with the
-  command that restores it. The last two change refs, so `tags` always prompts. The tag stays on the ticket's commit when a later merge (forks,
+  `status` counts the ticket tags the remote lacks, by name and commit (clones that cannot
+  push tags all number theirs from 1; a name taken by another commit is said, never forced);
+  `ship.py tags <sub>` lists them, `tags <sub> --push` offers again those whose commit is on
+  a branch of the remote (a tag would take a commit the push gate refused along) and clears
+  the record when they land, `tags <sub> --drop-merged` fetches the remote's `main`, refuses
+  when it cannot, and deletes those whose commit is on it, naming each with the command that
+  makes it again from its commit and its message (kept in `<git dir>/ship-dropped-tags/`). The last two change refs, so `tags` always prompts. The tag stays on the ticket's commit when a later merge (forks,
   below) moves the branch on. A ticket tag is made only by `ship.py`: the shell guard denies
   a raw `git tag` that makes, moves or deletes one.
 - **Review per issue.** `py scripts/ship.py tickets <sub> [<branch>]` lists a branch's
@@ -130,7 +133,9 @@ These are carried across the switch, stay uncommitted, and are listed under the 
 (`not this ticket's and not committed`): ledgers and counters (`.errors/`, `.usage/`,
 `.ids/`), the home's generated views (`paths.views`), and the files a finished run's ticket
 left in its manifest, unchanged since. Anything else refuses as before, and the refusal
-names it. `ship.py status` lists the tickets whose files no checkpoint has shipped. A ticket that ends blocked, unfinished or lost is
+names it; so does a carried deletion the switch would undo (the file differs on the other
+branch). The push gate runs on the working tree, carried files included; when tracked ones
+are uncommitted, the checkpoint says under the repo's line that the commit alone was not judged. `ship.py status` lists the tickets whose files no checkpoint has shipped. A ticket that ends blocked, unfinished or lost is
 committed and pushed too, as `WIP: <id> unfinished (<outcome>)`. A ticket the inbox did not
 snapshot (a standalone skill run, `snapshot: false`) is checkpointed by `--only` as before.
 
@@ -170,8 +175,11 @@ Author and the Expert in one, the Researchers and the Scientist in another):
   the next `--check`.
 - **Attribution.** A touch-ledger entry that names its instance is claimed only by a ticket
   of that instance (role-only matching is left for entries with none), and the stop check
-  passes over every home a live run holds. A ticket's manifest leaves out, and the check
-  names (`left to the live run ...`), what visibly belongs to another live run: everything
+  passes over every home a live run holds. A ticket's checkpoint does not commit, and names
+  (`kept back: <target>:<path> [why]`), a file edited since the ticket left it and what may
+  belong to another live run. Both stay in the ticket's manifest, since that run does not
+  claim a file dirty before its own next snapshot, and go with a later `--check` of the
+  ticket once no live run holds them, unless edited since. What may be another run's: everything
   in a home it leases except the paths the touch ledger gives this ticket, and the board
   files whose path names one of its instances (`packets/<instance>/`,
   `.errors/<instance>.jsonl`). A board file naming none (`.ids/next-packet`,

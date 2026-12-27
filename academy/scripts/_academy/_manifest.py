@@ -353,18 +353,24 @@ def merge_manifest(*parts):
     return {t: sorted(ps) for t, ps in out.items() if ps}
 
 
-def save_pending(root, ticket, repos, run=None, board="board"):
+def save_pending(root, ticket, repos, run=None, board="board", touched=None, was=None, kept=None):
     """Write (or, with no paths left, remove) ``ticket``'s pending manifest; its path.
     ``run``: the inbox run the ticket was worked in (``ship.py checkpoint`` reads it: a
     home leased by that run is its own, #96). ``hashes`` keeps each path's content as the
-    ticket left it, so that a later reader can tell its file from an edit made since (#101)."""
+    ticket left it, so that a later reader can tell its file from an edit made since (#101):
+    the hash ``was`` (``{target: {path: hash}}``) gives, else the content now. ``touched``: the
+    paths the touch ledger gives this ticket (``manifest_foreign``, at ship time); ``kept``:
+    those the last checkpoint kept back, which may not be the ticket's."""
     path = pending_path(root, ticket)
     repos = merge_manifest(repos)
     if repos:
         where = {t: (repo, prefix) for t, repo, prefix in manifest_targets(root, board)}
-        doc = {"ticket": ticket, "repos": repos, "hashes": {
-            t: {p: manifest_hash(_mf_full(where[t][0], where[t][1], p)) for p in ps}
-            for t, ps in repos.items() if t in where}}
+        doc = {"ticket": ticket, "repos": repos, "saved": time.time(), "hashes": {
+            t: {p: ((was or {}).get(t) or {}).get(p) or manifest_hash(_mf_full(where[t][0], where[t][1], p))
+                for p in ps} for t, ps in repos.items() if t in where}}
+        for key, part in (("touched", merge_manifest(touched)), ("kept", merge_manifest(kept))):
+            if part:
+                doc[key] = part
         if run:
             doc["run"] = run
         _mf_write(path, doc)
@@ -585,8 +591,9 @@ def _mf_names(path, instances):
 
 def manifest_foreign(root, repos, run, touched=None, now=None):
     """``(own, left)``: ``repos`` (a manifest ``{target: [paths]}`` of run ``run``) without the
-    files that visibly belong to another live run, and those files, ``{run: ["target/path",
-    ...]}`` (#101). In a home that run holds the lease of, everything is its own but the
+    files that may be another live run's, and those files, ``{target: {path: run}}`` (#101):
+    they are not committed now, and stay in the ticket's pending manifest, since that run
+    does not claim a file that was dirty before its own next snapshot. In a home that run holds the lease of, everything is its own but the
     paths of ``touched`` (``{target: [paths]}``: the touch ledger names what this ticket
     wrote there); on the shared board, a path naming one of its instances. A board file
     naming none (``.ids/next-packet``, ``.errors/workspace.jsonl``, a cowork page) cannot be
@@ -600,7 +607,7 @@ def manifest_foreign(root, repos, run, touched=None, now=None):
                 l.get("target") == target and p not in mine) or (
                 target == "board" and _mf_names(p, l.get("instances") or []))), None)
             if holder:
-                left.setdefault(holder, []).append("%s/%s" % (target, p))
+                left.setdefault(target, {})[p] = holder
             else:
                 own.setdefault(target, []).append(p)
     return own, left

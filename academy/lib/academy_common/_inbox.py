@@ -16,7 +16,7 @@ from ._config import instance_for_home, load_config
 from ._workspace import load_workspace
 from ._touched import claim_touches, drop_touches
 from ._manifest import (ManifestError, find_claim, lease_heartbeat, live_leases, load_pending,
-                        manifest_changed, manifest_foreign, manifest_targets, merge_manifest, prune_claims,
+                        manifest_changed, manifest_targets, merge_manifest, prune_claims,
                         release_claim, save_pending)
 from ._tickets import (PARTIAL, append_thread, format_who, is_dead_route, relay_return_ready,
                        validate_ticket)
@@ -410,6 +410,8 @@ class inbox_core(object):
 
     #: a ship.py checkpoint result line whose repo needs nothing more
     SHIPPED_LINE = re.compile(r"^(\S+) \S+ @ \S+ \(\d+ files\) (?:pushed|unchanged)\s*$")
+    #: a path of the manifest ship.py did not commit though it handled its repo (#101)
+    KEPT_LINE = re.compile(r"^    kept back: ([^\s:]+):(.+) \[[^\]]*\]$")
 
     @staticmethod
     def _ship_scope(root, ws, name, role):
@@ -608,12 +610,15 @@ class inbox_core(object):
         wip = None if finished else (r.get("problem") or r.get("status") or r.get("state") or "unfinished")
         b = ws.get("board") or "board"
         targets = manifest_targets(root, b)
-        touches, by_target = {}, {}
+        touches, by_target, rewritten = {}, {}, {}
+        saved = (pending or {}).get("saved") or 0
         for f, rec in claim_touches(root, tid, role, name):
             target, rel = inbox_core._manifest_target(targets, rec["path"])
             if target:
                 touches.setdefault(target, []).append(rel)
                 by_target.setdefault(target, []).append(f)
+                if (rec.get("created") or 0) > saved:       # the ticket wrote it since
+                    rewritten.setdefault(target, []).append(rel)
         prune_claims(root)
         changed = manifest_changed(root, claim) if claim else {}
         for target in (claim or {}).get("failed") or []:
@@ -624,17 +629,18 @@ class inbox_core(object):
         # #96: the run the ticket was worked in rides along: ship.py never switches a home
         # leased by another live run, and this run's own leases are its to switch
         run = (claim or {}).get("run") or (pending or {}).get("run")
-        # #101: what another live run is writing beside this ticket is that run's to ship
-        repos, left = manifest_foreign(root, repos, run, touches)
-        for holder, paths in left.items():
-            (out or sys.stderr).write("checkpoint for %s: left to the live run %s: %s\n"
-                                      % (tid, holder, ", ".join(paths)))
         if run:
             try:
                 lease_heartbeat(root, run)          # the run is alive: its check is a heartbeat
             except (ManifestError, OSError):
                 pass
-        path = save_pending(root, tid, repos, run=run, board=b)
+        # a path only an earlier --check named keeps the content it had then: ship.py does not
+        # commit it when somebody has edited it since (#101)
+        was = {t: {p: h for p, h in hs.items()
+                   if p not in (changed.get(t) or []) and p not in (rewritten.get(t) or [])}
+               for t, hs in ((pending or {}).get("hashes") or {}).items()}
+        path = save_pending(root, tid, repos, run=run, board=b, touched=touches, was=was)
+        was = (load_pending(root, tid) or {}).get("hashes")
         if claim_file:
             release_claim(claim_file)
         if not repos:
@@ -652,9 +658,10 @@ class inbox_core(object):
         import subprocess
         cmd = [sys.executable, ship, "--workspace", root, "checkpoint", "--ticket", tid,
                "--role", role, "--manifest", path] + (["--wip", wip] if wip else [])
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")      # its lines are read below
         with tempfile.TemporaryFile() as log:
             try:
-                p = subprocess.run(cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
+                p = subprocess.run(cmd, cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                    stderr=subprocess.STDOUT, timeout=inbox_core.SHIP_TIMEOUT)
             except subprocess.TimeoutExpired:
                 sys.stderr.write("warning: ship.py checkpoint for %s timed out after %ss; "
@@ -668,15 +675,25 @@ class inbox_core(object):
             text = log.read().decode("utf-8", "replace")
         if out is not None and text:
             out.write(text if text.endswith("\n") else text + "\n")
-        done = set()
+        done, kept = set(), {}
         for line in text.splitlines():
             m = inbox_core.SHIPPED_LINE.match(line)
             if m:
                 done.add(m.group(1))
+            m = inbox_core.KEPT_LINE.match(line)
+            if m:
+                kept.setdefault(m.group(1), []).append(m.group(2))
         if p.returncode == 0:
             done |= set(repos)
-        save_pending(root, tid, {t: ps for t, ps in repos.items() if t not in done}, run=run,
-                     board=b)
+        save_pending(root, tid, merge_manifest(
+            {t: ps for t, ps in repos.items() if t not in done}, kept), run=run, board=b,
+            touched=touches, was=was, kept=kept)
+        if kept:
+            (out or sys.stderr).write(
+                "checkpoint for %s: %d file(s) kept back above are not committed. They stay in its "
+                "manifest, and nothing else is sure to ship them: once no other run is live, run "
+                "this --check again ('ship.py status' lists the ones still as this ticket left "
+                "them)\n" % (tid, sum(len(ps) for ps in kept.values())))
         drop_touches([f for t, fs in by_target.items() if t in done for f in fs])
         if p.returncode != 0:
             sys.stderr.write("warning: checkpoint for %s exited %d (see its output); its "

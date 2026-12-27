@@ -103,7 +103,8 @@ before the ticket, or whose content changed during it, in every home. Each targe
 is checkpointed for exactly those (as ``--touched`` paths: never a dirty repo on main/master,
 never moved while other work there is uncommitted; a board path is relative to the board's
 directory, and the usage summary rides along); no other repo is looked at. A listed path that
-is no longer dirty is passed over. ``--wip OUTCOME`` commits as ``WIP: <ticket> unfinished
+is no longer dirty is passed over; one that may be another live run's, or was edited since the
+ticket left it, is not committed and is named (``kept back``, ``keep_back``). ``--wip OUTCOME`` commits as ``WIP: <ticket> unfinished
 (OUTCOME)``: the inbox ships an unfinished, blocked or lost ticket's manifest that way.
 
 **One branch per run, a commit and a tag per ticket (#102; the human's ruling 2026-11-27,
@@ -124,7 +125,7 @@ branch is pushed alone and the tags are reported as not pushed (#148). When the 
 *refused* them (a cloud session's git proxy answers every tag ref with 403, #160), that is
 recorded in this clone (``<git dir>/ship-tags-refused.json``), said once, and no later
 checkpoint offers the remote a tag again: they stay local until ``tags <sub> --push``
-succeeds, or ``tags <sub> --drop-merged`` drops the ones on the published main; ``status``
+succeeds (those whose commit the remote has on a branch), or ``tags <sub> --drop-merged`` drops the ones on the published main; ``status``
 counts them. ``"shipPushTags": false`` in workspace.json keeps them local from the start.
 ``tickets <sub> [<branch>]`` lists a branch's ticket commits, oldest first, to review a run
 branch per issue, before and after its merge: a commit whose tag this clone lacks is found
@@ -182,6 +183,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 import sys
@@ -568,8 +570,15 @@ def tag_ticket(repo, ticket, commit, message, branch, remote, run=None):
 #: a push answered by a refusal of the ref (a policy), not cut by the network (#160)
 TAG_REFUSAL = re.compile(r"HTTP 403|returned error: 403|\bforbidden\b|permission\b.*\bdenied|"
                          r"not allowed|\bprotected\b|hook declined", re.I)
-#: pushes the tags failed for no stated reason, the branch alone going through each time,
-#: before that counts as a refusal too (a proxy may cut the connection and say nothing)
+#: a failure the network explains: no refusal, whatever else the text says, a 403 aside (that
+#: is an answer)
+NETWORK_ERROR = re.compile(r"connection (?:was )?(?:reset|refused|closed|timed out|aborted)|timed? ?out|"
+                           r"could(?: not|n't) (?:resolve|connect)|failed to connect|unreachable|"
+                           r"no route to host|recv failure|send failure|broken pipe|early eof|"
+                           r"\b(?:ssl|tls|gnutls)\b|(?:HTTP|returned error:) (?:5\d\d|429)", re.I)
+#: a cut-off; with no reason given at all, the branch alone going through each time, it counts
+#: as a refusal after ``TAG_STRIKES`` pushes (a proxy may just drop the connection)
+CUT_OFF = re.compile(r"unexpected disconnect|hung up|RPC failed", re.I)
 TAG_STRIKES = 2
 
 
@@ -609,7 +618,11 @@ def tags_refused(repo, remote):
 def note_tag_push(repo, remote, failure=None):
     """Record how a push of tags to ``remote`` ended: ``failure`` is its stderr when the tags
     failed and the branch alone went through, None when they landed (the record is cleared).
-    Returns True when the remote now counts as refusing tags."""
+    Evidence is a stated refusal, or a cut-off that no network error explains; any other
+    failure changes nothing. Returns True when the remote now counts as refusing tags."""
+    if failure is not None and not re.search(r"HTTP 403|returned error: 403", failure, re.I) and (
+            NETWORK_ERROR.search(failure) or not (TAG_REFUSAL.search(failure) or CUT_OFF.search(failure))):
+        return tags_refused(repo, remote)
     path = _refusal_file(repo)
     try:
         with open(path, encoding="utf-8") as f:
@@ -641,10 +654,12 @@ TAG_LIST_TIMEOUT = 10
 
 
 def local_only_tags(repo, remote):
-    """``(rows, asked)``: the ticket tags of ``repo`` that ``remote`` does not have, each
-    ``{tag, sha, merged}`` (``merged``: its commit is on the *published* main,
-    ``refs/remotes/<remote>/main``); with ``asked`` False the remote gave no answer and the
-    rows are every ticket tag. No network when the repo has no ticket tag."""
+    """``(rows, asked)``: the ticket tags of ``repo`` that ``remote`` does not have on the same
+    commit, each ``{tag, sha, merged, other}`` (``merged``: its commit is on the *published*
+    main, ``refs/remotes/<remote>/main``; ``other``: the commit the remote has under that
+    name, '' for none: clones that cannot push tags all number theirs from 1); with
+    ``asked`` False the remote gave no answer and the rows are every ticket tag. No network
+    when the repo has no ticket tag."""
     tags = ticket_tags(repo)
     if not tags:
         return [], True
@@ -655,12 +670,52 @@ def local_only_tags(repo, remote):
         asked = p.returncode == 0
     except (OSError, subprocess.SubprocessError):
         asked = False
-    have = {l.split("\t", 1)[1] for l in p.stdout.splitlines() if "\t" in l} if asked else set()
+    have = {}               # an annotated tag's second line, <name>^{}, is its commit
+    for line in sorted(p.stdout.splitlines(), key=lambda l: l.endswith("^{}")) if asked else []:
+        sha, _, ref = line.partition("\t")
+        have[ref[:-len("^{}")] if ref.endswith("^{}") else ref] = sha
     ref = "refs/remotes/%s/%s" % (remote, main_branch(repo))
     published = git(repo, "rev-parse", "--verify", "--quiet", ref, check=False)
     on_main = {t for t, _ in ticket_tags(repo, merged=published)} if published else set()
-    return [{"tag": t, "sha": c, "merged": t in on_main} for t, c in tags
-            if "refs/tags/" + t not in have], asked
+    return [{"tag": t, "sha": c, "merged": t in on_main, "other": have.get("refs/tags/" + t, "")}
+            for t, c in tags if have.get("refs/tags/" + t) != c], asked
+
+
+def commits_on_remote(repo, remote, commits):
+    """Those of ``commits`` that ``remote`` has on a branch, by asking it for its branches;
+    None when it gives no answer."""
+    p = subprocess.run(["git", "-C", repo, "ls-remote", "--heads", remote], capture_output=True,
+                       text=True, env=git_env(), stdin=subprocess.DEVNULL)
+    if p.returncode:
+        return None
+    tips = {l.split("\t", 1)[0] for l in p.stdout.splitlines() if "\t" in l}
+    # only the tips this clone has can be compared; a tip it lacks proves nothing
+    known = subprocess.run(["git", "-C", repo, "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                           input="".join(t + "\n" for t in sorted(tips)), capture_output=True,
+                           text=True, env=git_env()).stdout.splitlines()
+    revs = sorted(set(commits)) + ["^" + l.split()[0] for l in known if l.endswith(" commit")]
+    r = subprocess.run(["git", "-C", repo, "rev-list", "--stdin"], input="\n".join(revs) + "\n",
+                       capture_output=True, text=True, env=git_env())
+    return None if r.returncode else set(commits) - set(r.stdout.split())
+
+
+def drop_tag(repo, tag, commit):
+    """Delete the ticket tag ``tag`` of ``commit``; the command that makes it again. Its message
+    is kept beside the refusal record and the tag is remade from it and the commit, so the
+    command still works once git has pruned the tag object."""
+    ref = "refs/tags/" + tag
+    obj = git(repo, "rev-parse", ref)
+    folder = os.path.join(common_dir(repo), "ship-dropped-tags")
+    path = os.path.join(folder, "%s-%s.txt" % (tag.replace("/", "-"), commit[:12]))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(git(repo, "for-each-ref", "--format=%(contents)", ref) + "\n")
+    except OSError as e:
+        raise Refuse("%s not dropped: its message could not be kept (%s)" % (tag, e))
+    git(repo, "update-ref", "-d", ref, obj)
+    return " ".join(shlex.quote(x) for x in ("git", "-C", os.path.abspath(repo), "tag", "-a",
+                                             "--cleanup=verbatim", "-F", path, tag, commit))
 
 
 def local_tag_report(repos, remote):
@@ -675,8 +730,10 @@ def local_tag_report(repos, remote):
             continue
         sub = label if label != SUPERPROJECT else (BOARD if BOARD in root_dirs() else WORKSPACE)
         if asked:
-            what = "%d ticket tag(s) not on %s, %d of them on main%s" % (
+            n = sum(1 for r in rows if r["other"])
+            what = "%d ticket tag(s) not on %s, %d of them on main%s%s" % (
                 len(rows), remote, sum(1 for r in rows if r["merged"]),
+                ", %d under a name it has on another commit" % n if n else "",
                 "; it refuses tags" if tags_refused(repo, remote) else "")
         else:
             what = "%d ticket tag(s) here; %s could not be asked which it has" % (len(rows), remote)
@@ -686,38 +743,60 @@ def local_tag_report(repos, remote):
 
 def cmd_tags(a):
     """``tags <sub>``: the ticket tags only this clone has (#160). ``--push`` offers them to
-    the remote once more, refused before or not; ``--drop-merged`` deletes those whose
-    commit is on the published main, naming each. Nothing else ever deletes one."""
+    the remote once more, refused before or not, those only whose commit is on a branch
+    there: a tag takes its commit along, and one the push gate refused must not go that way.
+    ``--drop-merged`` fetches the remote's main and deletes those whose commit is on it,
+    naming each with the command that makes it again. Nothing else ever deletes one."""
     repo, remote = repo_of(a.sub, a.repo), ship_remote()
+    if a.drop_merged:       # what is published is what the remote says now, not at the last fetch
+        main = main_branch(repo)
+        try:
+            git(repo, "fetch", "-q", "--no-tags", remote,
+                "refs/heads/%s:refs/remotes/%s/%s" % (main, remote, main))
+        except Refuse as e:
+            raise Refuse("%s's %s could not be fetched; nothing is dropped (%s)" % (remote, main, e))
     rows, asked = local_only_tags(repo, remote)
     if not asked:
         raise Refuse("%s could not be asked which tags it has; nothing is pushed or dropped" % remote)
     if a.push and rows:
-        p = subprocess.run(["git", "-C", repo, "push", "-q", "--no-follow-tags", remote]
-                           + ["refs/tags/%s:refs/tags/%s" % (r["tag"], r["tag"]) for r in rows],
-                           capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
-        left, asked = local_only_tags(repo, remote)     # what landed is what the remote now has
-        why = push_reason(p.stderr or p.stdout or "no reason given")
-        if not asked:
-            raise Refuse("the push of %d ticket tag(s) ended (%s), and %s could not be asked which "
-                         "it now has; run 'tags %s'" % (len(rows), why, remote, a.sub))
-        if left:
-            raise Refuse("%d of %d ticket tag(s) still not on %s: %s" % (len(left), len(rows), remote, why))
-        note_tag_push(repo, remote)
-        for r in rows:
-            print("  pushed %s @ %s" % (r["tag"], r["sha"][:9]))
+        there = commits_on_remote(repo, remote, [r["sha"] for r in rows])
+        if there is None:
+            raise Refuse("%s could not be asked for its branches; nothing is pushed" % remote)
+        offer = [r for r in rows if r["sha"] in there and not r["other"]]
+        held = [r for r in rows if r not in offer]
+        if offer:
+            p = subprocess.run(["git", "-C", repo, "push", "-q", "--no-follow-tags", remote]
+                               + ["refs/tags/%s:refs/tags/%s" % (r["tag"], r["tag"]) for r in offer],
+                               capture_output=True, text=True, env=git_env(), stdin=subprocess.DEVNULL)
+            still, asked = local_only_tags(repo, remote)    # what landed is what the remote now has
+            why = push_reason(p.stderr or p.stdout or "no reason given")
+            if not asked:
+                raise Refuse("the push of %d ticket tag(s) ended (%s), and %s could not be asked which "
+                             "it now has; run 'tags %s'" % (len(offer), why, remote, a.sub))
+            left = {r["tag"] for r in still} & {r["tag"] for r in offer}
+            if left:
+                raise Refuse("%d of %d ticket tag(s) still not on %s: %s"
+                             % (len(left), len(offer), remote, why))
+            note_tag_push(repo, remote)
+            for r in offer:
+                print("  pushed %s @ %s" % (r["tag"], r["sha"][:9]))
+        for r in held:
+            print("  not pushed %s @ %s: %s" % (r["tag"], r["sha"][:9], (
+                "%s has that name on %s" % (remote, r["other"][:9])) if r["other"] else
+                "its commit is on no branch of %s that this clone knows; push the branch first" % remote))
+        if held:
+            raise Refuse("%d ticket tag(s) not pushed; see the lines above" % len(held))
         return
     if a.drop_merged:
         for r in [r for r in rows if r["merged"]]:
-            obj = git(repo, "rev-parse", "refs/tags/" + r["tag"])
-            git(repo, "update-ref", "-d", "refs/tags/" + r["tag"], obj)
-            print("  dropped %s @ %s, on main (undo: git update-ref refs/tags/%s %s)"
-                  % (r["tag"], r["sha"][:9], r["tag"], obj))
+            print("  dropped %s @ %s, on main (undo: %s)"
+                  % (r["tag"], r["sha"][:9], drop_tag(repo, r["tag"], r["sha"])))
         rows = [r for r in rows if not r["merged"]]
     print("%s: %d ticket tag(s) only in this clone, not on %s%s" % (
         a.sub, len(rows), remote, " (it refused them)" if tags_refused(repo, remote) else ""))
     for r in rows:
-        print("  %s @ %s  %s" % (r["tag"], r["sha"][:9], "on main" if r["merged"] else "not on main"))
+        print("  %s @ %s  %s%s" % (r["tag"], r["sha"][:9], "on main" if r["merged"] else "not on main",
+                                   "; %s has that name on %s" % (remote, r["other"][:9]) if r["other"] else ""))
 
 
 def current(repo):
@@ -937,6 +1016,8 @@ def cmd_tickets(a):
 
 GATE_FILE = "ship.json"
 GATE_TAIL = 25
+GATE_NOTE = ("push gate: note: uncommitted changes in tracked files; the gate runs on the working "
+             "tree, not on what is pushed")
 
 
 def push_gate_steps(repo):
@@ -975,8 +1056,7 @@ def run_push_gate(repo):
         return True, ["push gate: this tree passed before (%s)" % tree[:12]]
     lines = []
     if not clean:
-        lines.append("push gate: note: uncommitted changes in tracked files; the gate runs "
-                     "on the working tree, not on what is pushed")
+        lines.append(GATE_NOTE)
     for s in steps:
         name = str(s.get("name") or s["run"][0])
         argv = [sys.executable if str(x) == "{python}" else str(x) for x in s["run"]]
@@ -1849,7 +1929,7 @@ def unshipped_report():
     line says so. A manifest whose files are all committed says nothing."""
     out, seen = [], {}
     known, dirs = targets(), root_dirs()
-    for ticket, _run, repos in pending_manifests():
+    for ticket, _run, repos, _kept in pending_manifests():
         if repos is None:
             out.append("  %-10s its manifest is unreadable" % ticket)
             continue
@@ -2010,10 +2090,11 @@ def machine_written(repo, path):
 
 
 def pending_manifests():
-    """``[(ticket, run, {target: {path: hash}})]``: the tickets' files no checkpoint has shipped
-    yet (``.academy/manifests/<ticket>.json``, #101), by ticket, with the content the ticket
-    left ('' in a manifest written before that was recorded); an unreadable one has None for
-    its repos."""
+    """``[(ticket, run, {target: {path: hash}}, kept)]``: the tickets' files no checkpoint has
+    shipped yet (``.academy/manifests/<ticket>.json``, #101), by ticket, with the content the
+    ticket left ('' in a manifest written before that was recorded), and ``{target: [paths]}``
+    of those kept back as perhaps not the ticket's; an unreadable one has None for its
+    repos."""
     folder = os.path.join(ROOT, ".academy", "manifests")
     try:
         names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
@@ -2027,9 +2108,9 @@ def pending_manifests():
             was = doc.get("hashes") or {}
             repos = {t: {str(p): (was.get(t) or {}).get(p, "") for p in ps}
                      for t, ps in doc["repos"].items()}
-            out.append((n[:-len(".json")], doc.get("run"), repos))
+            out.append((n[:-len(".json")], doc.get("run"), repos, dict(doc.get("kept") or {})))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
-            out.append((n[:-len(".json")], None, None))
+            out.append((n[:-len(".json")], None, None, {}))
     return out
 
 
@@ -2056,7 +2137,8 @@ def split_leftovers(sub, repo, paths, pathspec=None, run=None):
     """``(carried, blocking)`` of the uncommitted ``paths`` of ``repo`` that are not a
     ticket's, when its checkpoint has to switch the checkout to its branch (#101). Carried:
     machine-written files (``machine_written``) and the files an earlier ticket's checkpoint
-    could not ship (``pending_manifests``), unchanged since, once that ticket's run is over:
+    could not ship (``pending_manifests``), unchanged since and surely the ticket's (not
+    ``kept`` back), once that ticket's run is over:
     a switch keeps them uncommitted in the working tree and they are not committed with the
     ticket. Blocking: everything else, the human's edits first of all (one made since to a
     file such a manifest names included), and a live run's files."""
@@ -2064,12 +2146,21 @@ def split_leftovers(sub, repo, paths, pathspec=None, run=None):
         return [], []
     live, pre = live_runs(), pathspec.rstrip("/") + "/" if pathspec else ""
     over = set()
-    for _t, r, repos in pending_manifests() if live is not None else []:
+    for _t, r, repos, kept in pending_manifests() if live is not None else []:
         if r == run or r not in live:
             over.update(pre + p for p, h in ((repos or {}).get(sub) or {}).items()
-                        if pre + p in paths and h == _content(repo, pre + p))
+                        if pre + p in paths and p not in (kept.get(sub) or [])
+                        and h == _content(repo, pre + p))
     carried = [p for p in paths if p in over or machine_written(repo, p)]
     return carried, [p for p in paths if p not in carried]
+
+
+def deletions_undone(repo, tip):
+    """The files deleted in the working tree of ``repo`` (not staged) that a switch to ``tip``
+    would write again: git restores a missing file whose content differs between the two."""
+    gone = [p for p in git(repo, "ls-files", "-d", "-z", strip=False).split("\0") if p]
+    return [p for p in git(repo, "diff", "--name-only", "--no-renames", "-z", "HEAD", tip, "--",
+                           *path_specs(gone), strip=False).split("\0") if p] if gone else []
 
 
 def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=None, paths=None,
@@ -2136,10 +2227,11 @@ def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=Non
             return refused("on %r, which is neither main/master nor a <date>/<topic>/<role> branch; "
                            "its changes are not this ticket's to sweep up -- commit or move them by hand"
                            % cur)
+        carried = []
         if specs and cur != name:
             others, _ = _status_paths(repo, [scope_spec(pathspec) if pathspec else ":/"] + [
                 ":(top,literal,exclude)%s" % p for p in paths])
-            res["carried"], others = split_leftovers(sub, repo, others, pathspec, run)
+            carried, others = split_leftovers(sub, repo, others, pathspec, run)
             if others:
                 return refused("%s has other uncommitted changes besides %s, which are not "
                                "this ticket's: %s%s; nothing is shipped there (commit them, "
@@ -2158,10 +2250,17 @@ def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=Non
             print("ship: note: %s is on %s (another ticket's branch); its leftover changes are "
                   "committed under %s" % (sub, cur, message.split(":", 1)[0]), file=sys.stderr)
         if cur != name:
+            undone = deletions_undone(repo, tip) if tip else []
+            if undone:
+                return refused("deleted here and different on %s, so a switch would bring them back: "
+                               "%s (commit the deletion on %s by hand, then re-run the ticket's --check)"
+                               % (name, ", ".join(undone[:NAMES_SHOWN]), cur))
             try:
                 git(repo, "switch", "-q", name) if tip else git(repo, "switch", "-q", "-c", name)
             except Refuse as e:
                 return refused(str(e))
+            if carried:             # they moved along, whatever becomes of the commit
+                res["carried"] = carried
         where = "left on %s" % name
         try:
             mode, findings, cause = run_gate_detail(repo)
@@ -2252,14 +2351,18 @@ def push_tip(repo, name, tip, remote, res):
     off = workspace_json().get("shipPushTags") is False
     if not off and tags_refused(repo, remote):
         off, res["tags_refused"] = True, "before"
-    mine = [] if off else \
-        [t for t, _ in ticket_tags(repo, merged=tip) if t not in on_main]
+    mine = {} if off else \
+        {t: c for t, c in ticket_tags(repo, merged=tip) if t not in on_main}
     missing = []
     if mine or not res["files"]:
         out = git(repo, "ls-remote", remote, "refs/heads/" + name,
-                  *["refs/tags/" + t for t in mine], check=False)
+                  *["refs/tags/" + t + end for t in mine for end in ("", "^{}")], check=False)
         have = {l.split("\t", 1)[1]: l.split("\t", 1)[0] for l in out.splitlines() if "\t" in l}
         missing = [t for t in mine if "refs/tags/" + t not in have]
+        clash = [t for t, c in mine.items() if t not in missing
+                 and c != have.get("refs/tags/%s^{}" % t, have["refs/tags/" + t])]
+        if clash:           # another clone numbered its tag the same; never forced
+            res["tags_clash"] = clash
         if not res["files"] and have.get("refs/heads/" + name) == tip and not missing:
             res["sha"] = git(repo, "rev-parse", "--short", tip)
             return res
@@ -2270,6 +2373,12 @@ def push_tip(repo, name, tip, remote, res):
         res.update(status="push-failed", detail="not pushed, the commit is kept: "
                    + " / ".join(l.strip() for l in gate_lines[-6:]))
         return res
+    if GATE_NOTE in gate_lines:
+        dirty = [l[3:] for l in git(repo, "status", "--porcelain", "--untracked-files=no",
+                                    strip=False).splitlines()]
+        res["gate_note"] = ("the push gate passed on the working tree, not on the commit alone: "
+                            "uncommitted there: %s%s" % (
+                                ", ".join(dirty[:5]), " +%d more" % (len(dirty) - 5) if len(dirty) > 5 else ""))
     branch = ["refs/heads/%s:refs/heads/%s" % (name, name)]
 
     def push(refs, atomic):
@@ -2734,8 +2843,11 @@ def run_checkpoint(ticket, role, title, remote, only=None, touched=None, manifes
     subs = targets()
     dirs = root_dirs()
     if manifest is not None:
-        return manifest_checkpoint(t, role, message, remote, read_manifest(manifest), subs, dirs,
-                                   run=run)
+        repos = read_manifest(manifest)         # refuses an unreadable or malformed one
+        with open(manifest, encoding="utf-8") as f:
+            doc = json.load(f)
+        return manifest_checkpoint(t, role, message, remote, repos, subs, dirs, run=run,
+                                   touched=doc.get("touched"), hashes=doc.get("hashes"))
     extra = parse_touched(touched) if not isinstance(touched, dict) else dict(touched or {})
     if extra and only is None:
         raise Refuse("--touched needs --only (an unscoped run commits every dirty repo anyway)")
@@ -2794,13 +2906,38 @@ def manifest_run(path):
     return r if isinstance(r, str) and r else None
 
 
-def manifest_checkpoint(t, role, message, remote, repos, subs, dirs, run=None):
+def keep_back(sub, repo, prefix, paths, left, hashes):
+    """``[(path, why)]``: the paths of a manifest's target ``sub`` its checkpoint must not
+    commit (#101): what may be another live run's (``left``, ``manifest_foreign``'s), and what
+    somebody has edited since the ticket left it (``hashes``; a ledger or view, which any
+    session writes, aside). A path that is not dirty any more is neither."""
+    pre = prefix.rstrip("/") + "/" if prefix else ""
+    dirty = set(dirty_among(repo, [pre + p for p in paths]))
+    out = []
+    for p in paths:
+        h = hashes.get(p)
+        if pre + p not in dirty:
+            continue
+        if p in left:
+            out.append((p, "may be the live run %s's" % left[p]))
+        elif h and h != _content(repo, pre + p) and not machine_written(repo, pre + p):
+            out.append((p, "edited since this ticket left it: commit it by hand if it is the ticket's"))
+    return out
+
+
+def manifest_checkpoint(t, role, message, remote, repos, subs, dirs, run=None, touched=None,
+                        hashes=None):
     """``run_checkpoint`` with ``--manifest``: each target that has paths, in ``targets()``
     order, is checkpointed for exactly those paths (``checkpoint_repo``'s ``paths``: always
     scoped, a dirty repo on main/master refused, nothing moved while other work there is
     uncommitted); every other repo is not looked at. A board path is relative to the board's
-    directory; the usage summary is added to it when the board is shipped."""
+    directory; the usage summary is added to it when the board is shipped. Paths that may not
+    be the ticket's are not committed and are named (``keep_back``: ``res["kept_back"]``)."""
     results = []
+    try:
+        _own, left = _lib().manifest_foreign(ROOT, repos, run, touched)
+    except Exception as e:  # noqa: BLE001 -- not knowing whose files these are, commit none
+        raise Refuse("the live runs of the workspace could not be read (%s)" % e)
     for sub in [s for s in subs if s in repos]:
         try:
             repo = repo_of(sub)
@@ -2810,7 +2947,16 @@ def manifest_checkpoint(t, role, message, remote, repos, subs, dirs, run=None):
             continue
         name = checkpoint_branch(t, role or default_role(repo), run)
         prefix = None if sub in submodule_names() else dirs.get(sub)
-        paths = list(repos[sub])
+        back = keep_back(sub, repo, prefix, repos[sub], left.get(sub) or {}, (hashes or {}).get(sub) or {})
+        paths = [p for p in repos[sub] if p not in dict(back)]
+        if not paths:
+            holder = "" if prefix else lease_holder(sub, run)
+            results.append({"sub": sub, "branch": name, "sha": git(repo, "rev-parse", "--short", "HEAD", check=False),
+                            "files": 0, "status": "skipped" if holder else "unchanged",
+                            "detail": "refused: %s is leased by %s: re-run this ticket's --check once "
+                                      "that run has ended" % (sub, holder) if holder else "",
+                            "names": [], "skipped": [], "kept_back": back})
+            continue
         if prefix:
             pre = prefix.rstrip("/")
             paths = ["%s/%s" % (pre, p) for p in paths]
@@ -2826,6 +2972,7 @@ def manifest_checkpoint(t, role, message, remote, repos, subs, dirs, run=None):
             results.append({"sub": sub, "branch": name, "sha": git(repo, "rev-parse", "--short", "HEAD", check=False),
                             "files": 0, "status": "skipped", "detail": "refused: %s" % e,
                             "names": [], "skipped": []})
+        results[-1]["kept_back"] = back
     return results
 
 
@@ -2851,13 +2998,20 @@ def cmd_checkpoint(a):
         for p in r.get("skipped") or []:
             print("    skipped nested repo: %s (not committed)" % p)
         kept = r.get("carried") or []
-        if kept and r["files"]:
+        if kept:
             print("    not this ticket's and not committed: %s%s" % (
                 ", ".join(kept[:NAMES_SHOWN]),
                 " +%d more" % (len(kept) - NAMES_SHOWN) if len(kept) > NAMES_SHOWN else ""))
+        for p, why in r.get("kept_back") or []:     # read by the inbox's --check (KEPT_LINE)
+            print("    kept back: %s:%s [%s]" % (r["sub"], p, why))
+        if r.get("gate_note"):
+            print("    %s" % r["gate_note"])
         for tag in r.get("tags") or []:
             print("    tag %s (%sthis ticket's commit; 'tickets %s' lists a branch's)"
                   % (tag, "local only; " if r.get("tags_refused") else "", r["sub"]))
+        if r.get("tags_clash"):
+            print("    tags not pushed (%s has the name on another commit): %s; they stay local"
+                  % (ship_remote(), ", ".join(r["tags_clash"][:NAMES_SHOWN])))
         kept = r.get("tags_not_pushed") or []
         if kept:
             print("    tags not pushed (%s): %s%s; the branch is pushed, the tags stay local%s" % (
