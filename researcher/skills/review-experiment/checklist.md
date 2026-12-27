@@ -36,7 +36,8 @@ Scientist's `api-prober` afterwards.
    environment profile and the claim ids it bears on; the header's claims line
    agrees; the commit is the one whose script you read. The record's `Commit:` line opens
    with that hash, a remark after it in brackets (`reviews.py decide` compares the hashes
-   and reports the remarks, #192; a remark naming a second hash leaves the pair unresolved).
+   and reports the remarks, #192; a remark that names a second hash, or says the script was edited or the tree dirty,
+   leaves the pair unresolved).
 9. **Reuse.** No library code copied into the script; no hand-rolled version of
    something the lab's package or the upstream library already does; a slower
    fallback path carries a measured reason.

@@ -211,10 +211,19 @@ def _ref(path):
     return "%s:%s" % (os.path.basename(home.rstrip("/")), rel) if rel else path
 
 
-#: a commit hash opening a run's ``Commit:`` line, and one named inside its remark (at least
-#: git's seven digits, one of them a decimal digit: no English word)
+#: a commit hash opening a run's ``Commit:`` line, and one named inside its remark (six
+#: characters or more, as the opening one; the English words spelled with a-f are none)
 RE_COMMIT = re.compile(r"^[\s`'\"(\[]*([0-9a-f]{6,40})(?![0-9A-Za-z])", re.I)
-RE_NAMED_COMMIT = re.compile(r"(?<![0-9A-Za-z])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z])", re.I)
+RE_NAMED_COMMIT = re.compile(r"(?<![0-9A-Za-z])(?!(?:decade|facade|accede|acceded|deface|defaced|"
+                             r"efface|effaced)(?![0-9A-Za-z]))[0-9a-f]{6,40}(?![0-9A-Za-z])", re.I)
+#: a remark that says the script read may not be the one of the commit. The human has not
+#: ruled on it, so the pair stays unresolved, as it was before #192; a remark that only says
+#: the match was not checked ("unchecked", "not matched to the file read") is reported
+RE_COMMIT_DOUBT = re.compile(
+    r"^\+|(?<![A-Za-z])(?:dirty|edit(?:s|ed)|modif(?:ied|ications?)|chang(?:es?|ed)|alter(?:s|ed)|"
+    r"amended|patched|rewritten|uncommitted|untracked|unstaged|postdat(?:es?|ed)|differs?|different|"
+    r"mismatch\w*|does not match|do not match|did not match|not the (?:same|one|commit|script|"
+    r"version)|not at (?:this|that) commit|after the run|newer|later|older|stale|wrong)(?![A-Za-z])", re.I)
 
 
 def commit_of(run):
@@ -250,6 +259,11 @@ def compare_commits(a, b):
             problems.append("no commit hash in %s's review record%s"
                             % (name, " (%s)" % remark if remark else ""))
             continue
+        doubt = RE_COMMIT_DOUBT.search(remark)
+        if doubt:
+            reasons.append("%s's remark on commit %s says the script may not be that commit's "
+                           "(%r): settle which script the run and the review used"
+                           % (name, h, doubt.group(0)))
         other = [o.lower() for o in RE_NAMED_COMMIT.findall(remark)
                  if not _same_commit(o.lower(), h)]
         if other:

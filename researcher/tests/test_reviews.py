@@ -394,6 +394,37 @@ class PairDecisionTests(Workspace):
                                  ("unresolved", None, None))
                 self.assertTrue(any("commit" in r for r in d["reasons"]), d["reasons"])
 
+    def test_a_remark_that_doubts_the_script_holds_the_pair(self):
+        """Review of 47242d4: not ruled on by the human, so unresolved as before #192, and
+        the reason says why; "unchecked" alone is reported only."""
+        for i, (cb, held) in enumerate((
+                ("d4b7f1a (script edited after the run)", True),
+                ("d4b7f1a (unchecked: no shell, no queue job, script edited after the run)", True),
+                ("d4b7f1a-dirty", True), ("d4b7f1a+", True), ("d4b7f1a (dirty)", True),
+                ("d4b7f1a (script untracked at run time)", True),
+                ("d4b7f1a (the Result line postdates it)", True),
+                ("d4b7f1a (the working copy differs)", True),
+                ("d4b7f1a (unchecked)", False),
+                ("d4b7f1a (clean tree; not matched to the file read: no queue job)", False),
+                ("d4b7f1a (script unchanged since)", False))):
+            with self.subTest(b=cb):
+                d = self.pair("d4b7f1a", cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual(d["state"], "unresolved" if held else "cleared", d)
+                self.assertEqual(d["proposed_status"], None if held else "supported")
+                self.assertEqual(len(d["commit_remarks"]), 1)
+                self.assertEqual(any("may not be that commit's" in r for r in d["reasons"]), held)
+
+    def test_a_second_hash_of_six_characters_or_of_letters_only_is_caught(self):
+        for i, (cb, held) in enumerate((("d4b7f1a (read at b3fce8)", True),
+                                        ("d4b7f1a (read at abcdef)", True),
+                                        ("d4b7f1a (read at bacedfa)", True),
+                                        ("d4b7f1a (read at d4b7f1)", False),
+                                        ("d4b7f1a (a facade of the module, one decade)", False))):
+            with self.subTest(b=cb):
+                d = self.pair("d4b7f1a", cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual(d["state"], "unresolved" if held else "cleared", d)
+                self.assertEqual(any("second commit" in r for r in d["reasons"]), held)
+
     def test_a_short_hash_stands_for_the_longer_one_it_begins(self):
         self.assertEqual(self.pair("abc1234", "abc1234def0")["state"], "cleared")
         self.assertEqual(self.pair("abc1234", "abc1235def0", date="2026-10-01")["state"],
