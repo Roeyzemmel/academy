@@ -75,10 +75,11 @@ Tests: `py -m unittest discover researcher/tests` from the academy repo.
 - `audit_blind_guard` (PreToolUse `Read|Grep|Glob`) denies an `experiment-reviewer`
   the audits folders, so run B never sees run A.
 - `land_review` (SubagentStop) fires only for `experiment-reviewer`. It writes the
-  verdict as `audits/<lab-id>/<date>-<A|B>.md` in the Researcher home the session's cwd
-  lies in, else in the home of the instance the record's `Ticket` is addressed to (read
-  from the board, 20 s at most), else in the workspace's only Researcher instance; with
-  none it says so in a `systemMessage` and lands nothing (#93: from the workspace root,
+  verdict as `audits/<lab-id>/<date>-<A|B>.md` in the listed home of the Researcher the
+  record's `Ticket` is addressed to (read from the board, 20 s at most; an unlisted checkout
+  or worktree is never chosen over it). With no ticket, or none the board answers for (said in
+  the record's `home_note` and the hook's message), it is the home the session's cwd lies in,
+  else the workspace's only Researcher instance; with none it says so in a `systemMessage` and lands nothing (#93: from the workspace root,
   where the inbox runs, reviews were silently lost). It fires for the runs a workflow
   launches too.
 - `review_launch_guard` (PreToolUse `Agent|Task`) refuses a hand-launched

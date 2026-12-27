@@ -131,6 +131,8 @@ class TheBlock(unittest.TestCase):
             for m in NESTED.finditer(src):
                 seen += 1
                 call = src[m.start():m.start() + 260]
+                if "await nestArgs(i, " in call:     # inbox.js: one helper gives every child the map (#184)
+                    call = src[src.index("const nestArgs = "):][:260]
                 self.assertIn("models: await modelsMap()", call, "%s: %s" % (rel, call))
         self.assertGreaterEqual(seen, 11)          # inbox.js's routes and workplan.js's inbox
 

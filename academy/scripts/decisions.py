@@ -11,7 +11,7 @@ A "pending decision" is one of:
       whose ``## Decision`` has no line yet -- id ``P-NNNN/Dk``;
   (b) a **ticket addressed to human** that is still ``open`` -- id ``T-NNNN``;
   (c) a ticket **in any folder** that is ``blocked`` with ``human`` in ``waiting_on``
-      -- id ``T-NNNN``.
+      -- id ``T-NNNN``; its question opens with the reason it was blocked with.
 
 Usage::
 
@@ -286,12 +286,37 @@ def _packet_items(board, instance=None):
     return items
 
 
-def _ticket_question(t):
+RE_BLOCKED_LINE = re.compile(r"^status \S+ -> blocked: (.+)$", re.S)
+
+
+def _blocked_reason(board, t):
+    """Why ``t`` was blocked, from its last ``status ... -> blocked: <reason>`` thread line
+    ('' when none was given or the ticket cannot be read). One read per ticket blocked on
+    the human; the listing itself reads metas only."""
+    try:
+        lines = ac.thread_lines(boardlib.get_ticket(board, t["id"])[2])
+    except (ac.AcademyError, OSError):
+        return ""
+    for _date, _who, text in reversed(lines):
+        if re.match(r"status \S+ -> blocked\b", text):
+            m = RE_BLOCKED_LINE.match(text)
+            return " ".join(m.group(1).split()) if m else ""
+    return ""
+
+
+def _ticket_question(t, reason=""):
     ask = str(t.get("ask") or t.get("title") or "").strip()
-    return ask if ask.endswith("?") else ask.rstrip(".") + "?"
+    ask = ask if ask.endswith("?") else ask.rstrip(".") + "?"
+    return "Blocked: %s The ask: %s" % (reason if reason[-1:] in ".?!" else reason + ".", ask) if reason else ask
 
 
 def _ticket_options(t):
+    if t.get("status") == "blocked":
+        return [
+            {"label": "(a) Proceed", "description": "What blocked it is settled: it goes back to its "
+             "receiver, for: %s" % (t.get("deliverable") or "what it asks")},
+            {"label": "(b) Decline", "description": "Cancel the ticket: the work is not done."},
+        ]
     return [
         {"label": "(a) Proceed", "description": "Accept as asked: %s"
          % (t.get("deliverable") or "let it move forward")},
@@ -428,7 +453,7 @@ def _ticket_items(board, instance=None, to_human=False, workspace=None):
             "id": t["id"],
             "instance": inst,
             "title": t.get("title"),
-            "question": _ticket_question(t),
+            "question": _ticket_question(t, "" if to_human else _blocked_reason(board, t)),
             "options": options,
             "pinned": pins or None,
             "ruling": {k: r[k] for k in ("subject", "pass", "union", "intersection", "keeper")}

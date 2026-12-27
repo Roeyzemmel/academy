@@ -86,6 +86,17 @@ class CiteTests(unittest.TestCase):
         self.assertIn("SW10, Thm 2, verdict match", next(c for c in calls if c["label"] == "deliver")["prompt"])
         self.assertTrue(res["validated"])
 
+    def test_the_library_home_given_is_on_every_command(self):
+        """#184: the inbox gives the home of the Expert the ticket is addressed to."""
+        clean = {"exit": 0, "output": json.dumps({"bib_key": 1, "bib_id": 1, "cards": 1, "problems": [], "warnings": []})}
+        plan = {"start": [ASK], "librarian": [None], "librarian (retry)": [card()], "duplicates": [clean], "validate": [OK],
+                "packet": [{"packet": "P-0300", "error": ""}], "deliver": [MOVE]}
+        _, _, calls = self.run_wf(plan, ticket="T-0904", home="/h/lib2/")
+        prompt = {c["label"]: c["prompt"] for c in calls}
+        self.assertIn('--ref \'10.1000/xyz\' --home "/h/lib2" --json', prompt["duplicates"])
+        self.assertIn('cards.py validate cards/SW10/thm-2.md --home "/h/lib2"', prompt["validate"])
+        self.assertIn("the library home is /h/lib2", prompt["librarian"] + prompt["validate"])
+
     def test_one_fix_then_a_noted_failure(self):
         res, labels, _ = self.run_wf({"start": [ASK], "librarian": [card()], "validate": [BAD],
                                       "librarian (fix)": [card()], "validate again": [BAD],
@@ -292,6 +303,11 @@ class FromHumanTests(unittest.TestCase):
         self.assertEqual(res["outcome"], "cited (human-supplied)")
         self.assertTrue(res["ticket_delivered"])
         self.assertEqual(res["handback"]["files"], ["HU95.human.md"])
+
+    def test_a_hand_back_is_recorded_in_the_library_home_given(self):
+        _, _, calls = self.run_wf(self.plan(), ticket="T-0904", from_human={"text": HUMAN_TEXT}, home="/h/lib2")
+        self.assertIn("--text-file '/h/lib2/.academy/handback-T-0904.txt' --expect " + handback.text_hash(HUMAN_TEXT) + ' --home "/h/lib2" --json',
+                      calls[1]["prompt"])
 
     def test_the_hash_matches_python_on_hard_text(self):
         texts = ("", "a", "abc", "  x\r\ny\n", "\u00e9\u2014\U0001d4ab $\\alpha$ \"q\" `b`", "x" * 55, "y" * 56, "z" * 64,

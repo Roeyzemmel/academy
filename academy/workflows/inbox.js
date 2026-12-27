@@ -256,9 +256,12 @@ const NESTED = {
 }
 // every child above is called with nested: true, so it ships nothing itself: this run's --check
 // checkpoint ships the ticket's work (docs/workflows.md)
+// Every child is given the home and the instance the ticket is worked for (nestArgs, #184): a
+// workspace can have several instances of a role, and a child that is not told guesses.
 // nested: this run is itself a sub-workflow (of workplan.js); nesting is one level only, so
 // the routes that run their own workflow are handed back as for_main instead
 const NESTED_OK = !A.nested
+const nestArgs = async (i, args) => Object.assign({ models: await modelsMap(), nested: true, root: ROOT, home: i.home, instance: i.name }, args)
 const roleOf = (inst) => String(inst || '').split('@')[0]
 
 const ROW = {
@@ -883,35 +886,36 @@ async function handle(row, i) {
   }
   if (i.role === 'scientist' && rt.target === 'experimenter') {
     // the experiment's design leg runs here; its header gate goes to the human (no body before approval)
-    if (!NESTED_OK) return { for_main: { why: 'an experiment ticket: /scientist:experiment (design, then the header gate)', ticket: row.id, instance: inst, skill: 'scientist:experiment' } }
-    const r = await workflow({ scriptPath: NESTED['scientist:experiment'] }, { models: await modelsMap(), nested: true, root: ROOT, mode: 'design', ticket: row.id, kind: row.kind })
-    if (r && r.for_main) return { for_main: Object.assign({ skill: 'scientist:experiment', instance: inst }, r.for_main, { ticket: row.id }) }
+    if (!NESTED_OK) return { for_main: { why: 'an experiment ticket: /scientist:experiment (design, then the header gate)', ticket: row.id, instance: inst, home: i.home, skill: 'scientist:experiment' } }
+    const r = await workflow({ scriptPath: NESTED['scientist:experiment'] }, await nestArgs(i, { mode: 'design', ticket: row.id, kind: row.kind }))
+    if (r && r.for_main) return { for_main: Object.assign({ skill: 'scientist:experiment', instance: inst, home: i.home }, r.for_main, { ticket: row.id }) }
     return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.argument || r.reason || '') : 'lost', nested: r }
   }
   if (i.role === 'scientist' && rt.target === 'developer') return developerReviewed(row, i)
   if (rt.how === 'skill' && NESTED[rt.target] && !NESTED_OK)
-    return { for_main: { why: `the ${rt.target} workflow cannot nest inside this nested run`, ticket: row.id, instance: inst, skill: rt.target } }
+    return { for_main: { why: `the ${rt.target} workflow cannot nest inside this nested run`, ticket: row.id, instance: inst, home: i.home, skill: rt.target } }
   if (rt.how === 'skill' && NESTED[rt.target]) {
     if (rt.target === 'author:notes') {
       // a returned referee ticket: its packet (the ticket's packets field) is landed as tickets, then the ticket is closed by its sender
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, home: i.home, instance: inst, root: ROOT, referee_ticket: row.id })
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { referee_ticket: row.id }))
       if (r && r.outcome !== 'lost' && r.outcome !== 'not-started')
         await move(row, inst, `close: move it delivered -> closed (you are its sender), with a thread note "${(r.filed || []).length} ticket(s) filed from ${r.packet || 'the packet'}; ${(r.unfiled || []).length} unfiled"`, `${row.id} close`)
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.anomalies || []).concat(r.unfiled || []).join('; ') : 'lost', nested: r }
     }
     if (rt.target === 'expert:referee' || rt.target === 'expert:domain') {
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, ticket: row.id })
+      // referee.js's instance is the Author it referees: it reads that from the ticket
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, Object.assign({ ticket: row.id }, rt.target === 'expert:referee' ? { instance: undefined } : {})))
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.packet || r.reason || (r.anomalies || []).join('; ') || '') : 'lost', nested: r }
     }
     if (rt.target === 'expert:cite') {
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, ticket: row.id })
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { ticket: row.id }))
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? [r.key, r.pinpoint, r.verdict].filter(Boolean).join(', ') || (r.reason || '') : 'lost', nested: r,
         parked: !!(r && r.gate), gate: r && r.gate ? Object.assign({ skill: 'expert:cite' }, r.gate) : null }
     }
     if (rt.target === 'researcher:explore') {
       const direction = firstRef(row, /^([a-z][a-z0-9]*:)?DIR-\d+$/)
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, Object.assign({ models: await modelsMap(), nested: true, root: ROOT, ticket: row.id, home: i.home, instance: inst, n: 1 },
-        direction ? { direction: direction.split(':').pop() } : {}))
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, Object.assign({ ticket: row.id, n: 1 },
+        direction ? { direction: direction.split(':').pop() } : {})))
       // explore's prove step comes back as for_main (#87, 2026-11-20): pass it on to the main
       // session with this ticket, as the prove route does; the ticket stays in-progress
       if (r && r.for_main) return { for_main: Object.assign({ instance: inst }, r.for_main, { ticket: row.id }) }
@@ -920,7 +924,7 @@ async function handle(row, i) {
     if (rt.target === 'researcher:generalize') {
       const ref = firstRef(row, /^P-\d{4,}$/) || firstRef(row, /^lab:\S+$/)
       if (!ref) return { for_main: { why: 'a generalize ticket whose refs name no report or lab claim', ticket: row.id, instance: inst } }
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, ref, ticket: row.id, home: i.home, instance: inst })
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { ref, ticket: row.id }))
       if (r && r.to_file && r.to_file.length)
         return { for_main: { why: 'generalize: the falsifier tests are left to file (the lead could not file them)', ticket: row.id, instance: inst, to_file: r.to_file } }
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.reason || '') : 'lost', nested: r }
@@ -928,7 +932,7 @@ async function handle(row, i) {
     if (rt.target === 'researcher:prove') {
       const claim = firstRef(row, /^[a-z][a-z0-9]*:\S+$/) || firstRef(row, /^[A-Z][A-Z0-9]*-\S+$/)
       if (!claim) return { for_main: { why: 'a prove ticket whose refs name no claim', ticket: row.id, instance: inst } }
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, claim, ticket: row.id, home: i.home, instance: inst })
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { claim, ticket: row.id }))
       if (r && r.already_proved) return { for_main: { why: `${claim} is proved and the ticket was not read as a repair (#85): if it asks for one, run prove.js with these args (mode repair); else deliver ${row.id} with a result starting "already proved: " (the marker --check accepts for a delivery with no attempt, #100) or cancel it (still in-progress)`,
         ticket: row.id, instance: inst, skill: 'researcher:prove', claim, mode: 'repair', handback: 'prove',
         args: { claim, ticket: row.id, home: i.home, instance: inst, root: ROOT, mode: 'repair' } } }
@@ -945,24 +949,25 @@ async function handle(row, i) {
       // #127: the base may be a confirmed reword pass (its chain ends in a blind pair)
       const reword = rw ? { mode: 'reword', base_pass: rw[1] } : {}
       if (reword.mode) notes.push(`${row.id}: a reword verify over the base pass ${reword.base_pass} (from the title)`)
-      const r = await workflow({ scriptPath: NESTED[rt.target] }, Object.assign({ models: await modelsMap(), nested: true, root: ROOT, claim, ticket: row.id }, reword))
+      const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, Object.assign({ claim, ticket: row.id }, reword)))
       if (reword.mode && r && r.outcome === 'not-started') notes.push(`${row.id}: the reword pass over ${reword.base_pass} did not start (${r.reason || 'no reason given'}): ` +
         `a reword ticket whose base pass (a blind pass, or a reword pass chained to one) is not CONFIRMED x2 needs a blind verify instead (the same ticket without "(reword of ...)" in its title)`)
       return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.proposed_status || '') : 'lost', nested: r }
     }
+    const reviewDetail = x => x ? (x.reason ? [x.reason] : []).concat(x.notes || []).join('; ') : 'lost'   // why it stopped first
     const subject = firstRef(row, /^lab:\S+$/)
     if (!subject) return { for_main: { why: 'a review-experiment ticket whose refs name no lab claim', ticket: row.id, instance: inst } }
-    const r = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, subject, ticket: row.id, report: firstRef(row, /^P-\d+$/), mode: 'review' })
+    const r = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { subject, ticket: row.id, report: firstRef(row, /^P-\d+$/), mode: 'review' }))
     if (r && r.outcome === 'needs-settle') {
       // settle in the same handle (sequential, still one nesting level): the audit, then the candidates' re-derivations
       const slug = subject.replace(/[^A-Za-z0-9._-]+/g, '-')
-      const st = await workflow({ scriptPath: NESTED[rt.target] }, { models: await modelsMap(), nested: true, root: ROOT, subject, ticket: row.id, report: firstRef(row, /^P-\d+$/), mode: 'settle-audit',
-        candidates: `${i.home}/.academy/settle-${slug}.json` })
-      return { outcome: st ? st.outcome : 'unfinished', detail: st ? (st.notes || []).join('; ') : 'lost', nested: st }
+      const st = await workflow({ scriptPath: NESTED[rt.target] }, await nestArgs(i, { subject, ticket: row.id, report: firstRef(row, /^P-\d+$/), mode: 'settle-audit',
+        home: i.home || r.home, candidates: `${i.home || r.home}/.academy/settle-${slug}.json` }))
+      return { outcome: st ? st.outcome : 'unfinished', detail: reviewDetail(st), nested: st }
     }
-    return { outcome: r ? r.outcome : 'unfinished', detail: r ? (r.notes || []).join('; ') : 'lost', nested: r }
+    return { outcome: r ? r.outcome : 'unfinished', detail: reviewDetail(r), nested: r }
   }
-  if (rt.how === 'skill') return { for_main: { why: `the skill ${rt.target} runs in the main session` + (row.decision_choice ? ` (the human chose: ${row.decision_choice})` : ''), ticket: row.id, instance: inst, skill: rt.target } }
+  if (rt.how === 'skill') return { for_main: { why: `the skill ${rt.target} runs in the main session` + (row.decision_choice ? ` (the human chose: ${row.decision_choice})` : ''), ticket: row.id, instance: inst, home: i.home, skill: rt.target } }
   if (rt.how === 'agent' && i.role === 'researcher' && rt.target === 'lead-researcher' && !row.return) return leadResearcher(row, i)
   if (rt.how === 'agent') {
     const type = `${i.role}:${rt.target}`

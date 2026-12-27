@@ -43,7 +43,9 @@ no other file (`explainer_write_guard` enforces it).
      just the id);
   2. **why it matters** (what `unblocks`, in plain words: "this is the only thing
      holding up T-0012" or "nothing else is waiting on it");
-  3. **the actual question** (`question` from the input, tidied to end in `?`).
+  3. **the actual question** (`question` from the input, tidied to end in `?`). One that
+     opens with `Blocked: ...` says why the ticket waits and what the human must do first:
+     keep that part whole, every file path verbatim.
 - `options`: one per entry in `options`, each `label` — `description` becomes the
   option's line. If a `recommendation` is given, that option's label gets
   `(Recommended)` appended and it is listed **first**; the source ids are still

@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-domain',
   description: 'One domain-pack change from a ticket: one librarian run (one change, a theorem entry pinned to a card or sent to unverified.md, a CHANGELOG line), the diff checked against the changelog line by script, a notation packet when other instances rely on what changed',
-  whenToUse: '/expert:domain and every notation ticket routed to the Expert (also nested from the inbox), from the library home. args: {ticket: "T-NNNN", pack?: "<pack name>", root?: "<academy repo>"}',
+  whenToUse: '/expert:domain and every notation ticket routed to the Expert (also nested from the inbox), from the library home. args: {ticket: "T-NNNN", pack?: "<pack name>", home?: "<the library home>", root?: "<academy repo>"}',
   phases: [
     { title: 'Start', detail: 'the ticket; one change only' },
     { title: 'Edit', detail: 'one librarian run' },
@@ -188,7 +188,7 @@ if ((s.diff_before || []).length) out.notes.push('the pack already had uncommitt
 
 // ---- Edit ---------------------------------------------------------------------------------
 phase('Edit')
-const e = await launch(`Edit the ${pack} domain pack for ${T}: ${s.changes[0]}. Read the current file with domain_get first. A theorem entry carries its real ` +
+const e = await launch(`Edit the ${pack} domain pack for ${T}: ${s.changes[0]}. ${A.home ? `Your library home is ${A.home}: a card goes there (\`py ${AR}/expert/scripts/cards.py\`, --home "${A.home}" after its subcommand). ` : ''}Read the current file with domain_get first. A theorem entry carries its real ` +
   'hypotheses and a pinpoint that has a card (write the card first if it has none; an entry you cannot pin goes to theorems/unverified.md). Change one thing, ' +
   `keep the file's structure, and append "- <date> ${T}: <one line naming the file(s) changed>" to CHANGELOG.md. If the pack already carries the change (an earlier run of ${T} made it), ` +
   'edit nothing and append no line: say already_present with where it is (#118: a second line for a row already there blocked the ticket). Say whether the change alters a symbol or a ' +

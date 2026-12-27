@@ -81,6 +81,14 @@ class RefereeTests(unittest.TestCase):
         self.assertIn("referee packet P-0500; 2 blocking", next(c for c in calls if c["label"] == "deliver")["prompt"])
         self.assertIn("rebuilt", " ".join(res["notes"]))
 
+    def test_the_library_home_given_is_named_and_never_reaches_the_cold_brief(self):
+        """#184: the earlier reports are looked for in the library of the Expert the ticket is for."""
+        _, _, calls, err = run("referee.js", {"pdf": [PDF], "referee": ["r"], "find packet": [{"packet": "", "blocking": 0, "copy": ""}]},
+                               {"instance": "author@t", "home": "/h/lib2"})
+        self.assertIsNone(err, err)
+        self.assertIn("Library: /h/lib2.", calls[0]["prompt"])
+        self.assertNotIn("/h/lib2", next(c for c in calls if c["label"] == "referee")["prompt"])
+
     def test_a_held_build_lock_stops_before_the_referee(self):
         res, labels, _, err = run("referee.js", {"pdf": [dict(PDF, ok=False, stop_reason="LaTeX Workshop is building")]},
                                   {"instance": "author@t"})
@@ -167,6 +175,12 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(res["anomalies"], [])
         self.assertIn("deliver: deliver: true", next(c for c in calls if c["label"] == "close")["prompt"])
         self.assertNotIn("packet", labels)
+        self.assertNotIn("--home", next(c for c in calls if c["label"] == "librarian")["prompt"])
+
+    def test_the_library_home_given_is_where_a_card_goes(self):      # #184
+        _, _, calls, err = run("domain.js", {"start": [START], "librarian": [None]}, {"ticket": "T-0800", "home": "/h/lib2"})
+        self.assertIsNone(err, err)
+        self.assertIn('--home "/h/lib2"', next(c for c in calls if c["label"] == "librarian")["prompt"])
 
     def test_clerk_stages_without_detail_lose_nothing(self):
         """#124 follow-up 2: START and MOVE ask for detail and do not require it."""
