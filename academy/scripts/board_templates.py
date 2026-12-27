@@ -2,7 +2,8 @@
 
     py board_templates.py ticket-form [--workspace FILE]           print the rendered ticket.yml
     py board_templates.py render --out DIR [--workspace FILE]      write DIR/.github/ (the issue
-                                                                   form and the board-sync workflow)
+                                                                   form, the board-sync workflow
+                                                                   and the scripts it runs)
     py board_templates.py check --out DIR [--workspace FILE]       exit 1 when DIR/.github differs
 
 The templates are ``academy/templates/github-board/.github/``. Everything is copied as is
@@ -10,7 +11,13 @@ except the issue form ``ISSUE_TEMPLATE/ticket.yml``, whose "To (instance)" dropd
 the placeholder ``"{{instances}}"``: it becomes the workspace's instance names and
 ``human``, in the order the Project's Instance field uses (``board_project.py``). A new
 instance reaches the form by rerunning ``render`` (``/academy:board-migrate`` does it at
-cutover), never by editing the options by hand. Offline: nothing is sent anywhere.
+cutover), never by editing the options by hand.
+
+The workflow runs from the repository's own checkout, which has no academy in it, so ``render``
+also copies what it runs, ``scripts/{board_sync,board_codec}.py`` and the package
+``lib/academy_common/``, to ``.github/academy/`` (#162: a hand-made copy went stale and flagged
+every ticket with a newer field). ``check`` names each file of the copy that differs from this
+academy's, and ``workspace_bootstrap.py`` warns of it. Offline: nothing is sent anywhere.
 """
 
 import argparse
@@ -59,6 +66,46 @@ def rendered_files(instances):
     return out
 
 
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def copied_files():
+    """``{path under .github/: text}`` of the code the board-sync workflow runs."""
+    out = {"academy/scripts/" + n: _read(os.path.join(HERE, n)) for n in ("board_codec.py", "board_sync.py")}
+    lib = os.path.join(os.path.dirname(HERE), "lib", "academy_common")
+    for n in sorted(os.listdir(lib)):
+        if n.endswith(".py"):
+            out["academy/lib/academy_common/" + n] = _read(os.path.join(lib, n))
+    return out
+
+
+def _leftovers(out, files):
+    """The ``.py`` files of ``out``'s copy of the library that the academy's has not: those of
+    the package, and the one-file library it replaced."""
+    lib = os.path.join(out, ".github", "academy", "lib")
+    have = ["academy/lib/academy_common.py"] if os.path.isfile(os.path.join(lib, "academy_common.py")) else []
+    pkg = os.path.join(lib, "academy_common")
+    if os.path.isdir(pkg):
+        have += ["academy/lib/academy_common/" + n for n in sorted(os.listdir(pkg)) if n.endswith(".py")]
+    return [r for r in have if r not in files]
+
+
+def _differs(out, rel, text):
+    try:
+        return _read(os.path.join(out, ".github", *rel.split("/"))) != text
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
+def copy_drift(out):
+    """The files (under ``.github/``) of the board-sync code in the repository ``out`` that are
+    not this academy's."""
+    files = copied_files()
+    return [r for r, t in files.items() if _differs(out, r, t)] + _leftovers(out, files)
+
+
 def _instances(workspace_path=None):
     ws = ac.load_workspace(workspace_path)
     return list(ws["instances"])
@@ -81,8 +128,14 @@ def main(argv=None):
     if not a.out:
         sys.stderr.write("board_templates: %s needs --out DIR\n" % a.command)
         return 2
-    files = rendered_files(instances)
-    drift = []
+    files = dict(rendered_files(instances), **copied_files())
+    drift = _leftovers(a.out, files)
+    for rel in drift:
+        if a.command == "render":
+            os.remove(os.path.join(a.out, ".github", *rel.split("/")))
+            print("removed .github/%s" % rel)
+        else:
+            print("differs: .github/%s (not in this academy)" % rel)
     for rel, text in sorted(files.items()):
         path = os.path.join(a.out, ".github", *rel.split("/"))
         if a.command == "render":
@@ -91,16 +144,11 @@ def main(argv=None):
                 fh.write(text)
             print("wrote .github/%s" % rel)
         else:
-            try:
-                with open(path, encoding="utf-8") as fh:
-                    same = fh.read() == text
-            except OSError:
-                same = False
-            if not same:
+            if _differs(a.out, rel, text):
                 drift.append(rel)
                 print("differs: .github/%s" % rel)
     if a.command == "check":
-        print("%d of %d template files differ" % (len(drift), len(files)))
+        print("%d file(s) differ" % len(drift))
         return 1 if drift else 0
     return 0
 

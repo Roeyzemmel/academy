@@ -57,10 +57,10 @@ still current for the board's files. Fix or report drift, never "fix" by editing
 **cutover** (the human confirms first). Render the repository files into the repository
 that will hold the issues (`board.repo`, normally the workspace repository) with
 `py $S/board_templates.py render --out <that checkout>` (the issue form's instance dropdown
-comes from workspace.json, instances + `human`; `check --out` reports drift later, e.g. after
-a new instance), copy `scripts/{board_sync,board_codec}.py` + the package `lib/academy_common/` (in place of an older `lib/academy_common.py`) into
-that repository's `.github/academy/{scripts,lib}/` (from a checkout that has the
-footer-tolerant codec), and set the repository variable `ACADEMY_HUMAN_LOGINS` to the
+comes from workspace.json, instances + `human`; it also copies the code the board-sync
+workflow runs into `.github/academy/`, replacing an older copy; `check --out` reports drift
+later, e.g. after a new instance or an academy update, and bootstrap warns of a stale copy:
+run `render` again and commit `.github/`), and set the repository variable `ACADEMY_HUMAN_LOGINS` to the
 human's login (`human.login`); set the board in `workspace.json` to `{"path", "backend":
 "github", "repo", "transport": "board_gh:transport", "assignee": <the human's login>}` (`docs/github-board.md`,
 `docs/migration-campaign-mode.md` section 6); leave the file tickets in place with a
