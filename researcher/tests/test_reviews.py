@@ -356,6 +356,63 @@ class PairDecisionTests(Workspace):
         self.assertEqual(d["state"], "unresolved")
         self.assertTrue(any("commits" in r for r in d["reasons"]))
 
+    def pair(self, ca, cb, date="2026-09-28"):
+        self.land(run="A", commit=ca, date=date)
+        self.land(run="B", commit=cb, date=date)
+        return self.decide()
+
+    def test_a_remark_after_the_commit_is_no_other_commit(self):
+        """#192, canonical-covering-defn-test: the same hash, a remark after one of them,
+        read as two commits."""
+        remark = "(from the result's provenance; unchecked against the working copy, no job record)"
+        for i, (ca, cb) in enumerate((("d4b7f1a", "d4b7f1a " + remark),
+                                      ("D4B7F1A " + remark, "`d4b7f1a`"),
+                                      ("d4b7f1a; " + remark, "d4b7f1a90c2e"),
+                                      ("d4b7f1a", "d4b7f1a (script unchanged since d4b7f1a90c)"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual((d["state"], d["proposed_status"], d["grounds_problems"]),
+                                 ("cleared", "supported", []), d["reasons"])
+                g = d["grounds"]
+                want = "d4b7f1a90c2e" if "d4b7f1a90c2e" in cb else "d4b7f1a"
+                self.assertEqual([v["commit"] for v in g["verdicts"]] + [g["commit"]], [want] * 3)
+                # the remark is never lost: with the outcome, and on the grounds
+                self.assertEqual(len(d["commit_remarks"]), 1)
+                words = "unchanged" if "unchanged" in cb else "unchecked"
+                self.assertIn(words, d["commit_remarks"][0])
+                self.assertIn(words, g["note"])
+
+    def test_a_remark_naming_another_commit_holds_the_pair(self):
+        """open22: which commit the script was read at is then a question for a reader."""
+        for i, (ca, cb) in enumerate((
+                ("270083a (dirty; script untracked, read as committed at 99fc6f1)", "99fc6f1"),
+                ("a14a6b9 (result stamps 220ed41, dirty)", "a14a6b9"),
+                ("a14a6b9", "a14a6b9 (read at HEAD b3fce8a, not diffed)"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual((d["state"], d["proposed_status"], d["grounds"]),
+                                 ("unresolved", None, None))
+                self.assertTrue(any("commit" in r for r in d["reasons"]), d["reasons"])
+
+    def test_a_short_hash_stands_for_the_longer_one_it_begins(self):
+        self.assertEqual(self.pair("abc1234", "abc1234def0")["state"], "cleared")
+        self.assertEqual(self.pair("abc1234", "abc1235def0", date="2026-10-01")["state"],
+                         "unresolved")
+
+    def test_a_run_naming_no_commit_gives_no_status(self):
+        for i, (ca, cb) in enumerate((("abc1234", "none"), ("none", "abc1234"),
+                                      ("none", "none"), ("abc1234", "the working copy"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertTrue(any("commit hash" in p for p in d["grounds_problems"]), d)
+                self.assertTrue(d["next"].startswith("report"), d["next"])
+
+    def test_the_text_output_shows_the_remarks(self):
+        self.pair("d4b7f1a", "d4b7f1a (unchecked: no shell)")
+        rc, out, _ = self.run_script("reviews.py", "decide", "lab:ew-check")
+        self.assertEqual(rc, 0)
+        self.assertIn("run B's commit d4b7f1a: unchecked: no shell", out)
+
     def test_b_negative_and_new_round(self):
         self.land(run="A")
         self.land(run="B", verdict="BROKEN")

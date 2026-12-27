@@ -149,6 +149,21 @@ class GateTests(unittest.TestCase):
         self.assertIn("supported", keeper["prompt"])
         self.assertTrue(res["ticket_closed"])
 
+    def test_a_commit_remark_is_reported_with_the_outcome(self):
+        """#192: a remark on the commit no longer splits the pair, and is not dropped."""
+        remark = "run B's commit d4b7f1a: unchecked, \"no shell\""
+        res, calls = self.run_wf({
+            "prepare": [prep()], "run A": ["a"], "run B": ["b"],
+            "decide": [dec("need-B", ["SOUND"]),
+                       dict(dec("cleared", ["SOUND", "SOUND"], GROUNDS, status="supported"),
+                            commit_remarks=[remark])],
+            "claim-keeper status": ["set"], "close": [OK]})
+        self.assertTrue(any(remark in n for n in res["notes"]), res["notes"])
+        by = {c["label"]: c for c in calls}
+        self.assertIn("unchecked, 'no shell'", by["close"]["prompt"])
+        self.assertIn("unchecked", by["claim-keeper status"]["prompt"])
+        self.assertIn("commit_remarks", by["decide"]["schema"]["properties"])
+
     def test_the_script_brief_is_reviews_brief_byte_for_byte(self):
         _res, calls = self.run_wf({"prepare": [prep(report="", result="")], "run A": ["a"],
                                    "decide": [dec("not-cleared", ["GAP"])],

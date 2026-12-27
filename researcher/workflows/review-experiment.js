@@ -157,6 +157,7 @@ const DECIDE = {
       run: { type: 'string' }, path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, ticket: { type: 'string' }, move_to: { type: 'string' } },
       required: ['run', 'path', 'ticket', 'move_to'] } },
     uncounted: { type: 'array', items: { type: 'string' }, description: 'the uncounted list decide --json printed, verbatim' },
+    commit_remarks: { type: 'array', items: { type: 'string' }, description: 'the commit_remarks list decide --json printed, verbatim' },
     unparsed: { type: 'array', items: { type: 'string' }, description: 'files under the audits folder\'s _unparsed/ landed today whose subject is this subject (a report the hook could not parse), each with its problems; else empty' },
   },
   required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction', 'home', 'landed', 'kept', 'elsewhere'],
@@ -533,6 +534,9 @@ out.state = d ? d.state : 'unknown'
 out.decide = d
 const uncounted = (d && d.uncounted) || []
 if (uncounted.length) notes.push(`landed runs of this round the table does not count: ${uncounted.join('; ')}`)
+// #192: what a run said of the commit it checked, beside the hash: reported, never compared
+const remarks = (d && d.commit_remarks) || []
+if (remarks.length) notes.push(`the runs' remarks on the commit (read them before relying on the result): ${remarks.join('; ')}`)
 log(`audit ${out.state}`)
 
 // ---- Record --------------------------------------------------------------------
@@ -543,6 +547,7 @@ if (d && !['need-A', 'need-B'].includes(d.state) && !LATER) {
     out.keeper = await launch(
       `Set the status of ${A.subject} to ${d.proposed_status} with claims_set_status, grounds exactly as given ` +
       `(from reviews.py decide; the server re-checks them):\n${JSON.stringify(d.grounds)}\n` +
+      (remarks.length ? `The runs' remarks on the commit, to report with the status: ${JSON.stringify(remarks)}.\n` : '') +
       `Ticket: ${A.ticket || 'none'}. Report what was set, or the refusal verbatim.` + actAs(),
       { label: 'claim-keeper status', phase: 'Record', agentType: KEEPER })
   } else if (out.runs.some(r => r.landed) || (d.verdicts || []).length) {
@@ -643,7 +648,7 @@ const waiting = !decided || out.to_file.length ||
   MODE === 'settle-audit' || MODE === 'settle-review' || !!out.reproduction_ticket   // tickets are out
 if (A.ticket && !waiting) {
   const v = (d && d.verdicts || []).join(', ') || 'none'
-  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${uncounted.length ? '; landed, not counted: ' + uncounted.join(', ') : ''}${fallbackLine()}".`], DONE, 'Record')
+  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${uncounted.length ? '; landed, not counted: ' + uncounted.join(', ') : ''}${remarks.length ? '; ' + remarks.join('; ').replace(/"/g, "'") : ''}${fallbackLine()}".`], DONE, 'Record')
   out.ticket_closed = !!(res && res.ok)
 }
 out.outcome = out.state

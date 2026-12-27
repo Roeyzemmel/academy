@@ -30,6 +30,12 @@ The decision table (run B only after a positive run A; neither run sees the othe
     SOUND with SOUND MODULO                    unresolved        (disagreement is not averaged)
     different commits, or different outcomes   unresolved
 
+The commit is the hash a run's ``Commit:`` line opens with (#192): a short hash stands for a
+longer one it begins, and what follows it is a remark, never another commit. The remarks are
+reported with the outcome (``commit_remarks``) and kept in the grounds' note. A remark that
+names a different hash leaves the pair unresolved: which commit the script was read at is then
+a question for a reader. A run that names no hash gives a grounds problem, never a status.
+
 ``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
 run of the subject in any Researcher home (``landed``) and of the reports kept unparsed
 (``kept``), the landed runs outside this home (``elsewhere``: path, ticket, and ``move_to``,
@@ -48,6 +54,7 @@ Exit codes: 0 success, 1 nothing found (list / decide with no runs is still 0), 
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -204,12 +211,64 @@ def _ref(path):
     return "%s:%s" % (os.path.basename(home.rstrip("/")), rel) if rel else path
 
 
+#: a commit hash opening a run's ``Commit:`` line, and one named inside its remark (at least
+#: git's seven digits, one of them a decimal digit: no English word)
+RE_COMMIT = re.compile(r"^[\s`'\"(\[]*([0-9a-f]{6,40})(?![0-9A-Za-z])", re.I)
+RE_NAMED_COMMIT = re.compile(r"(?<![0-9A-Za-z])(?=[a-f]*[0-9])[0-9a-f]{7,40}(?![0-9A-Za-z])", re.I)
+
+
+def commit_of(run):
+    """``(hash, remark)`` of a run's ``commit``: the hash it opens with, lower case ('' when
+    it opens with none), and the rest."""
+    text = str(run.get("commit") or "").strip()
+    m = RE_COMMIT.match(text)
+    if not m:
+        return "", "" if text.lower() in ("", "none") else text
+    rest = text[m.end():].strip(" \t`'\".,;:")
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1]
+    return m.group(1).lower(), rest.strip()
+
+
+def _same_commit(x, y):
+    """Whether two hashes name one commit: one begins the other."""
+    return x.startswith(y) or y.startswith(x)
+
+
+def compare_commits(a, b):
+    """``(commit, reasons, problems, remarks)`` of a pair: the one commit both runs reviewed
+    (the longer spelling; '' when they do not agree on one), why they do not, the runs
+    naming none, and every run's remark."""
+    reasons, problems, remarks, hashes = [], [], [], []
+    for x in (a, b):
+        h, remark = commit_of(x)
+        hashes.append(h)
+        name = "run %s" % (x.get("run") or "?")
+        if remark:
+            remarks.append("%s's commit %s: %s" % (name, h or "(none)", remark))
+        if not h:
+            problems.append("no commit hash in %s's review record%s"
+                            % (name, " (%s)" % remark if remark else ""))
+            continue
+        other = [o.lower() for o in RE_NAMED_COMMIT.findall(remark)
+                 if not _same_commit(o.lower(), h)]
+        if other:
+            reasons.append("%s names a second commit beside %s (%s): read which one the script "
+                           "was reviewed at" % (name, h, ", ".join(other)))
+    ha, hb = hashes
+    if ha and hb and not _same_commit(ha, hb):
+        reasons.insert(0, "the runs reviewed different commits (%s, %s)" % (ha, hb))
+    agreed = "" if reasons or problems else max(hashes, key=len)
+    return agreed, reasons, problems, remarks
+
+
 def decide(runs):
     """Apply the decision table to the landed runs of one subject."""
     a, b = current_pair(runs)
     out = {"state": None, "next": "", "a": a and a["path"], "b": b and b["path"],
            "verdicts": [x and _v(x) for x in (a, b) if x], "proposed_status": None,
-           "assumptions": [], "grounds": None, "grounds_problems": [], "reasons": []}
+           "assumptions": [], "grounds": None, "grounds_problems": [], "reasons": [],
+           "commit_remarks": []}
     if a is None:
         out.update(state="need-A", next="launch experiment-reviewer run A")
         return out
@@ -232,9 +291,9 @@ def decide(runs):
     reasons = []
     if va != vb:
         reasons.append("the runs disagree: A %s, B %s" % (va, vb))
-    ca, cb = str(a.get("commit") or ""), str(b.get("commit") or "")
-    if ca and cb and ca != cb:
-        reasons.append("the runs reviewed different commits (%s, %s)" % (ca, cb))
+    commit, differ, gp, remarks = compare_commits(a, b)
+    out["commit_remarks"] = remarks
+    reasons.extend(differ)
     oa, ob = a.get("outcome"), b.get("outcome")
     if oa != ob:
         reasons.append("the runs read the outcome differently (%s, %s)" % (oa, ob))
@@ -247,9 +306,6 @@ def decide(runs):
     if modulo:
         out["assumptions"] = [x.get("assumption") for x in (a, b) if x.get("assumption")]
     out["proposed_status"] = {"supports": "supported", "refutes": "refuted"}.get(oa)
-    gp = []
-    if not ca:
-        gp.append("no commit hash in the review record")
     if not (a.get("validation") == "passed" and b.get("validation") == "passed"):
         gp.append("the validation case is not recorded as passed by both runs")
     if out["proposed_status"] is None:
@@ -261,13 +317,13 @@ def decide(runs):
         # what they graded is an experiment, the Scientist experimenter's work
         "producer_role": "experimenter",
         "verdicts": [{"verdict": _v(x), "run_id": str(x.get("run_id") or x["path"]),
-                      "commit": str(x.get("commit") or ""),
+                      "commit": commit or commit_of(x)[0],
                       "grader_role": "experiment-reviewer", "ref": _ref(x["path"])}
                      for x in (a, b)],
-        "commit": ca,
+        "commit": commit,
         "validation_passed": not any("validation" in p for p in gp),
         "outcome": oa,
-        "note": "experiment review pair: %s; %s" % (a["path"], b["path"]),
+        "note": "; ".join(["experiment review pair: %s; %s" % (a["path"], b["path"])] + remarks),
     }
     if modulo:
         out["grounds"]["modulo"] = out["assumptions"]
@@ -394,6 +450,8 @@ def main(argv=None):
         else:
             print("%s: %s -- next: %s" % (args.subject, d["state"], d["next"]))
             for r in d["reasons"] + d["grounds_problems"]:
+                print("  - %s" % r)
+            for r in d["commit_remarks"]:
                 print("  - %s" % r)
             for r in d["uncounted"]:
                 print("  - landed, not counted: %s" % r)
