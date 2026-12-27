@@ -45,7 +45,8 @@ name the scripts' paths. Between the legs this session asks with `AskUserQuestio
 3. **`queue`** (`{mode: "queue", stem}`): refused for an uncommitted script; otherwise the
    run is filed on `policy.run` (label = the lab claim). Then hand over to
    `/scientist:queue`.
-4. **`report`** (`{mode: "report", stem, job, env}`, once the result is back): `Result:`
+4. **`report`** (`{mode: "report", stem, job, env}`, once the result is back; a run made in
+   this session, not on the queue, takes `job: "local"` or its `env`, #173): `Result:`
    ("no counterexample below bound B over class C", never "true"), the draft
    `reports/<stem>.md` (`## Conclusion`, `## Validation`), `report.py check` with one fix
    round (the fix is in the header or the draft, never a hand-written packet), then

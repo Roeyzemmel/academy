@@ -169,6 +169,24 @@ class ReportTest(unittest.TestCase):
         with open(EXPECTED, encoding="utf-8") as fh:
             self.assertEqual(body.lstrip("\n"), fh.read())
 
+    def test_a_run_outside_the_queue_names_no_policy_profile(self):
+        """#173: ``--job local`` is no queue job, and the policy's run profile is not where the
+        run was; a profile is named as the run's only when --env or a queue job says so."""
+        for job in ("local", "none", "Local"):
+            _m, body = report.render(self.gather(job=job))
+            self.assertFalse("`remote-a`" in body)
+            self.assertNotIn("Queue job", body)
+            self.assertIn("the run in this session (no queue job) at commit `a929eca`", body)
+            self.assertIn("- Profile: this session (no queue job)\n", body)
+        _m, body = report.render(self.gather(job="local", env="laptop-wsl"))
+        self.assertIn("the run on profile `laptop-wsl` at", body)
+        self.assertNotIn("Queue job", body)
+        _m, body = report.render(self.gather(job="20260923-1"))
+        self.assertIn("- Queue job `20260923-1` on profile `remote-a`.", body)
+        self.assertIn("the run on profile `remote-a` at commit", body)
+        _m, body = report.render(self.gather())
+        self.assertIn("on profile `remote-a` (the policy's; neither --env nor --job was given)", body)
+
     def test_renders_measure_report(self):
         meta, body = report.render(self.gather(TORUS))
         self.assertEqual(meta["status_proposed"], "supported")

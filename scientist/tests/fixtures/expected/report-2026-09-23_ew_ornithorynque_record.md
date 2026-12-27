@@ -13,7 +13,7 @@ Proposed status: lab:q2-ew-ornithorynque -> supported, pending two experiment re
 ## Established vs assumed
 
 - **Established:** (computation, not yet reviewed; proposed supported for lab:q2-ew-ornithorynque) supports -- (Q2) holds with K_min = 2 on the three labelled records (EW, M_4(1,1,1,1), Ornithorynque), each decided by two routes (pure Python and GAP) that agree.
-- **Assumed:** the run on profile `remote-a` at commit `a929eca` executed the script as written, and the validation case certifies the pipeline on this class.
+- **Assumed:** the run on profile `remote-a` (the policy's; neither --env nor --job was given) at commit `a929eca` executed the script as written, and the validation case certifies the pipeline on this class.
 - **Not established:** (Q2) at any other point of either Teichmüller curve, for any other origami, with fewer marked points, or anything about (Q1) or illumination.
 
 ## Evidence
