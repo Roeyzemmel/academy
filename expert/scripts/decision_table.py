@@ -315,7 +315,7 @@ def _split_list(v):
         items = _split_top(s)
     out = []
     for it in items:
-        it = str(it).strip().strip("`'\"")
+        it = ac.unquoted(it)
         if it and it.lower() not in NONE_WORDS:
             out.append(it)
     return out
@@ -672,7 +672,7 @@ def definition_head(item):
     ``#`` pinpoint removed. ``s1:GEO-9 (clause 2)`` -> ``s1:GEO-9``,
     ``paper:defn:c#labelled-points`` -> ``paper:defn:c``; ``""`` for a ``bib:`` card or
     free text."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     s = RE_NOTATION_MARK.sub("", s)
     if not s or s.startswith("bib:"):
         return ""
@@ -945,7 +945,7 @@ def dependency_ok(item, exists=None):
     free text after it). A statement in words, a bare unqualified id, a pointer phrase or
     anything carrying an open ``[CHECK ...]`` is not a dependency: a lemma that remains to
     be proved is a GAP (#121: the 93e5325 report)."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if has_open_check(s):
         return False
     head, hash_, pin = s.partition("#")
@@ -997,7 +997,7 @@ def canon_input(item, subject="", canon=None):
     its record id (``canon``, default ``registry_canonical``: exact ids and registered
     aliases only). Pointer text (``lem:y (first clause)``) is kept as written: it may
     restrict the input."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if not s:
         return s
     head, hash_, pin = s.partition("#")
@@ -1198,7 +1198,7 @@ def _result_head(item, subject="", canon=None):
     normalised, #103, before anything is looked up); ``bib:LMW16#§2.3 Example`` is whole
     (a pinpoint of words); free text gives ``("", False)``. The open-check mark is not
     looked at here (``has_open_check``)."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if dependency_ok(s):
         return s, False
     tok = re.split(r"\s|\(|\[", s, maxsplit=1)[0]
@@ -1897,7 +1897,7 @@ def _word(entry):
 def _input_key(x):
     """An input compared by what it names: a registry id without its item fragment, a
     card by its key (``bib:KEY``), whitespace and quotes dropped."""
-    s = " ".join(str(x or "").split()).strip("`'\"")
+    s = ac.unquoted(x)
     head = s.split("#", 1)[0]
     return head.split(" ", 1)[0] if head.startswith("bib:") else head
 

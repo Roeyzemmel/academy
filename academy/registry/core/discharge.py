@@ -83,15 +83,18 @@ def card_state(item, repo):
     d = cards / key
     if not d.is_dir():
         return False, "the library has no card of %s" % key
-    found = []
+    found, doubt = [], []
     for p in sorted(d.glob("*.md")):
         if p.name.startswith("_"):
             continue
         meta = _card_meta(p)
-        if ac.card_at(pin, p.stem, meta.get("pinpoint")):
+        why = ac.card_doubt(pin, p.stem, meta.get("pinpoint"))
+        if why is None:
             found.append((p, str(meta.get("verdict") or "").strip().lower()))
+        elif why:
+            doubt.append("; %s is not taken: %s" % (p.name, why))
     if not found:
-        return False, "no card of %s at %s" % (key, pin)
+        return False, "no card of %s at %s%s" % (key, pin, "".join(doubt))
     for p, v in found:
         if v == CARD_MATCH:
             return True, "card %s/%s, %s" % (key, p.name, CARD_MATCH)
@@ -130,7 +133,7 @@ def _item_unverified(rec, key, repo):
 
 def resolve_input(item, own_ns, repo):
     """One modulo input: ``{"input", "id", "status", "established", "why"}``."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     out = {"input": str(item), "id": None, "status": None, "established": False, "why": ""}
     if not s:
         out["why"] = "an empty item"
@@ -208,7 +211,7 @@ def _name(i):
 def input_key(item, own_ns, repo):
     """What two spellings of one modulo input share: the id it resolves to, a ``bib:``
     key with its pinpoint in one spelling (``ac.pin_key``), else its text."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if s.startswith("bib:"):
         key, _, pin = s[len("bib:"):].partition("#")
         return "bib", key.strip(), ac.pin_key(pin)

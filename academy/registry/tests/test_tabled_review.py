@@ -108,7 +108,6 @@ class Cards(unittest.TestCase):
     def test_a_long_card_pinpoint_of_the_same_result_still_matches(self):
         self.assertTrue(ac.card_at("Theorem 1.2", "theorem-1-2", "Theorem 1.2 (Masur): a bound"))
 
-    @unittest.expectedFailure       # finding: the card of Theorem 1.2 establishes item 1(2)
     def test_an_item_of_theorem_1_is_not_theorem_1_2(self):
         self.assertFalse(ac.card_at("Theorem 1(2)", "theorem-1-2",
                                     "Theorem 1.2 (Masur): a bound"))

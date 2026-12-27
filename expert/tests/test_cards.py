@@ -377,7 +377,7 @@ class DuplicateTests(unittest.TestCase):
         r = cards.duplicates(self.home, "ABC21", "Lemma 2.1", bib=self.bib)
         self.assertEqual((r["cards"], r["problems"]), (1, []))
         self.sb.write("papers/cards/ABC21/uniform-bound.md",
-                      fixtures.card_text().replace("Lemma 2.1", "lemma 2-1"))
+                      fixtures.card_text().replace("Lemma 2.1", "LEMMA  2.1."))
         r = cards.duplicates(self.home, "ABC21", "Lemma 2.1", bib=self.bib)
         self.assertEqual(r["cards"], 2)
 

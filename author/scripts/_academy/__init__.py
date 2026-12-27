@@ -35,7 +35,7 @@ Contents
 --------
 Review records
     verdict_entries / item_word / items_line   the ``items:`` line, one strict reader (#195)
-    pin_key / card_at               a pinpoint's spellings, and the card it names (#196)
+    unquoted / pin_key / card_at / card_doubt  a pinpoint's spellings, and the card it names (#196)
 Homes and config
     find_home(path)                 the directory holding ``.claude/academy.json``
     load_config(home)               that file, validated, with defaults and ``_home``

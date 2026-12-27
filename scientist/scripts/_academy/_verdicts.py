@@ -14,6 +14,8 @@ may stand in one flow list ``[a, b]``, and a bracket protects the ``,`` and ``;`
 
 import re
 
+from ._pins import unquoted
+
 PROOF_WORDS = ("CONFIRMED", "PLAUSIBLE", "GAP", "DISPROVED")     # strongest first
 NO_ENTRIES = ("", "none", "-", "n/a", "[]", "null")
 _ENTRY_OPEN, _ENTRY_CLOSE = "([{", ")]}"
@@ -75,7 +77,7 @@ def _entry_inputs(rest):
         s = s[1:-1]             # a flow list [a, b], not a pinpoint "x [Thm 11]"
     out = []
     for x in split_outside_brackets(s, ",;"):
-        x = x.strip("`'\"").strip()
+        x = unquoted(x)
         if x and x.lower() not in NO_ENTRIES and x not in out:
             out.append(x)
     return out, why

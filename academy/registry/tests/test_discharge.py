@@ -247,8 +247,14 @@ class Discharge(unittest.TestCase):
             with self.subTest(pin=pin):
                 self.assertEqual(discharge.card_state("bib:AW21#" + pin, self.lab)[0], ok)
         key = lambda p: discharge.input_key("bib:AW21#" + p, "lab", self.lab)  # noqa: E731
-        self.assertEqual(key("Theorem 1.12"), key("theorem-1-12"))
-        self.assertNotEqual(key("Theorem 1.12"), key("Theorem 11.2"))
+        self.assertEqual(key("Theorem 1.12"), key("theorem1.12"))
+        for other in ("Theorem 11.2", "Theorem 1(12)", "Theorem 1-12", "Theorem 1.12'"):
+            self.assertNotEqual(key("Theorem 1.12"), key(other))
+        # the file name of a card says neither 1.12 nor 1(12): the field does, and a refusal
+        # says what the card is of
+        ok, why = discharge.card_state("bib:AW21#Theorem 2.1.3", self.lab)
+        self.assertIn("theorem-2-1-3.md is not taken: its file name is alike, and its pinpoint "
+                      "field says Theorem 2.1(3)", why)
 
     def test_a_notation_only_definition_counts(self):
         self.claim("usesdef", "proved-modulo", ["lab:defn-n"])

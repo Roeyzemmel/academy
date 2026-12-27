@@ -157,7 +157,7 @@ def modulo_list(value, subject="", author_ns=False):
     ns = str(subject or "").partition(":")[0]
     out = []
     for it in _split_top(s):
-        it = " ".join(it.split()).strip("`'\"")
+        it = ac.unquoted(it)
         if not it or it.lower() in NONE_WORDS:
             continue
         head = it.partition("#")[0]

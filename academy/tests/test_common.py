@@ -1468,6 +1468,52 @@ class TicketEdgeTests(unittest.TestCase):
         self.assertFalse(ac.relay_return_ready(dict(research, to="researcher@s1"), st))
 
 
+class Pinpoints(unittest.TestCase):
+    """#196: which spellings are one pinpoint, and which card is at it."""
+
+    def test_different_results_have_different_keys(self):
+        for a, b in (("Theorem 1.12", "Theorem 11.2"), ("Theorem 1(2)", "Theorem 1.2"),
+                     ("Lemmas 14-16", "Lemmas 14.16"), ("Lemmas 14\u201316", "Lemmas 14.16"),
+                     ("Lemma 2.3'", "Lemma 2.3"), ("Lemma 2.3\u2032", "Lemma 2.3"),
+                     ("Prop. 1.3", "Prop. 13"), ("Theorem 1, 2", "Theorem 1.2")):
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(ac.pin_key(a), ac.pin_key(b))
+        for a, b in (("Theorem 1.12", "theorem1.12"), ("Theorem 1.12", "theorem-1-12"), ("Lemmas 14-16", "lemmas 14 \u2013 16"),
+                     ("Lemma 2.3'", "Lemma 2.3\u2019"), ("Thm. 1.2(a)", "Thm 1.2 (a).")):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(ac.pin_key(a), ac.pin_key(b))
+
+    def test_the_field_decides_where_the_file_name_cannot(self):
+        for stem, field, yes, no in (
+                ("theorem-1-2", "Theorem 1.2 (Masur): a bound", "Theorem 1.2", "Theorem 1(2)"),
+                ("theorem-1-2", "Theorem 1(2), the bound", "Theorem 1(2)", "Theorem 1.2"),
+                ("lemmas-14-16", "Lemmas 14-16 and Cor. 17", "Lemmas 14-16", "Lemmas 14.16"),
+                ("lemma-2-3", "Lemma 2.3' (primed)", "Lemma 2.3'", "Lemma 2.3"),
+                ("lemma-2-3", "Lemma 2.3 (plain)", "Lemma 2.3", "Lemma 2.3'"),
+                ("lemma-6-2", "Lemma 6", "Lemma 6", "Lemma 6.2")):
+            with self.subTest(stem=stem, field=field):
+                self.assertTrue(ac.card_at(yes, stem, field))
+                self.assertFalse(ac.card_at(no, stem, field))
+                self.assertIn("pinpoint field says", ac.card_doubt(no, stem, field))
+
+    def test_a_prime_is_no_quote(self):
+        for raw, want in (("bib:K#Lemma 2.3'", "bib:K#Lemma 2.3'"), ("'bib:K#Lemma 2.3'", "bib:K#Lemma 2.3"),
+                          ("'bib:K#Lemma 2.3''", "bib:K#Lemma 2.3'"), ("`lem:x`", "lem:x"),
+                          ('"lem:x"', "lem:x"), ("'lem:x'", "lem:x"), ("lem:x'", "lem:x"), ("", ""), ("'", "")):
+            self.assertEqual(ac.unquoted(raw), want)
+
+    def test_neither_tells(self):
+        for pin in ("Theorem 1.2", "Theorem 1(2)", "Theorem 1-2"):
+            for field in ("", "the main theorem"):
+                self.assertFalse(ac.card_at(pin, "theorem-1-2", field))
+                self.assertIn("names no number", ac.card_doubt(pin, "theorem-1-2", field))
+        self.assertTrue(ac.card_at("Lemma 6", "lemma-6"))       # nothing to confuse it with
+        self.assertTrue(ac.card_at("theorem-1-2", "theorem-1-2"))       # the file name itself
+        self.assertTrue(ac.card_at("prop1-39-coverings-p71", "prop-1-39-coverings-p-71",
+                                   "Prop. 1.39 (coverings), p. 71"))
+        self.assertEqual(ac.card_doubt("Lemma 7", "lemma-6", "Lemma 6"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
 
