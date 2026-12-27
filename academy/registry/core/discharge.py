@@ -276,6 +276,39 @@ def successor(item, own_ns, repo, limit=16):
     return None
 
 
+def _refuted(rec):
+    """Whether ``rec`` is refuted, or was when it was superseded or dropped (its newest history
+    row that names a status and not a lifecycle)."""
+    words = [str(rec.status), str(rec.fields.get("status") or "")]
+    words += [w for w in (schema.history_cells(str(h))[1] for h in rec.fields.get("history") or ())
+              if w and w not in _grounds.LIFECYCLE_TARGETS][:1]
+    return any(w.lower().startswith("refuted") for w in words)
+
+
+def same_statement(item, new, own_ns, repo):
+    """Whether the record ``new`` says what the replaced input ``item`` says, so that a run that
+    relied on the one relied on the other: both statements are on record and have one hash, and
+    ``item`` was not refuted. A correction or an improvement is another statement.
+
+    In the paper the old label often stands on the successor's own environment, whose text is
+    the successor's and says nothing of the old statement: then the hash is the one of the old
+    record's last positive review pass, and without a pass the answer is no."""
+    head = _head(ac.unquoted(item))[0]
+    old = federation.resolve(head if ":" in head else "%s:%s" % (own_ns, head), repo)[1]
+    rec = federation.resolve(new, repo)[1]
+    if old is None or rec is None or _refuted(old):
+        return False
+    was, now = (federation.store_from(r.ns, repo) for r in (old, rec))
+    if "\\label{%s}" % rec.id in str(was.statement_text(old.id) or ""):
+        from . import stale
+        root = stale.reviews_root(repo)
+        last = next((v for v in map(stale.positive, reversed(stale.passes(root, old.qid))) if v),
+                    None) if root is not None else None
+        return bool(last and set(last["hashes"]) & set(now.statement_hash_forms(rec.id)))
+    h = was.statement_hash(old.id)
+    return bool(h) and h == now.statement_hash(rec.id)
+
+
 def _live(rec):
     return str(rec.fields.get("lifecycle") or "active") not in _grounds.LIFECYCLE_TARGETS and \
         rec.status not in _grounds.LIFECYCLE_TARGETS

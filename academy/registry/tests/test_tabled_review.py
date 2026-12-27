@@ -137,6 +137,57 @@ class Rulings(RulingFixture):
         g.pop("ruling")
         self.refused(g, "disagreement", "lab:in-b", "grounds.ruling")
 
+    def note(self, tid, text, date=None, **kw):
+        import board as bd
+        bd.append_to_ticket(self.board, tid, text, date=date, **kw)
+
+    def test_a_note_after_the_answer_asks_for_a_clear_one(self):
+        r = self.pass_of(["lab:in-b", "lab:in-c"], ["lab:in-b"], blocking="step 3")
+        g = self.answer(r, "a")
+        rulings.recorded(self.tid, self.ws, self.board)              # its own bookkeeping is no note
+        self.note(self.tid, "seen", as_instance="expert@t", agent="clerk")
+        rulings.recorded(self.tid, self.ws, self.board)              # nor is another's line
+        self.note(self.tid, "Wait, I am not sure about in-c.")
+        self.refused(g, "the human wrote after the answer", "not sure about in-c", "clear answer")
+        self.answer(r, "a")                                          # repeated: clear again
+        self.assertEqual(rulings.recorded(self.tid, self.ws, self.board)["which"], "union")
+        self.note(self.tid, "Hold it.", via="session")
+        self.refused(g, "Hold it")
+
+    def test_a_later_answer_on_the_same_ticket_wins(self):
+        r = self.pass_of(["lab:in-b", "lab:in-c"], ["lab:in-b"], blocking="step 3")
+        g = self.answer(r, "a")
+        self.note(self.tid, "human decision: (b) intersection")
+        self.assertEqual(rulings.recorded(self.tid, self.ws, self.board)["which"], "intersection")
+        self.refused(dict(g, modulo=["lab:in-c"]), "modulo lab:in-b")
+        self.note(self.tid, "human decision: neither, think again")
+        self.refused(g, "takes no modulo list", "neither")
+
+    def test_a_later_answer_on_a_second_ticket_wins(self):
+        r = self.pass_of(["lab:in-b", "lab:in-c"], ["lab:in-b"], blocking="step 3")
+        g, first = self.answer(r, "a", date="2026-12-20"), self.tid
+        self.ruling("Rule once more on the inputs of the pass.")
+        second = self.tid
+        rulings.recorded(first, self.ws, self.board)                 # not answered: nothing yet
+        self.note(second, "human decision: (a) union", date="2026-12-19")
+        rulings.recorded(first, self.ws, self.board)                 # an older one
+        self.note(second, "human decision: (b) intersection", date="2026-12-20")
+        self.refused(g, second, "of the same day")
+        self.note(second, "human decision: (a) union", date="2026-12-21")
+        rulings.recorded(first, self.ws, self.board)                 # the same answer
+        for text in ("human decision: (b) intersection", "human decision: (c) rerun",
+                     "human decision: (d) decline", "human decision: proceed"):
+            self.note(second, text, date="2026-12-21")
+            self.refused(g, second, "a later word of the human", text)
+
+    def test_a_cancelled_follow_up_withdraws_the_ruling(self):
+        import board as bd
+        r = self.pass_of(["lab:in-b"], [], blocking="step 3")
+        out = rulings.record(self.board, r, "a", workspace=self.ws)
+        g = rulings.grounds(r, "union")
+        bd.transition_ticket(self.board, out["follow_up"], "cancelled", reason="not this", workspace=self.ws)
+        self.refused(g, out["follow_up"], "withdrawn")
+
     def test_a_ruling_on_another_pass_or_claim_applies_nothing(self):
         r = self.pass_of(["lab:in-b"], [], blocking="step 3")
         g = self.answer(r, "a")
@@ -292,18 +343,69 @@ class UnnamedInputs(K.KeeperFixture):
             write(q, q.read_text(encoding="utf-8").replace("lifecycle:", "supersedes:\n  - lab:%s\nlifecycle:" % cid, 1))
         K.registry.clear_cache()
 
+    def same(self, cid, as_):
+        """``cid`` given the title of ``as_``: with one body, one statement."""
+        p = self.lab / "claims" / "lab" / (cid + ".md")
+        write(p, p.read_text(encoding="utf-8").replace("title: t " + cid, "title: t " + as_))
+        K.registry.clear_cache()
+
+    def test_a_replaced_input_is_followed_only_with_the_same_statement(self):
+        self.plain("new", "proved")
+        self.gone("old", "superseded", by=["new"])
+        for modulo in ((), ["lab:new"]):        # naming the successor does not put it in its place
+            why = self.problems(["lab:old"], modulo)[0]
+            for w in ("lab:old was replaced by lab:new", "not shown to have the statement the runs relied on",
+                      "it needs a reword pass, or a new review"):
+                self.assertIn(w, why)
+            self.assertNotIn("add it to grounds.modulo", why)
+        self.same("new", "old")
+        self.assertEqual(self.problems(["lab:old"]), [])
+        p = self.lab / "claims" / "lab" / "old.md"       # one wording, and it was refuted
+        text = p.read_text(encoding="utf-8")
+        for a, b in (("status: sketch", "status: refuted"),
+                     ("history:\n", "history:\n  - 2026-12-01 | superseded | gone\n  - 2026-11-30 | refuted | by X\n")):
+            write(p, text.replace(a, b))
+            K.registry.clear_cache()
+            self.assertIn("lab:old was replaced", self.problems(["lab:old"])[0])
+
     def test_a_replaced_input_is_followed(self):
         self.plain("new", "open")
         self.gone("old", "superseded", by=["new"])
+        self.same("new", "old")
         why = self.problems(["lab:old"])[0]
         self.assertIn("lab:old is replaced by lab:new: lab:new is open", why)
         self.assertEqual(self.problems(["lab:old"], ["lab:new"]), [])
         self.assertEqual(self.problems(["lab:old (the bound)"], ["lab:new"]), [])
         self.plain("new", "proved")
+        self.same("new", "old")
         q = self.lab / "claims" / "lab" / "new.md"
         write(q, q.read_text(encoding="utf-8").replace("lifecycle:", "supersedes:\n  - lab:old\nlifecycle:", 1))
         K.registry.clear_cache()
         self.assertEqual(self.problems(["lab:old"]), [])
+
+    def test_an_old_label_on_the_successor_s_environment_says_nothing(self):
+        """paper:defn:saturation: both labels read one text, the successor's. Only the hash that
+        the old statement was reviewed on tells whether they say the same."""
+        text = "\\begin{defn}\\label{defn:new}\\label{defn:old} The new text.\\end{defn}"
+
+        class Store:
+            statement_text = staticmethod(lambda rid: text)
+            statement_hash = staticmethod(lambda rid: "h-new")
+            statement_hash_forms = staticmethod(lambda rid: ["h-new", "h-legacy"])
+
+        def rec(q, status):
+            return mock.Mock(id=q.split(":", 1)[1], ns="paper", qid=q, status=status, fields={})
+        recs = {"paper:defn:old": rec("paper:defn:old", "superseded"),
+                "paper:defn:new": rec("paper:defn:new", "proved")}
+        for hashes, want in ((None, False), ({"h-old"}, False), ({"h-new"}, True), ({"h-legacy"}, True)):
+            with self.subTest(hashes=hashes), \
+                    mock.patch.object(discharge.federation, "resolve", lambda q, _r: ("ok", recs[q], q)), \
+                    mock.patch.object(discharge.federation, "store_from", return_value=Store), \
+                    mock.patch.object(stale, "reviews_root", return_value=self.tmp), \
+                    mock.patch.object(stale, "passes", return_value=["p"] if hashes else []), \
+                    mock.patch.object(stale, "positive", return_value={"hashes": hashes}):
+                self.assertIs(discharge.same_statement("paper:defn:old", "paper:defn:new", "paper",
+                                                       self.lab), want)
 
     def test_an_id_that_is_gone_and_a_chain(self):
         self.plain("mid", "sketch")
@@ -313,10 +415,16 @@ class UnnamedInputs(K.KeeperFixture):
         write(q, q.read_text(encoding="utf-8").replace("lifecycle:", "supersedes:\n  - lab:lost\nlifecycle:", 1))
         K.registry.clear_cache()
         self.assertEqual(discharge.successor("lab:lost", "lab", self.lab), "lab:end")
-        self.assertEqual(self.problems(["lab:lost"], ["lab:end"]), [])
+        # what a record that is gone said is not known: its successor does not stand for it
+        self.assertIn("lab:lost was replaced by lab:end", self.problems(["lab:lost"], ["lab:end"])[0])
+        self.assertIn("lab:mid was replaced by lab:end", self.problems(["lab:mid"], ["lab:end"])[0])
+        self.same("end", "mid")
+        self.assertEqual(self.problems(["lab:mid"], ["lab:end"]), [])
 
     def test_a_missing_id_says_what_would_make_it_followed(self):
-        self.assertIn("(aliases or supersedes)", self.problems(["lab:lost"])[0])
+        why = self.problems(["lab:lost"])[0]
+        self.assertIn("if it was renamed, its record must say so (aliases)", why)
+        self.assertIn("a reword pass or a new review", why)
 
     def test_no_successor_or_two(self):
         self.gone("old", "dropped")
@@ -334,7 +442,11 @@ class UnnamedInputs(K.KeeperFixture):
         cards = self.tmp / "cards"
         for name, pin, verdict in (("a", 'NEW pinpoint, \u00a72.1 "Adding marked points"', "match"),
                                    ("b", "Sect. 2 (before 2.2), p. 3", "match"),
-                                   ("c", "Sect. 4.1 A remark", "partial")):
+                                   ("c", "Sect. 4.1 A remark", "partial"),
+                                   ("d", "Proof of Theorem 5.1", "match"),
+                                   ("e", "Remark after Lemma 5.2", "match"),
+                                   ("f", "Lemma 5.3 (v1), proof of (ii)", "match"),
+                                   ("g", "Introduction, Theorem 5.4 and its proof", "match")):
             write(cards / "K14" / (name + ".md"),
                   "---\nkey: K14\npinpoint: '%s'\nverdict: %s\n---\n\nq\n" % (pin, verdict))
         with mock.patch.object(discharge, "library_cards", return_value=cards):
@@ -344,6 +456,10 @@ class UnnamedInputs(K.KeeperFixture):
             self.assertIn("name the input in grounds.established", why)     # what one can do
             self.assertEqual(self.problems([x], established=[x]), [])
             self.assertEqual(self.problems([x], established=x), [])
+            y = "bib:K14#Theorem 5.4"
+            self.assertEqual(self.problems([y], established=y), [])
+            for y in ("bib:K14#Theorem 5.1", "bib:K14#Lemma 5.2", "bib:K14#Lemma 5.3"):
+                self.assertIn("no card of K14 names", self.problems([y], established=y)[0])
             for bad, said in (("bib:K14#\u00a72.2", "no card of K14 names"),     # only in passing
                               ("bib:K14#Sect. 4.1", "c.md: partial"),
                               ("bib:K14#\u00a72.1(a)", "no card of K14 names"),
@@ -360,7 +476,6 @@ class ReplacedByAnotherStatement(K.KeeperFixture):
 
     problems = UnnamedInputs.problems
 
-    @unittest.expectedFailure       # finding: the proved successor counts for the refuted input
     def test_a_refuted_input_is_not_established_by_its_correction(self):
         self.plain("new", "proved")
         self.plain("old", "sketch")
@@ -374,7 +489,6 @@ class ReplacedByAnotherStatement(K.KeeperFixture):
 
 
 class AgentWrittenAnswer(RulingFixture):
-    @unittest.expectedFailure   # finding: a "## Thread" inside the ask is read as the thread
     def test_a_thread_written_in_the_ask_is_no_answer(self):
         import board as bd
         self.pass_of(["lab:in-b"], [], blocking="step 3")

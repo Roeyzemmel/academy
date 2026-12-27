@@ -100,10 +100,14 @@ missing (a settler record, a ruling, the other run, a new pass): report that.
 - **A ruling.** On two CONFIRMED runs that name different inputs (a disagreement, or a settler
   that stopped) no list is taken without the human's ruling, the union included. Pass the
   grounds of its follow-up ticket whole: `ruling` is the ruling's ticket, and the server reads
-  the answer on the board (the human's own, on this claim and this pass). Never write a
+  the answer on the board (the human's own, on this claim and this pass, and still their last
+  word on it: a later answer on any ticket on the pass wins, and a note of theirs after the
+  answer, or a cancelled follow-up, asks for a clear answer first). Never write a
   `ruling` that the ticket you work does not give.
-- **An input whose record was replaced** counts under the record that supersedes it: name that
-  one in `modulo`.
+- **An input whose record was replaced** (superseded, dropped) counts through its successor only
+  when both have the same statement and it was not refuted. Otherwise the server refuses and
+  names the successor: naming that one in `modulo` does not put it in the old one's place. Report
+  that the claim needs a reword pass, or a new review, that names it.
 - **`established`** (from the decision table's grounds): citations the concluder checked by
   hand. Pass it as given; the server looks at the card.
 

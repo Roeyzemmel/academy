@@ -254,13 +254,17 @@ def grounds_problems(st, rid, status, grounds, resolve, key=None):
 
 def lost(x, ns, home, modulo, established=()):
     """Why input ``x`` of the runs is lost by grounds with ``modulo`` (None when it is not): it
-    is neither named there, in any spelling or as the record that replaced it, nor established
-    now, nor a citation the grounds' ``established`` names and its card carries."""
+    is neither named there, in any spelling, nor established now, nor a citation the grounds'
+    ``established`` names and its card carries. A record that replaced it stands for it, in the
+    modulo or as established, only with the same statement (``discharge.same_statement``)."""
     have = {_dis.input_key(m, ns, home) for m in modulo}
     k = _dis.input_key(x, ns, home)
     if k in have:
         return None
     new = _dis.successor(x, ns, home)
+    if new and not _dis.same_statement(x, new, ns, home):
+        return ("%s was replaced by %s, which is not shown to have the statement the runs relied on: it "
+                "needs a reword pass, or a new review, that names %s" % (x, new, new))
     if new and _dis.input_key(new, ns, home) in have:
         return None
     now = _dis.established_now(new or x, ns, home)
@@ -268,8 +272,8 @@ def lost(x, ns, home, modulo, established=()):
         return None
     why = now["why"] or "%s is not established" % (new or x)
     if now["why"].endswith("does not resolve (missing)"):
-        why += (": if it was renamed or replaced, the record that stands for it must say so "
-                "(aliases or supersedes)")
+        why += (": if it was renamed, its record must say so (aliases); if it was replaced by "
+                "another statement, it needs a reword pass or a new review")
     if new:
         why = "%s is replaced by %s: %s" % (x, new, why)
     if k in {_dis.input_key(e, ns, home) for e in established}:
@@ -320,6 +324,6 @@ def problems(st, rid, status, modulo, paths, key=None, ruling=None, established=
         why = lost(x, st.ns, st.home, modulo or (), established)
         if why:
             out.append("the runs%s confirm %s modulo %s, which the grounds' modulo does not name: "
-                       "%s (add it to grounds.modulo)"
-                       % (" (as ruled)" if ruling else "", what, x, why))
+                       "%s%s" % (" (as ruled)" if ruling else "", what, x, why,
+                                 "" if " was replaced by " in why else " (add it to grounds.modulo)"))
     return out
