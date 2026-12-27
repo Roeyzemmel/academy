@@ -493,9 +493,7 @@ _RE_ASKS_NEW = re.compile(
     r"(?i)(?<!\bthe\s)(?<!\ba\s)(?<!\bits\s)(?<!\bclaim\s)\bregister(?:ing)?\b(?!\s+(?:entry|entries|row|says)\b)"
     r"|\bnew\s+" + _BETWEEN + _KIND +
     r"|\b(?:add|create|open)\s+(?:an?|one|the)\s+" + _BETWEEN + _KIND +
-    # "uses it as a claim without proof" is said of a step: a verb of making stands before
-    r"|\b(?:stat|writ|wrot|record|formulat|phras|put|turn|mak|fil|prov|pos|split|add)\w*\b[^.;:\n]{0,120}?"
-    r"(?P<as>\bas\s+(?:a|one)\s+claim(?![\w-]))"
+    r"|(?P<as>\bas\s+(?:a|one)\s+claim(?![\w-]))"        # by any verb but one of use (_RE_USED)
     r"|\bas\s+(?:its\s+own|an?\s+(?:new|separate))\s+" + _KIND +
     r"|(?P<part>\bas\s+(?:its\s+own|an?\s+(?:new|separate))\s+(?:lemma|theorem|proposition|corollary)(?![\w-]))"
     r"|\b(?:its|their)\s+own\s+claim\s+ids?\b"
@@ -503,6 +501,12 @@ _RE_ASKS_NEW = re.compile(
     r"|\bcandidate\s+object\b"
     r"|\b(?:an?|one)\s+notebook\s+object\b|(?:^|[.;:]\s*)notebook\s+object\s+for\b"
     r"|\bobjects/claim/<ID>|\b(?:by|with|via|through)\s+claims_new\b", re.M)
+#: "step 3 uses it as a claim without proof" is said of a step that exists: the verb of use
+#: nearest before "as a claim", with no other verb of asking after it, asks for nothing
+_RE_USED = re.compile(r"(?i)\b(?:us(?:es?|ed|ing)|cit(?:es?|ed|ing)|tak(?:es?|en|ing)|treat(?:s|ed|ing)?|"
+                      r"rel(?:y|ies|ied|ying)|assum(?:es?|ed|ing)|invok(?:es?|ed|ing)|quot(?:es?|ed|ing)|"
+                      r"read(?:s|ing)?|appears?|stands?|counts?)\b"
+                      r"(?:(?!\b(?:and|then|but)\b)[^.;:\n])*$")
 #: ... unless the words before deny that very thing ("do not register it", "without a new
 #: claim"; a denial of something else, "the theorem not covered by X as a new claim", is none)
 _RE_DENIED = re.compile(
@@ -616,6 +620,8 @@ def asks_new_claim(*texts, parts=True):
             name = "as" if m.group("as") else 0
             before = re.split(r"[.;:\n]", t[:m.start(name)])[-1]
             after = re.split(r"[.;:\n]", t[m.end():])[0]
+            if m.group("as") and _RE_USED.search(before):
+                continue
             if not (_RE_DENIED.search(before) or _RE_MAYBE_BEFORE.search(before)
                     or _RE_MAYBE_AFTER.search(after) or _alternative(before, after)):
                 return " ".join(m.group(name).split()).strip(".;: ")

@@ -19,12 +19,18 @@ class AsAClaim(unittest.TestCase):
     def test_a_listed_verb(self):
         self.assertEqual(mode("State the converse of GEO-143 as a claim"), "ambiguous")
 
-    @unittest.expectedFailure   # finding: any verb off the list reads as "repair GEO-143"
     def test_other_ways_to_ask_for_one(self):
         for verb in ("Extract", "Give", "Draft", "Promote"):
             with self.subTest(verb=verb):
                 self.assertEqual(mode("%s the converse of GEO-143 as a claim" % verb),
                                  "ambiguous")
+
+    def test_a_step_that_uses_it_as_one_asks_for_nothing(self):
+        for t in ("Repair GEO-143: step 3 uses the bound as a claim without proof",
+                  "Repair GEO-143: the proof takes it as a claim", "GEO-143 is cited there as a claim"):
+            with self.subTest(t=t):
+                self.assertEqual(mode(t), "claim")
+        self.assertEqual(mode("Use the bound of GEO-143 and give its converse as a claim"), "ambiguous")
 
 
 if __name__ == "__main__":
