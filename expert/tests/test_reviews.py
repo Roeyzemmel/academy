@@ -824,6 +824,70 @@ None.
 """
 
 
+class ItemHashesOfAPass(unittest.TestCase):
+    """#200: the item hashes a pass reviews are recorded with it, from the registry."""
+
+    NOTE = ("**H1.** S is compact.\n\n**Notation.** Q is the double of S.\n\n"
+            "**C1.** Q is closed.\n**C2.** %s\n")
+
+    def setUp(self):
+        self.sb = fixtures.Sandbox()
+        self.addCleanup(self.sb.close)
+
+    def read(self, second="Q is even."):
+        """The structure as the registry engine reads this note."""
+        import reviews
+        sys.path.insert(0, os.path.join(fixtures.REPO, "academy"))
+        from registry.core import structure
+        text = self.NOTE % second
+        hyps, items = structure.nb_parts(text)
+        return reviews, {"statement_hash": structure.statement_hash_of(text),
+                         "shared": structure.shared_hash(text, items),
+                         "items": structure.item_hashes(hyps, items)}
+
+    def test_written_until_a_run_lands(self):
+        reviews, one = self.read()
+        name = reviews.open_pass(self.sb.lib, "nb:LEM-20", "T-0009")
+        path = reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: one)
+        self.assertTrue(path.endswith("items.json"))
+        _r, two = self.read("Q is odd.")
+        self.assertNotEqual(one["statement_hash"], two["statement_hash"])
+        self.assertEqual(one["items"]["C1"], two["items"]["C1"])      # the sibling, untouched
+        self.assertNotEqual(one["items"]["C2"], two["items"]["C2"])
+        self.assertEqual(one["shared"], two["shared"])
+        reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: two)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["items"], two["items"])
+        with open(os.path.join(os.path.dirname(path), "A.md"), "w") as fh:
+            fh.write("---\nrun: A\n---\n")
+        self.assertEqual(reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: one), "")
+        with open(path, encoding="utf-8") as fh:
+            got = json.load(fh)
+        self.assertEqual((got["items"], got["pass"], got["statement_hash"]),
+                         (two["items"], name, two["statement_hash"]))
+        # the pass is still the subject's one open pass
+        self.assertEqual(reviews.open_passes(self.sb.lib, "nb:LEM-20"), [name])
+
+    def test_a_shared_paragraph_is_in_no_item_hash(self):
+        """``**Notation.**``: no item hash moves with it, the shared hash does."""
+        sys.path.insert(0, os.path.join(fixtures.REPO, "academy"))
+        from registry.core import structure
+        t = "**H1.** S.\n\n**Notation.** Q is %s.\n\n**C1.** Q is closed."
+        a, b = t % "the double of S", t % "the unfolding of S"
+        pa, pb = structure.nb_parts(a), structure.nb_parts(b)
+        self.assertEqual(structure.item_hashes(*pa), structure.item_hashes(*pb))
+        self.assertNotEqual(structure.shared_hash(a, pa[1]), structure.shared_hash(b, pb[1]))
+        self.assertIsNone(structure.shared_hash("x y x", {"C1": "x"}))
+
+    def test_nothing_for_a_record_without_items(self):
+        import reviews
+        name = reviews.open_pass(self.sb.lib, "nb:LEM-20", "T-0009")
+        for got in (None, {"items": {}}):
+            self.assertEqual(reviews.pass_items(self.sb.lib, "nb:LEM-20", name,
+                                                read=lambda _s, g=got: g), "")
+        self.assertFalse(os.path.isdir(reviews.pass_dir(self.sb.lib, "nb:LEM-20", name)))
+
+
 class StepsJsonTests(unittest.TestCase):
     """#127 phase 3c: ``reviews.py steps-json`` writes the attempt's step tree into the pass
     folder at the pass's start (through ``registry.py steps --json``), once."""

@@ -95,7 +95,8 @@ class Store:
     def structure(self, rid):
         """The structured view of record ``rid``, or None when it is not one: ``{"items":
         {key: (status, [modulo])}, "hypotheses": {H<n>: text}, "texts": {key: text},
-        "hashes": {key: item hash}, "status": derived, "modulo": derived}``."""
+        "hashes": {key: item hash}, "shared": the hash of the rest of the statement
+        (``structure.shared_hash``), "status": derived, "modulo": derived}``."""
         from . import structure
         r = self.records.get(rid)
         if r is None or not structure.has_structure(r.fields):
@@ -110,6 +111,7 @@ class Store:
         return {"items": items, "hypotheses": hyps, "texts": texts,
                 "hashes": structure.item_hashes(hyps, {k: t for k, t in texts.items()
                                                        if t is not None}),
+                "shared": structure.shared_hash(self.statement_text(rid), texts),
                 "status": st, "modulo": mod}
 
     def item_hash(self, rid, key):

@@ -83,6 +83,10 @@ level-1 steps and the step skeleton (each step's assertion with its ``BY`` / ``D
 that the workflow puts in the reviewers' brief; a proof without steps, or a statement
 with no attempt file (a tex proof), writes nothing and says why.
 
+**The item hashes of a structured record** (#200). ``new-pass`` writes them into
+``<pass>/items.json`` (:func:`pass_items`): the run records carry the whole statement's
+hash only.
+
 **A paper statement's attempt** (#176). A notebook claim's proof is an attempt file, so
 the attempt run A reviewed is a path the pass records in its repair ask; a paper label's
 proof is the tex, which no file records. At a blind pass's start the verify workflow runs
@@ -1037,6 +1041,47 @@ def registry_item_hashes(subject):
         return None, {}
 
 
+#: the pass's item hashes (#200), beside its run records
+ITEMS_FILE = "items.json"
+
+
+def pass_items(home, subject, pass_name, read=None):
+    """Write the item hashes of a structured record into the pass folder (#200) and return
+    the file's path ('' when nothing is written: a record without items, an unreadable
+    registry, a pass where a run landed): ``{"subject", "pass", "statement_hash", "shared",
+    "items": {key: item hash}}``, the statement the pass reviews, item by item. A run record
+    carries the whole statement's hash only, so which items a later rewording left as they
+    were could not be told. Like :func:`pass_snapshot`, (re)written until a run lands, never
+    after. ``read(subject)`` replaces the registry. It gives no status: the keeper still asks
+    for a pass on the current whole statement (``registry.core.itemread.unconfirmed``)."""
+    d = pass_dir(home, subject, pass_name)
+    if os.path.isdir(d) and any(RE_RUN_FILE.match(f) or f in CLOSERS for f in os.listdir(d)):
+        return ""
+    got = (read or registry_structure)(subject)
+    if not got or not got.get("items"):
+        return ""
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, ITEMS_FILE)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict({"subject": subject, "pass": pass_name}, **got), fh, indent=1,
+                  ensure_ascii=False)
+        fh.write("\n")
+    return path
+
+
+def registry_structure(subject):
+    """``{"statement_hash", "shared", "items"}`` of a structured record, or None."""
+    ns, name = split_subject(subject)
+    st = _registry_store(ns) if ns else None
+    try:
+        rid, exact = st.lookup(name) if st is not None else (None, False)
+        s = st.structure(rid) if rid is not None and exact else None
+        return {"statement_hash": st.statement_hash(rid), "shared": s["shared"],
+                "items": dict(s["hashes"])} if s else None
+    except Exception:        # noqa: BLE001 -- best effort: the pass opens without the file
+        return None
+
+
 def main(argv=None):
     ex.utf8_stdout()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -1181,11 +1226,16 @@ def main(argv=None):
         return 2
     if args.cmd == "new-pass":
         try:
-            print(open_pass(home, args.subject, args.ticket, reword_of=args.reword_of,
-                            base_subject=args.base_subject))
+            name = open_pass(home, args.subject, args.ticket, reword_of=args.reword_of,
+                             base_subject=args.base_subject)
         except Refused as exc:
             sys.stderr.write("reviews: refused: %s\n" % exc)
             return 1
+        try:
+            pass_items(home, args.subject, name)
+        except OSError as exc:
+            sys.stderr.write("reviews: %s not written: %s\n" % (ITEMS_FILE, exc))
+        print(name)
         return 0
     if args.cmd == "reword-brief":
         old = _read(args.old_file) if args.old_file else args.old_text

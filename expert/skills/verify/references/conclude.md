@@ -85,7 +85,8 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   For a proof in the step form, the step skeleton that `reviews.py steps-json` printed
   goes before the ids line, with the ask for the `steps:` line (section 1-steps).
 
-- Write nothing in the pass folder (but the `steps.json` of `reviews.py steps-json`
+- Write nothing in the pass folder (but the `items.json` that `reviews.py new-pass` writes
+  for a structured record, #200, and the `steps.json` of `reviews.py steps-json`
   and the `attempt.json` of `reviews.py snapshot`, written before run A), the registry or the board about this review while
   a run is in flight. A reviewer that could read a verdict mid-flight is no longer
   blind (the `review_blind_guard` hook enforces the reviews/ side of this).
