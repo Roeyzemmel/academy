@@ -1144,6 +1144,28 @@ def read_phrased(out_dir):
     return out
 
 
+def _rulings_done(path, out_path):
+    """``[[entry, result]]`` of the rulings an earlier run of the answers file ``path``
+    recorded, read from its results file; none when the answers were written after it."""
+    try:
+        if os.path.getmtime(path) > os.path.getmtime(out_path):
+            return []
+        with open(out_path, encoding="utf-8") as fh:
+            done = json.load(fh).get("rulings") or []
+        return [[e, r] for e, r in done]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+
+
+def _write_results(out_path, results, rulings_done):
+    out = {"results": results}
+    if rulings_done:
+        out["rulings"] = rulings_done
+    with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(out, fh, ensure_ascii=False, indent=1)
+        fh.write("\n")
+
+
 def record_batch(board, path, workspace=None, date=None):
     """Record a file of answers in one call (#86: bulk ``record`` under one permission
     rule, run in the background while the next batch is asked). ``path`` holds a JSON list;
@@ -1151,14 +1173,25 @@ def record_batch(board, path, workspace=None, date=None):
     ``record``), ``{"id", "lead"}`` alone (a lead, nothing decided) or ``{"ticked": [...],
     "unticked": [...]}`` (a ``select``). An entry that fails is reported and the rest go
     on. The results are written to ``<path>.results.json`` (``answers-1.json`` ->
-    ``answers-1.results.json``), which the skill reads back."""
+    ``answers-1.results.json``), which the skill reads back.
+
+    A file run again is no new answer of the human's (#203): a ruling's entry this file has
+    recorded already gives its earlier result, marked ``repeated``, and writes nothing (an
+    answer given again would clear what the human wrote after it). Only an answers file
+    written since its results counts as new."""
     date = date or ac.today()
     with open(path, encoding="utf-8") as fh:
         entries = json.load(fh)
     if not isinstance(entries, list):
         raise ac.AcademyError("%s: a JSON list of answers" % path)
-    results = []
+    stem = path[:-5] if path.endswith(".json") else path
+    out_path = stem + ".results.json"
+    results, rulings_done = [], _rulings_done(path, out_path)
     for e in entries:
+        done = next((r for x, r in rulings_done if x == e), None)
+        if done is not None:
+            results.append(dict(done, repeated=True))
+            continue
         try:
             if not isinstance(e, dict):
                 raise ac.AcademyError("an answer is an object, not %r" % (e,))
@@ -1177,11 +1210,10 @@ def record_batch(board, path, workspace=None, date=None):
                  "error": str(exc)}
         r.pop("path", None)
         results.append(r)
-    stem = path[:-5] if path.endswith(".json") else path
-    out_path = stem + ".results.json"
-    with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"results": results}, fh, ensure_ascii=False, indent=1)
-        fh.write("\n")
+        if "follow_up" in r:
+            rulings_done.append([e, r])
+            _write_results(out_path, results, rulings_done)     # an interrupted run keeps it
+    _write_results(out_path, results, rulings_done)
     return {"results": results, "path": out_path}
 
 

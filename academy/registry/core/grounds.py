@@ -769,4 +769,6 @@ def summary(grounds, human="the human"):
     if not rows:
         return str(grounds.get("note") or "").strip()
     runs = ", ".join("%s %s" % (norm_verdict(r.get("verdict")), r.get("run_id")) for r in rows)
-    return "%s review (%s)" % (b, runs)
+    ruling = str(grounds.get("ruling") or "").strip()       # read back by core.stale.ruled
+    return "%s review (%s)%s" % (
+        b, runs, " on ruling " + ruling if re.match(r"^T-\d{4,}$", ruling) else "")

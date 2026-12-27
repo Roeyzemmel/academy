@@ -96,9 +96,9 @@ def _labelled(text):
 #: what may stand before the pinpoint a card is of: nothing else ("Proof of", "Remark after")
 _RE_LEAD = re.compile(r"(?i)[\s(\[]*(?:new(?:\s+pinpoint)?|pinpoint|intro(?:duction)?)?[\s,:(]*")
 #: what follows it on a card of something beside it ("Lemma 6, proof", "Sect. 2 (before 2.1)",
-#: "Section 3, Remark 3.4"); "Lemma 3.1 (p. 4; proof pp. 4-5)" only says where its proof is
+#: "Section 3, Remark 3.4", "Theorem 1.2 - proof"); "Lemma 3.1 (p. 4; proof pp. 4-5)" only says where its proof is
 _RE_BESIDE = re.compile(
-    r"(?i)(?:[\s,;:()]|v\d+\b|printed\b|(?:pp?\.\s*)[\d\u2013-]+)*(?:(?:the|its|first|last|final|following|"
+    r"(?i)(?:[\s,;:()\u2010-\u2015-]|v\d+\b|printed\b|(?:pp?\.\s*)[\d\u2013-]+)*(?:(?:the|its|first|last|final|following|"
     r"preceding)\s+)*(?:proof\b(?!\s*(?:pp?\.|sec))|sketch\b|remarks?\b|after\b|before\b|paragraph\b|"
     r"sentence\b|text\b|following\b|preceding\b|discussion\b|example\b|footnote\b)")
 

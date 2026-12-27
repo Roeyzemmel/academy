@@ -97,7 +97,12 @@ phrases the questions. Neither one asks the human or records on its own.
    chosen modulo and the pass's verdicts as grounds, or a `verify` re-run to the
    Expert) and delivers the ruling naming it; report the ticket id `record` returns
    (`follow_up`). Recording it again files nothing new, and completes a record that was
-   interrupted. When the dependency-settler stopped on a case that leaves no status
+   interrupted. When the human wrote something after the answer, or decided another ticket on
+   the same pass, the claim-keeper no longer applies it and asks for a clear answer (#203): put
+   the question again, and only on their new answer record it on the ruling's own ticket,
+   delivered or closed (`record <id> --choice <the same letter>`; with `--force` when the
+   follow-up was cancelled or rejected, which files a new one). Never record it from their
+   earlier words: the new line says they answered again. When the dependency-settler stopped on a case that leaves no status
    (12, 11, or 7 with no existing result), only (c) and (d) are offered. A free-text
    answer that picks none of the offered options is not recorded: put the question
    again, quoting the answer, until the human picks one or skips it.

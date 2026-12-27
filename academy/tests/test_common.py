@@ -783,6 +783,20 @@ class TicketTests(TempDir):
                 self.assertEqual(s["mode"], "ambiguous", (title, ask))
                 self.assertIn("asks for a new claim", s["why"])
 
+    def test_a_verb_of_use_that_only_says_which_statement(self):
+        """#203: "GEO-143 treats as obvious" is the estimate's relative clause, with or without
+        its "that": the verb has its own "as", and "as a claim" goes with the asking."""
+        for ask in ("Promote the estimate GEO-143 treats as obvious as a claim.",
+                    "Promote the estimate that GEO-143 treats as obvious as a claim.",
+                    "Write up the bound GEO-143 takes there as known as a claim.",
+                    "Promote the estimate GEO-143 uses in step 3 as a claim."):
+            s = self.subject("The estimate behind GEO-143", ["s1:GEO-143"], ask=ask)
+            self.assertEqual(s["mode"], "ambiguous", ask)
+            self.assertIn("asks for a new claim", s["why"])
+        for ask in ("Step 3 treats it as obvious, as a claim without proof.",
+                    "The bound is treated as obvious as a claim in step 3."):
+            self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim", ask)
+
     def test_words_said_of_a_claim_that_exists(self):
         for ask in ("Give a new proof of claim 2.", "Agree on the new wording of claim 1.",
                     "Add the hypothesis to claim C2.", "Correct the register entry.",

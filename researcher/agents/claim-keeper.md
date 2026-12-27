@@ -102,7 +102,8 @@ missing (a settler record, a ruling, the other run, a new pass): report that.
   grounds of its follow-up ticket whole: `ruling` is the ruling's ticket, and the server reads
   the answer on the board (the human's own, on this claim and this pass, and still their last
   word on it: a later answer on any ticket on the pass wins, and a note of theirs after the
-  answer, or a cancelled follow-up, asks for a clear answer first). Never write a
+  answer, or a cancelled follow-up, asks for a clear answer first: report the refusal, which
+  names the ruling to ask again through `/academy:decide`). Never write a
   `ruling` that the ticket you work does not give.
 - **An input whose record was replaced** (superseded, dropped) counts through its successor only
   when both have the same statement and it was not refuted. Otherwise the server refuses and

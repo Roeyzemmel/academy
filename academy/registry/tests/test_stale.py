@@ -57,6 +57,11 @@ Verdict.
 INBOX_RE = re.compile(r"\(reword of (\d{4}-\d{2}-\d{2}(?:-[A-Za-z0-9][A-Za-z0-9._-]*)?)\)")
 
 
+#: the history row the engine writes for a status set on the human's ruling
+RULED = "2026-11-03 | proved | proof review (CONFIRMED %s, CONFIRMED %s) on ruling T-0042"
+RV = ("rv-20261101-000001-a", "rv-20261101-000002-b")
+
+
 class StaleHomes(Homes):
     """The three homes plus an Expert home (the library) and a file board."""
 
@@ -137,6 +142,12 @@ class StaleHomes(Homes):
             write(d / "decision.md", decision)
         return d
 
+    def ruled_row(self, label, note):
+        p = self.bi / "claims" / "paper" / (label.replace(":", "__") + ".md")
+        t = p.read_text(encoding="utf-8")
+        write(p, t.replace("history:\n", "history:\n  - %s\n" % note, 1))
+        registry.clear_cache()
+
     def cli(self, *argv, repo=None):
         out = io.StringIO()
         registry.clear_cache()
@@ -147,6 +158,86 @@ class StaleHomes(Homes):
     def tickets(self):
         return [m for _p, m in board_mod.ac.as_store(str(self.tmp / "board")).iter_meta()
                 if m is not None]
+
+
+class Ruled(StaleHomes):
+    """#203 point 3: a status set on the human's ruling rests on that pass, whose table outcome
+    leaves the lists open."""
+
+    def differ(self, extra_a="", decision="- outcome: `disagreement`\n"):
+        self.claim("prop:foo")
+        h = self.hash_of("prop:foo")
+        self.run_record("prop:foo", "2026-11-01-T-0001", "A", h, modulo="[paper:lem:bar]", extra=extra_a)
+        d = self.run_record("prop:foo", "2026-11-01-T-0001", "B", h, extra="blocking: step 3\n")
+        if decision:
+            write(d / "decision.md", "# decision\n\n" + decision)
+        return d
+
+    def test_a_status_set_on_a_ruling_is_no_unreviewed_one(self):
+        self.differ()
+        self.assertEqual([i["id"] for i in self.unreviewed()], ["prop:foo"])
+        self.ruled_row("prop:foo", RULED % RV)
+        self.assertEqual(self.unreviewed(), [])
+        self.assertEqual(self.found(), [])
+
+    def test_its_statement_changed_since_is_stale(self):
+        self.differ()
+        self.ruled_row("prop:foo", RULED % RV)
+        self.reword_text("prop:foo", "Every $x$ is excellent.")
+        self.assertEqual(self.unreviewed(), [])
+        item, = self.found()
+        self.assertEqual((item["pass"], item["base_pass"]), ("2026-11-01-T-0001",) * 2)
+        self.assertIn("would refuse the base pass", item["hold"])       # never a reword base
+
+    def test_only_a_ruling_on_these_two_runs_counts(self):
+        d = self.differ()
+        for row in ("2026-11-03 | proved | proof review (CONFIRMED %s, CONFIRMED %s)" % RV,
+                    RULED % ("rv-1", RV[1]), RULED % (RV[0], RV[0]),
+                    "2026-11-03 | sketch | proof review (CONFIRMED %s, CONFIRMED %s) on ruling T-0042" % RV,
+                    "2026-11-03 | proved | item C1 open -> proved; proof review (CONFIRMED %s, "
+                    "CONFIRMED %s) on ruling T-0042" % RV):
+            self.claim("prop:foo")
+            self.ruled_row("prop:foo", row)
+            self.assertEqual(len(self.unreviewed()), 1, row)
+        self.claim("prop:foo")
+        self.ruled_row("prop:foo", RULED % RV)
+        self.assertEqual(self.unreviewed(), [])
+        (d / "decision.md").unlink()                                     # an open pass
+        self.assertEqual(len(self.unreviewed()), 1)
+        write(d / "decision.md", "- outcome: `disagreement`\n")
+        write(d / "abandoned.md", "x\n")
+        self.assertEqual(len(self.unreviewed()), 1)
+
+    def test_a_pass_with_a_negative_run_is_never_ruled(self):
+        self.claim("prop:foo")
+        self.blind_pass("prop:foo", "2026-11-01-T-0001", self.hash_of("prop:foo"), ("CONFIRMED", "GAP"))
+        self.ruled_row("prop:foo", RULED % RV)
+        self.assertEqual(len(self.unreviewed()), 1)
+
+    def test_a_ruling_makes_no_pass_positive(self):
+        d = self.differ()
+        self.ruled_row("prop:foo", RULED % RV)
+        self.assertIsNone(stale.positive(d))
+
+    def test_an_old_row_still_counts_after_a_later_one(self):
+        self.differ()
+        self.ruled_row("prop:foo", RULED % RV)
+        self.ruled_row("prop:foo", "2026-11-04 | proved | relabelled")
+        self.assertEqual(self.unreviewed(), [])
+
+    def test_a_notebook_s_row_names_the_verdict_file(self):
+        rec = type("R", (), {"qid": "s1:GEO-3", "fields": {}})()
+        h = "0123456789abcdef"
+        self.run_record("prop:foo", "2026-11-01-T-0001", "A", h, modulo="[paper:lem:bar]")
+        d = self.run_record("prop:foo", "2026-11-01-T-0001", "B", h, extra="blocking: step 3\n")
+        write(d / "decision.md", "- outcome: `disagreement`\n")
+        ref = "file:expert@e/reviews/paper/prop-foo/2026-11-01-T-0001/A.md"
+        for row, ok in (("2026-11-03 | proved | status open \u2192 proved (verdict %s on ruling T-0042)" % ref, True),
+                        ("2026-11-03 | proved | status open \u2192 proved (verdict %s)" % ref, False),
+                        ("2026-11-03 | proved | status open \u2192 proved (verdict %s on ruling T-0042)"
+                         % ref.replace("T-0001", "T-0002"), False)):
+            rec.fields = {"history": [row]}
+            self.assertEqual(stale.ruled(rec, d) is not None, ok, row)
 
 
 class TestFind(StaleHomes):

@@ -32,7 +32,9 @@ the follow-up named in its result and thread:
 
 Idempotent: a ruling that already has a follow-up (a ``keeper follow-up: T-NNNN`` thread
 line, a ``decision`` / ``verify`` ticket whose title or ask names the ruling, or a
-claim-keeper's line on it) files nothing new; a delivered one writes nothing at all. A
+claim-keeper's line on it) files nothing new; a delivered or closed one whose answer stands
+writes nothing at all, and one whose answer does not (the human wrote after it, or decided
+another ticket on the pass) gets that same answer once more (#203; :func:`record`). A
 record that was interrupted (the follow-up filed, then the line or the delivery lost)
 is completed by the next record: the answer line, the follow-up line and the delivery
 are each written when missing. An ``accepted`` ruling without a follow-up (answered
@@ -738,6 +740,33 @@ def human_word(body):
     return decision, note
 
 
+#: where an answer given again stands in the day: straight after ``(<letter>) <which>``, the
+#: other tickets on the pass and how many thread entries each had then. Read there only: what
+#: follows it (an option's own text, the comment) is not this code's
+_RE_AFTER = re.compile(r"^human decision: \([a-h-]\) [a-z-]+ \[after (T-\d{4,} #\d+(?:, T-\d{4,} #\d+)*)\]")
+
+
+def _after(text):
+    """``{ticket: entries}`` of an answer line's order marker (:data:`_RE_AFTER`)."""
+    m = _RE_AFTER.match(text)
+    return {t: int(n) for t, n in re.findall(r"(T-\d{4,}) #(\d+)", m.group(1))} if m else {}
+
+
+def _words(body, start=0):
+    """Whether the thread holds, from entry ``start`` on, a line with the human's authority that
+    is not bookkeeping."""
+    return any(ac.is_human_speaker(w) and not _RE_BOOKKEEPING.fullmatch(t.strip())
+               for _d, w, t in ac.thread_lines(body)[start:])
+
+
+def _marker(board, r, ws):
+    """The order marker of an answer given again now (:data:`_RE_AFTER`), or ''. A first answer
+    carries none: two different ones of one day on two tickets leave none."""
+    seen = ["%s #%d" % (tid, len(ac.thread_lines(b))) for tid, b in _on_the_pass(board, r, ws)
+            if _words(b)]
+    return " [after %s]" % ", ".join(seen) if seen else ""
+
+
 def _on_the_pass(board, r, ws):
     """The other decision tickets to the human on ruling ``r``'s pass, ``[(id, body)]``: they
     name its folder, or are rulings on it."""
@@ -762,19 +791,24 @@ def _on_the_pass(board, r, ws):
 def _withdrawn(board, r, body, which, ws):
     """Why the answer ``which`` of ruling ``r`` is not the human's last word on its pass ('' when
     it is): a note after it, its follow-up cancelled, or a later decision on another ticket."""
-    clear = "ask the human for a clear answer (a new `human decision:` line)"
+    clear = ("ask the human for a clear answer: /academy:decide records it once more "
+             "(`decisions.py record %s --choice ...`)" % r["id"])
     decision, note = human_word(body)
     if note:
         return "the human wrote after the answer: \"%s\"; %s" % (_short(note[1]), clear)
     fus = [m.group(1) for _d, w, t in ac.thread_lines(body) if w == ac.HUMAN
            for m in [RE_FOLLOW_UP.match(t)] if m]
     if fus and (boardlib.get_ticket(board, fus[-1])[1].get("status") == "cancelled"):
-        return "its follow-up %s was cancelled, so the answer was withdrawn; %s" % (fus[-1], clear)
+        return "its follow-up %s was cancelled, so the answer was withdrawn; %s with --force" % (
+            fus[-1], clear)
+    after = _after(decision[1])
     for tid, other in _on_the_pass(board, r, ws):
         d, n = human_word(other)
         last = n or d
         if not last or last[0] < decision[0]:
             continue
+        if last[0] == decision[0] and tid in after and not _words(other, after[tid]):
+            continue            # answered again after it, on the same day
         m = RE_ANSWER_LINE.match(last[1])
         if m and m.group(2) == which and which in ("union", "intersection"):
             continue            # the same answer once more
@@ -1039,6 +1073,21 @@ def _earlier(body):
     return '%s "%s"' % (d, t if len(t) <= 160 else t[:157] + "...")
 
 
+#: the result :func:`record` delivers a ruling with
+_RE_RESULT = re.compile(r"^Ruling \(([a-h-])\) ([a-z-]+): (?:follow-up (T-\d{4,}))?")
+
+
+def _finished_on(meta, body):
+    """``(letter, which, follow-up or None)`` a finished ruling was delivered on: its result,
+    else its last answer line; None when neither can be read."""
+    m = _RE_RESULT.match(str(meta.get("result") or ""))
+    if m:
+        return m.groups()
+    said = human_word(body)[0]
+    m = RE_ANSWER_LINE.match(said[1]) if said else None
+    return (m.group(1), m.group(2), None) if m else None
+
+
 def _acted(fus):
     return ", ".join("the claim-keeper's action (%s)" % ref if how == "keeper"
                      else "%s (%s)" % (ref, "a re-run" if act == "rerun" else "the status")
@@ -1062,7 +1111,11 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
     Returns ``{"ref", "status", "choice", "follow_up", "filed"}``; ``filed`` is True only
     when this call filed the follow-up. Each step is written only when missing (the answer
     line, the follow-up, its ``keeper follow-up:`` line, the delivery), so a second record
-    of a delivered ruling writes nothing and one after an interruption completes it.
+    of a delivered ruling writes nothing and one after an interruption completes it. The
+    answer a delivered or closed ruling was delivered on, given again when something of the
+    human's came after it (:func:`_withdrawn`), is written once more, so the ruling stands
+    again (#203); when its follow-up is no longer live that takes ``force`` and files a new
+    one. Another answer on a finished ruling is refused.
 
     A follow-up of the same action is reused. A re-run is filed even when an earlier,
     different answer was acted on (the keeper set a status): a thread line names that
@@ -1076,13 +1129,13 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
     which, letter, own = pick["which"], pick["letter"], pick["option"]
     cls = kind_of(which)
     status = meta.get("status")
-    text = "human decision: (%s) %s" % (letter, which)
+    head, rest = "human decision: (%s) %s" % (letter, which), ""
     if own:
-        text += " [the ticket's own (%s): %s]" % (letter, _short(own))
+        rest += " [the ticket's own (%s): %s]" % (letter, _short(own))
     elif letter == "-":
-        text += " [not one of the ticket's own options]"
+        rest += " [not one of the ticket's own options]"
     if str(comment).strip():
-        text += " -- " + " ".join(str(comment).split())
+        rest += " -- " + " ".join(str(comment).split())
     fus = follow_ups(board, tid, body)
     answered = _answered(body, letter, which)
     # an earlier accept that differs: another list by letter, or an answer with no letter
@@ -1092,26 +1145,42 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
         or (not answered and _legacy(body) and any(f[2] == "accept" for f in fus)))
     match = [] if clash else [f for f in fus if f[2] == cls]
     differing = [f for f in fus if f not in match]
-    if status == "delivered" and (match or answered):
-        if not match and cls in ("accept", "rerun"):
-            gone = _dead_follow_ups(board, body)
+    ws = workspace if workspace is not None else boardlib._workspace_or_none()
+    on = _finished_on(meta, body) if status in ("delivered", "closed") else None
+    if status == "delivered" and match and on is None:
+        return {"ref": tid, "status": status, "choice": letter, "follow_up": _best(match)[0],
+                "filed": False}
+    if on and on[1] == which and (which in LETTER or on[0] == letter):
+        # the answer it was delivered on, given again: written when it does not stand (a note
+        # after it, a close with a reason, a later decision on the pass; :func:`_withdrawn`)
+        live = [f for f in fus if f[2] == cls and on[2] in (None, f[0])]
+        if live or cls not in ("accept", "rerun"):
+            if not _last_word(body, letter, which) or (
+                    cls == "accept" and _withdrawn(board, r, body, which, ws)):
+                boardlib.append_to_ticket(board, tid, head + _marker(board, r, ws) + rest,
+                                          as_instance=ac.HUMAN, date=date)
+            f = _best(live)
+            return {"ref": tid, "status": status, "choice": letter,
+                    "follow_up": f[0] if f else None, "filed": False}
+        if not force:
             raise ac.AcademyError(
-                "%s is delivered on (%s) %s, but its follow-up %s is no longer live (cancelled "
-                "or rejected); a delivered ruling is not answered again: file the follow-up "
-                "by hand, or ask the Expert for a new ruling" % (
-                    tid, letter, which, ", ".join(gone) or "(none found)"))
-        f, (said, note) = _best(match), human_word(body)
-        if note and _answered("%s\n\n- %s human: %s\n" % (ac.THREAD_HEADING, said[0], said[1]),
-                              letter, which):
-            # the clear answer a note after the first one asks for (:func:`recorded`)
-            boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
-        return {"ref": tid, "status": status, "choice": letter,
-                "follow_up": f[0] if f else None, "filed": False}
+                "%s is %s on (%s) %s, but its follow-up %s is no longer live (cancelled or "
+                "rejected). When the human answers so again, record it with --force: the "
+                "ruling is taken up again and a new follow-up filed" % (
+                    tid, status, letter, which, on[2] or ", ".join(_dead_follow_ups(board, body))
+                    or "(none found)"))
+        # before the answer line: this move's reason is a note on the earlier one
+        boardlib.transition_ticket(board, tid, "in-progress", as_instance=ac.HUMAN, date=date,
+                                   reason="answered again; its follow-up is no longer live")
+        meta, body = boardlib.get_ticket(board, tid)[1:]
+        status, match, differing = meta.get("status"), [], [f for f in fus if f[2] != cls]
     if status not in ("open", "accepted", "in-progress"):
-        raise ac.AcademyError("%s is %s: a finished ruling is not answered again" % (tid, status))
+        raise ac.AcademyError(
+            "%s is %s%s: a finished ruling takes no other answer; ask the Expert for a new ruling"
+            % (tid, status, " on (%s) %s" % on[:2] if on else ""))
     if which == "decline":
         if not _last_word(body, letter, which):
-            boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
+            boardlib.append_to_ticket(board, tid, head + rest, as_instance=ac.HUMAN, date=date)
         reason = " ".join(str(comment).split()) or "declined via /academy:decide"
         boardlib.transition_ticket(board, tid, "rejected" if status == "open" else "cancelled",
                                    reason=reason, as_instance=ac.HUMAN, date=date)
@@ -1134,7 +1203,8 @@ def record(board, r, choice, comment="", workspace=None, date=None, ticket=None,
                 tid, _earlier(body) or "the keeper acted on the ruling", _acted(differing),
                 letter, which, advice))
     if not _last_word(body, letter, which):
-        boardlib.append_to_ticket(board, tid, text, as_instance=ac.HUMAN, date=date)
+        boardlib.append_to_ticket(board, tid, head + (_marker(board, r, ws) if answered else "")
+                                  + rest, as_instance=ac.HUMAN, date=date)
     filed, new, how, to = False, None, None, ""
     if match:
         new, how = _best(match)[:2]

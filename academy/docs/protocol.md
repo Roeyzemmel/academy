@@ -820,7 +820,14 @@ takes a list ((a), (b), or an option of the ticket that accepts one). It must st
 human's last word on the pass: a later `human decision:` wins, whatever it answers, on this
 ticket or on another decision ticket on the same pass (two different ones of one day on two
 tickets leave none). Any other line of theirs after the answer, or a cancelled follow-up, makes
-it unusable until they answer clearly (`/academy:decide` records the answer once more). The
+it unusable until they answer clearly: asked again, they give the same answer, and
+`decisions.py record <id> --choice <letter>` writes it once more on the delivered or closed
+ticket (#203). It writes nothing while the first answer stands, and refuses another answer
+(that takes a new ruling of the Expert's). When the follow-up was cancelled or rejected the
+new answer needs `--force`, takes the ruling up again and files a new follow-up. An answer
+given again after another ticket's of the same day says so in its line (`[after T-NNNN #<n>]`:
+that ticket, its thread entries then), which is how the two are ordered. A session's or an
+agent's line clears nothing, and an answers file run again is no new answer. The
 status is `proved-modulo` the ruled list. Without it neither list is taken, the union included. A ruling
 is on the pass it names: it does not carry through a later rewording of the statement.
 A ruling whose ask carries its own lettered options is read by them (#125): `record

@@ -189,6 +189,14 @@ class NotebookSetStatus(unittest.TestCase):
                      encoding="utf-8")
         self.refused(v, "proved", words=["settle-dependencies", "grounds.ruling"])
         self.refused(v, "proved", "--ruling", "T-0777", words=["grounds.ruling T-0777 cannot be applied"])
+        with K.mock.patch.object(tabled, "_ruled", return_value=tabled._said("proved", ())):
+            rc, err = self.set("FND-1", "proved", "--verdict", v, "--ruling", "T-0777")
+        self.assertEqual(rc, 0, err)
+        row = self.v2()["history"][0]                       # what core.stale.ruled reads back
+        self.assertIn("2026-10-12-T-0001/A.md on ruling T-0777)", row)
+        write(p.parent / "decision.md", "- outcome: `settle-dependencies`\n")
+        rec = type("R", (), {"fields": {"history": [row]}})()
+        self.assertEqual(stale.ruled(rec, p.parent)["pass"], "2026-10-12-T-0001")
 
     def test_a_non_primary_model(self):
         v = self.landed(("claude-opus-5-5", "claude-sonnet-5-5"))

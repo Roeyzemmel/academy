@@ -2256,7 +2256,7 @@ def _modulo_items(kb, items):
     return out, why
 
 
-def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None):
+def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None, ruling=None):
     """set-status on a schema-v2 file: the status (or lifecycle) line, the verdict's
     evidence row (when there is a verdict), the status note, and a history row, newest
     first. Line-preserving.
@@ -2295,6 +2295,8 @@ def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None):
         if vrow not in items:
             doc.add_item("evidence", vrow, after=after[:after.index("evidence")])
         why = f"verdict {_schema.evidence_cells(vrow)[1]}"
+        if re.match(r"^T-\d{4,}$", str(ruling or "").strip()):
+            why += f" on ruling {str(ruling).strip()}"      # read back by core.stale.ruled
     else:
         why = note or "no verdict"
     if human:
@@ -2429,7 +2431,8 @@ def cmd_set_status(args) -> int:
         old = _schema.state(e.v2) or "(none)"
         rewrite_status_v2(path, args.label,
                           _verdict_row(kb.root, vrel) if vrel else None,
-                          args.note, old, human=args.human, modulo=modulo)
+                          args.note, old, human=args.human, modulo=modulo,
+                          ruling=None if args.human else args.ruling)
     else:
         rewrite_status_file(path, e.path, args.label, vrel, args.note, old)
     # the change stands only if the kb still builds: otherwise the files are put back

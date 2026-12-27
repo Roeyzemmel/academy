@@ -508,9 +508,10 @@ _RE_USED = re.compile(r"(?i)\b(?P<be>(?:is|are|was|were|be|been|being|gets?)\s+(
                       r"invoking|quoted|quoting|read|reading)|(?P<alone>rel(?:y|ies|ied|ying)|appears?|stands?|counts?)"
                       r"|uses?|cites?|takes?|treats?|assumes?|invokes?|quotes?|reads)\b"
                       r"(?P<rest>(?:(?!\b(?:and|then|but)\b)[^.;:\n])*)$")
-#: what may follow a verb and is not its object: adverbs, then nothing or a preposition
+#: what may follow a verb and is not its object: adverbs, then nothing or a preposition ("as"
+#: too: in "the estimate GEO-143 treats as obvious as a claim" the verb has had its own, #203)
 _RE_NO_OBJECT = re.compile(r"(?i)^\s*(?:(?:\w+ly|only|also|twice|once|here|there|later|below|above|again|on|upon)\b\s*)*"
-                           r"(?:$|(?:in|at|for|by|from|to|within|throughout|without|with|during|before|after|under)\b)")
+                           r"(?:$|(?:in|at|for|by|from|to|within|throughout|without|with|during|before|after|under|as)\b)")
 _RE_RELATIVE = re.compile(r"(?i)\b(?:that|which|whom?|whose|what)\b")
 
 
@@ -1004,7 +1005,8 @@ def append_thread(body, who, text, date=None):
     if not RE_WHO.match(who):
         raise AcademyError("bad thread speaker %r" % who)
     date = date or today()
-    parts = str(text).strip().replace("\r\n", "\n").split("\n")
+    # a lone \r too: a file board reads it back as a line break, so it could forge a line (#203)
+    parts = str(text).strip().replace("\r\n", "\n").replace("\r", "\n").split("\n")
     entry = ["- %s %s: %s" % (date, who, parts[0])] + ["  " + p for p in parts[1:]]
     body = body.replace("\r\n", "\n")
     lines = body.split("\n")
