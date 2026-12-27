@@ -593,7 +593,8 @@ not auto-resumed.
 
 **Execution.** Nothing runs on its own. `/<role>:inbox` takes, in this order, the
 receiver's `in-progress` tickets (unfinished work is resumed before anything new
-starts), the relay parents ready for their return leg (5.2), then its `open` and
+starts), the relay parents ready for their return leg (5.2; a released one whose child is back
+included), then its `open` and
 `accepted` tickets, ordered by priority, then agenda position, then id. Blocked
 tickets are never taken except a return leg (a ticket carrying both `blocked_by` and
 `reopen_if` is a dead route and is never taken, return leg or not). It handles at most `budget.itemsPerRun` (at most 3) of them, serially, and after
@@ -720,7 +721,13 @@ refused `tickets_create`, parks the ticket on the human. The relays have no
 (and the parent waits on no `human`), the receiver's inbox takes the blocked parent again,
 and the workflow, without the relay, closes a delivered child (acting as its sender),
 moves the parent `blocked` -> `in-progress` -> `delivered` (`blocked -> delivered` is not
-a transition), and writes a short result pointing at the child. A `research`
+a transition), and writes a short result pointing at the child. A relay ticket that is not
+blocked but whose child is back (released by hand to `accepted`, or left `in-progress`) is
+taken for the same leg, from where it stands, never relayed again (#178): the inbox looks
+for the children its instance filed under it toward `final_to` that are `delivered` or
+`partial`, with none still out. A child already `closed` was concluded before (the relay
+was reopened for more), so it does not count. A relay that answers with a child that is
+already back is concluded at once, not blocked on it. A `research`
 ticket to the Expert with no `final_to` reads as `final_to: researcher`.
 
 **Hop limit.** A relay chain has at most `maxHops` (3) links. Only consecutive

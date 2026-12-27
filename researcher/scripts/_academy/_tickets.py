@@ -173,17 +173,50 @@ def relay_return_ready(meta, status_of, workspace=None):
     (or ``final_to`` the Expert) reads as ``final_to: researcher``, as research-intake
     reads it.
     """
-    if meta.get("status") != "blocked":
+    if meta.get("status") != "blocked" or not _relay_final(meta, workspace):
         return False
+    return released_waits(meta, status_of)
+
+
+def _relay_final(meta, workspace=None):
+    """The role a relay ticket is passed on to, beyond its receiver's own; None when
+    ``meta`` is no relay ticket (its receiver answers it)."""
     ft = meta.get("final_to")
     final = (ft if ft in ROLES else role_of(ft, workspace)) if ft else None
     receiver = role_of(meta.get("to"), workspace)
     if meta.get("kind") == "research" and receiver == "expert" and \
             final in (None, "expert"):
         final = "researcher"
-    if final is None or final == receiver:
-        return False
-    return released_waits(meta, status_of)
+    return final if final != receiver else None
+
+
+def relay_children_back(meta, metas, workspace=None):
+    """The ids of the children a released relay ticket was answered by (#178): ``meta`` is
+    a relay ticket that is ``open``, ``accepted`` or ``in-progress``, and ``metas`` (the
+    board's) hold children its receiver filed under it, toward ``final_to``, that are back
+    (``BACK``). Such a ticket is concluded with them, not relayed again. Empty when there
+    is none, or while another such child is still out. A child already ``closed`` was
+    concluded before: the relay was reopened for more than its answer. A rejected or
+    cancelled child answers nothing."""
+    if meta.get("status") not in ("open", "accepted", "in-progress"):
+        return []
+    final, receiver = _relay_final(meta, workspace), role_of(meta.get("to"), workspace)
+    if final not in CHAIN_DEFAULT or receiver not in CHAIN_DEFAULT[1:-1]:
+        return []                                # the ends of the chain relay nothing
+    at = CHAIN_DEFAULT.index(receiver)
+    step = CHAIN_DEFAULT[at + (1 if CHAIN_DEFAULT.index(final) > at else -1)]
+    back = []
+    for m in metas:
+        ft = m.get("final_to")
+        if (m.get("parent") != meta.get("id") or m.get("from") != meta.get("to")
+                or role_of(m.get("to"), workspace) != step
+                or (ft if ft in ROLES else role_of(ft, workspace)) != final):
+            continue
+        if m.get("status") in BACK:
+            back.append(str(m.get("id")))
+        elif m.get("status") not in TERMINAL:
+            return []
+    return back
 
 
 def released_waits(meta, status_of):

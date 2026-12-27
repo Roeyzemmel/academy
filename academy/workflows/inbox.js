@@ -276,6 +276,7 @@ const ROW = {
     // #124: why is asked for, never required (a clerk that leaves it out would lose the list); read as 'no reason given'
     route: { type: 'object', properties: { how: { type: 'string' }, target: { type: ['string', 'null'] }, why: { type: 'string' } }, required: ['how', 'target'] },
     return: { type: 'boolean' }, released: { type: 'boolean' },
+    children: { type: 'array', items: { type: 'string' }, description: 'a return leg: the children that are back (#178); empty when absent' },
     partial: { type: 'boolean', description: 'a partial ticket this instance sent, back with it (#100); false when absent' },
     reopens: { type: 'number', description: 'a partial row: its reopens so far; 0 when absent' },
     park: { type: 'boolean', description: 'a partial row reopened twice: it goes to the human; false when absent' }, over_budget: { type: ['string', 'null'] },
@@ -576,6 +577,8 @@ async function relayForward(row, inst, r) {
       notes.push(`${row.id}: relay child ${rel.child} refused by the check (${bad.join('; ')})`)
       return { outcome: 'blocked on human', detail: bad.join('; ') }
     }
+    // #178: a child filed before and back since is the answer: blocked on it again, the ticket looped (T-2624)
+    if (/^(delivered|partial)$/.test(c.status)) return relayReturn(Object.assign({}, row, { status: 'in-progress', children: [rel.child] }), inst)
     const m = await move(row, inst, `block-on: blocked, waiting_on [${rel.child}], reason "relayed to ${c.to} as ${rel.child}"`)
     return { outcome: m && m.ok ? `relayed as ${rel.child}` : 'unfinished', detail: rel.result, notes: rel.notes, child: rel.child, parked: !!(m && m.ok) }
   }
@@ -585,11 +588,15 @@ async function relayForward(row, inst, r) {
 
 async function relayReturn(row, inst) {
   // mechanical: no relay agent. The child is closed by its sender (this instance), the
-  // parent goes blocked -> in-progress -> delivered (blocked -> delivered is no transition)
+  // parent goes blocked -> in-progress -> delivered (blocked -> delivered is no transition). A relay
+  // released from blocked, or met in progress, waits on nothing: the listing names its child (#178)
+  const kids = row.children || []
+  const at = /^(open|accepted|in-progress)$/.test(row.status) && kids.length ? row.status : 'blocked'
+  const via = at === 'in-progress' ? 'in-progress' : `${at} -> in-progress`
   const m = await move(row, inst,
-    'return-leg: tickets_get the ticket; its child is the id in waiting_on. tickets_get the child. If the child is partial (#100: work done, deliverable not met), ' +
-    'move it closed (act as the child\'s from), then move this ticket blocked -> in-progress -> partial (status partial, act as its receiver) with result "partial: <the child id>: <the child\'s result>" and stop. If the child is delivered, ' +
-    'move it closed (act as the child\'s from). Then move this ticket blocked -> in-progress -> delivered (deliver: true) with result ' +
+    'return-leg: tickets_get the ticket; ' + (at === 'blocked' ? 'its child is the id in waiting_on' : `its child is ${kids.join(', ')}`) + '. tickets_get the child. If the child is partial (#100: work done, deliverable not met), ' +
+    'move it closed (act as the child\'s from), then move this ticket ' + via + ' -> partial (status partial, act as its receiver) with result "partial: <the child id>: <the child\'s result>" and stop. If the child is delivered, ' +
+    'move it closed (act as the child\'s from). Then move this ticket ' + via + ' -> delivered (deliver: true) with result ' +
     '"child <id> <its status>[; packets <ids>]"; a rejected or cancelled child is named as such.', `${row.id} return leg`)
   return { outcome: m && m.ok ? 'delivered (return leg)' : 'unfinished', detail: m ? m.detail : 'lost' }
 }

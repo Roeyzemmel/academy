@@ -176,6 +176,53 @@ class ReturnLegTests(Board):
         self.relay_parent("delivered")
         self.assertEqual(self.ids(return_legs=False), [])
 
+    def released_relay(self, child_status="delivered", status="accepted", **kw):
+        """T-2624: the relay released to accepted once its child T-2627 was delivered."""
+        self.put("T-0002", **dict(dict(status=child_status, frm=INST, to="scientist@t",
+                                       kind="research", parent="T-0001", final_to="scientist"), **kw))
+        self.put("T-0001", status=status, kind="research", frm="expert@t", final_to="scientist")
+
+    def test_a_released_relay_whose_child_is_back_is_concluded_not_relayed_again(self):
+        """#178: it was relayed again, re-blocked on the delivered child, and never delivered."""
+        for status in ("open", "accepted", "in-progress"):
+            for back in ("delivered", "partial"):
+                self.released_relay(back, status)
+                for all_ in (False, True):
+                    rows, _ = core.select(self.board, INST, 3, all=all_, route=route)
+                    r = next(x for x in rows if x["id"] == "T-0001")
+                    self.assertTrue(r["return"], (status, back))
+                    self.assertEqual(r["children"], ["T-0002"])
+                    self.assertIn("return leg", r["route"]["why"])
+
+    def test_a_released_relay_is_a_return_leg_only_for_a_relay_child_that_is_back(self):
+        for kw in ({"child_status": "open"}, {"child_status": "in-progress"},
+                   {"child_status": "blocked", "waiting_on": ["human"]},
+                   {"child_status": "rejected"}, {"child_status": "cancelled"},
+                   # concluded once: a reopened relay is asked for more, not for the same answer
+                   {"child_status": "closed"},
+                   {"parent": "T-0009"}, {"frm": "expert@t"}, {"to": "expert@t"},
+                   {"final_to": None}):
+            self.released_relay(**kw)
+            rows, _ = core.select(self.board, INST, 9, route=route)
+            r = next(x for x in rows if x["id"] == "T-0001")
+            self.assertFalse(r["return"], kw)
+            self.assertEqual(r["children"], [])
+            shutil.rmtree(self.board)
+        # an ordinary ticket with a delivered child is worked, not returned
+        self.put("T-0002", status="delivered", frm=INST, to="scientist@t", parent="T-0001")
+        self.put("T-0001", status="accepted")
+        self.assertFalse(core.select(self.board, INST, 9, route=route)[0][0]["return"])
+
+    def test_a_relay_with_a_child_still_out_waits_for_it(self):
+        self.released_relay()
+        self.put("T-0003", status="in-progress", frm=INST, to="scientist@t", kind="research",
+                 parent="T-0001", final_to="scientist")
+        self.assertFalse(core.select(self.board, INST, 9, route=route)[0][0]["return"])
+
+    def test_a_blocked_return_leg_names_its_children(self):
+        self.relay_parent("delivered")
+        self.assertEqual(core.select(self.board, INST, 3, route=route)[0][0]["children"], ["T-0002"])
+
     def test_ordinary_rows_carry_return_false(self):
         self.put("T-0001")
         rows, _ = core.select(self.board, INST, 3, route=route)

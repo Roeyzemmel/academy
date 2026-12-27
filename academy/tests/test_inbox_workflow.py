@@ -313,6 +313,35 @@ class InboxWorkflowTests(unittest.TestCase):
                                   "check T-7", "T-9 return leg", "check T-9"])
         self.assertEqual(res["taken"][1]["outcome"], "delivered (return leg)")
 
+    def test_a_released_relay_with_its_child_back_is_concluded(self):
+        """#178: T-2624, released to accepted after T-2627 was delivered."""
+        r = dict(row("T-2624", target="paper-liaison", kind="apply", ret=True, frm="researcher@f",
+                     to="expert@t", final_to="author"), status="accepted", children=["T-2627"])
+        res, labels, calls = self.run_wf({"list": [{"instances": [inst("expert@t", [r])]}],
+                                          "T-2624 return leg": [OK], "check T-2624": [DONE]})
+        self.assertEqual(labels, ["list", "T-2624 return leg", "check T-2624"])
+        p = calls[1]["prompt"]
+        self.assertIn("its child is T-2627", p)
+        self.assertNotIn("the id in waiting_on", p)
+        self.assertIn("accepted -> in-progress -> delivered", p)
+        self.assertEqual(res["taken"][0]["outcome"], "delivered (return leg)")
+
+    def test_a_relay_that_finds_its_child_back_is_concluded_never_blocked_on_it(self):
+        r = row("T-7", target="paper-liaison", kind="note", frm="researcher@f", to="expert@t",
+                final_to="author")
+        fwd = {"decision": "forward", "result": "x", "result_detail": "", "child": "T-8", "notes": []}
+        ch = child("T-8", "T-7", "expert@t", "author@t", "note", "author")
+        for st, back in (("delivered", True), ("partial", True), ("open", False), ("closed", False)):
+            last = "T-7 return leg" if back else "T-7 block-on"
+            res, labels, calls = self.run_wf({
+                "list": [{"instances": [inst("expert@t", [r])]}], "T-7 start": [OK],
+                "paper-liaison T-7": [fwd], "get T-8": [dict(ch, status=st)],
+                last: [OK], "check T-7": [DONE]})
+            self.assertEqual(labels[-2:], [last, "check T-7"], st)
+            if back:
+                self.assertIn("its child is T-8", calls[-2]["prompt"])
+                self.assertEqual(res["taken"][0]["outcome"], "delivered (return leg)")
+
     def test_for_main_stops_in_order(self):
         rows = [row("T-1", how="skill", target="researcher:settle", kind="review-experiment", to="expert@t"),
                 row("T-2", how="human", target="human", kind="decision", to="expert@t")]
