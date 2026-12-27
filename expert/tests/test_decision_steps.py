@@ -281,6 +281,20 @@ class StepsConsistency(unittest.TestCase):
         self.assertEqual(len(anomalies(res, "run A steps: steps entry 'step 9 GAP'")), 1)
 
 
+    def test_a_modulo_taken_from_a_step_is_in_canonical_spelling(self):
+        """#191: the modulo an item lacks and its closure's steps carry is added as the
+        table spells it, so an established card leaves nothing pending."""
+        m, c = "bib:AW21#Remark 3.4", "bib:AW21#Remark3.4"
+        steps = ALL_10_1.replace("<1>5 CONFIRMED", "<1>5 CONFIRMED modulo " + m)
+        kw = {"items": "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED", "modulo": "none"}
+        r = decide(run(steps=steps, **kw), run(run_="B", steps=steps, **kw),
+                   steps_json(established=()), established_of=lambda items, _s: {
+                       i: {"status": "cited"} for i in items if i == c})
+        self.assertEqual(r["items"]["C3"]["modulo"], [c], r["items"]["C3"])
+        self.assertEqual(r["items"]["C3"]["pending_inputs"], [])
+        self.assertEqual((r["modulo"], r["pending_inputs"]), ([c], []))
+
+
 class StepsDisagreement(unittest.TestCase):
     def test_a_disagreement_names_the_steps(self):
         a = run()

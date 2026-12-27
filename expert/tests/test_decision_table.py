@@ -2727,12 +2727,46 @@ class AmendReviewTests(unittest.TestCase):
                                                             "paper:lem:x2")})
         self.assertEqual((r["outcome"], r["pending_inputs"]), ("confirmed", []), r)
 
-    def test_the_items_of_a_blind_pair_keep_their_spelling(self):
-        """Only the amend table adds the items' inputs to the run's own."""
-        m = "bib:EMM15#Theorem 2.1"
-        a, b = (with_items(rec("CONFIRMED", modulo=m, run=x), "C1 CONFIRMED modulo " + m)
-                for x in "AB")
-        self.assertEqual(dt.decide(a, b)["proposed_items"], {"C1": ["proved-modulo", m]})
+    def test_an_items_inputs_of_a_blind_pair_are_read_in_canonical_spelling(self):
+        """#191, s1:GEO-125 (T-2548): the runs wrote ``Remark 3.4``, the table held it under
+        ``Remark3.4``, so an established input stayed in ``pending_inputs``."""
+        m, c = "bib:AW21#Remark 3.4", "bib:AW21#Remark3.4"
+        a, b = (with_items(rec("CONFIRMED", modulo=m, run=x), "C1 CONFIRMED; C2 CONFIRMED "
+                           "modulo " + m) for x in "AB")
+        r = dt.decide(a, b)
+        self.assertEqual(r["proposed_items"], {"C1": ["proved"], "C2": ["proved-modulo", c]})
+        self.assertEqual((r["modulo"], r["pending_inputs"], r["recolour"]), ([c], [c], False))
+        asked = []
+
+        def est(items, _s):
+            asked.extend(items)
+            return {i: {"status": "cited"} for i in items if i == c}
+        for kw in ({"established_of": est}, {"established": [m]}, {"established": [c]}):
+            with self.subTest(kw=sorted(kw)):
+                r = dt.decide(a, b, **kw)
+                # the proposal is the same: only what is pending is read right
+                self.assertEqual(r["proposed_status"], "proved-modulo")
+                self.assertEqual(r["proposed_items"]["C2"], ["proved-modulo", c])
+                self.assertEqual((r["modulo"], r["pending_inputs"]), ([c], []))
+                self.assertEqual(r["file_items"], [])
+        self.assertNotIn(m, asked)
+
+    def test_two_spellings_on_the_items_of_a_blind_pair_are_one_input(self):
+        """#191: one input written two ways by A and B is no difference to settle, and an
+        input only an item names is looked up as established."""
+        a = with_items(rec("CONFIRMED"), "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        b = with_items(rec("CONFIRMED", run="B"), "C1 CONFIRMED modulo bib:EMM15#Theorem-2.1")
+        r = dt.decide(a, b, established_of=lambda items, _s: {
+            i: {"status": "cited"} for i in items if i == "bib:EMM15#Theorem2.1"})
+        self.assertEqual((r["outcome"], r["modulo"], r["pending_inputs"]),
+                         ("confirmed-modulo", ["bib:EMM15#Theorem2.1"], []), r)
+
+    def test_a_different_pinpoint_of_an_item_stays_another_input(self):
+        a = with_items(rec("CONFIRMED"), "C1 CONFIRMED modulo bib:EMM15#Theorem 2.1")
+        b = with_items(rec("CONFIRMED", run="B"), "C1 CONFIRMED modulo bib:EMM15#Theorem 2.2")
+        r = dt.decide(a, b, established=["bib:EMM15#Theorem 2.1"])
+        self.assertEqual(r["items"]["C1"]["outcome"], "settle-dependencies", r)
+        self.assertIsNone(r["proposed_status"])
 
 
 class WeakItemTests(unittest.TestCase):

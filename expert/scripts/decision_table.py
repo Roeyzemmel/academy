@@ -133,10 +133,10 @@ Mechanical rules applied before the table:
   (``definition`` / ``def`` / ``defn``, looked up through the registry engine), or, when
   the registry cannot be read or has no such record, when its label starts with
   ``defn:`` / ``def:`` or its id with ``DEF-``. A ``bib:`` input is never one.
-* One input, one spelling (#103): before any comparison every modulo list (and
-  ``--established``) is normalised by ``normalise_modulo``: split only on top-level
-  commas (a list landed split inside brackets is rejoined), a pointer's trailing text
-  dropped, an unqualified label qualified with the subject's namespace, an alias
+* One input, one spelling (#103): before any comparison every modulo list (a run's own,
+  its items' and its steps', #191, and ``--established``) is normalised by
+  ``normalise_modulo``: split only on top-level commas (a list landed split inside
+  brackets is rejoined), a pointer's trailing text dropped, an unqualified label qualified with the subject's namespace, an alias
   resolved to its record id, and a pinpoint's punctuation between word and number
   removed (``#Thm-2.6`` = ``#Thm2.6``). A ``disagreement`` that remains carries
   ``modulo_options``: the union and the intersection, the ruling's two options.
@@ -1431,49 +1431,43 @@ def _grounds(recs, modulo, note, producer_role=""):
 
 
 def _canon_rec(rec, canon):
-    if not rec or not any(rec.get(k) for k in LIST_FIELDS):
+    """``rec`` with every modulo list in canonical spelling: its own (``LIST_FIELDS``), its
+    items' and its steps' (#191: a list left as written was a second input to every
+    comparison, and never matched an established one). ``_item_inputs``: what the items and
+    steps name, for :func:`_all_inputs`."""
+    if not rec or not any(rec.get(k) for k in LIST_FIELDS + ("items", "steps")):
         return rec
+    subj = rec.get("subject")
     out = dict(rec)
     for k in LIST_FIELDS:
         if rec.get(k):
-            out[k] = normalise_modulo(rec[k], rec.get("subject"), canon)
+            out[k] = normalise_modulo(rec[k], subj, canon)
     if out.get("modulo") != list(rec.get("modulo") or []):
         out["modulo_as_written"] = list(rec["modulo"])
+    named = []
+    for k in ("items", "steps"):
+        if rec.get(k):
+            out[k] = {n: dict(v, modulo=normalise_modulo(v.get("modulo"), subj, canon))
+                      for n, v in rec[k].items()}
+            named += [m for v in out[k].values() for m in v["modulo"] if m not in named]
+    out["_item_inputs"] = named
     return out
 
 
-def _canon_pair(rec_a, rec_b, canon, primary=None):
-    """The items' modulo lists of a pair the amend table decides, in canonical spelling too:
-    it adds them to the runs' own (``_read_by_items``), where another spelling would be a
-    second input. A blind pair is left as it is: ``decide_items`` reads its items."""
-    if not _amend_pair(rec_a, rec_b, primary):
-        return rec_a, rec_b
-    out = []
-    for rec in (rec_a, rec_b):
-        if rec and rec.get("items"):
-            rec = dict(rec, items={
-                k: dict(v, modulo=normalise_modulo(v.get("modulo"), rec.get("subject"), canon))
-                for k, v in rec["items"].items()})
-            rec["_item_inputs"] = [m for v in rec["items"].values() for m in v["modulo"]]
-        out.append(rec)
-    return tuple(out)
-
-
-def _canon_chain(rec, canon, depth=0, primary=None):
+def _canon_chain(rec, canon, depth=0):
     """``_canon_rec`` on ``rec`` and on every record of its reword chain (``_base``)."""
     out = _canon_rec(rec, canon)
     if out and out.get("_base") and depth < MAX_CHAIN:
         ba, bb, notes = out["_base"]
         out = dict(out)
-        out["_base"] = _canon_pair(_canon_chain(ba, canon, depth + 1, primary),
-                                   _canon_chain(bb, canon, depth + 1, primary),
-                                   canon, primary) + (notes,)
+        out["_base"] = (_canon_chain(ba, canon, depth + 1),
+                        _canon_chain(bb, canon, depth + 1), notes)
     return out
 
 
 def _all_inputs(recs, depth=0):
-    """Every modulo / suggested input of ``recs`` (their items' too, for the amend table:
-    ``_canon_pair``) and of their reword chains (canonical, in first-seen order)."""
+    """Every modulo / suggested input of ``recs`` (their items' and steps' too) and of
+    their reword chains (canonical, in first-seen order)."""
     out = []
     for r in recs:
         if not r:
@@ -1538,25 +1532,22 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     dep_notes = []
     rec_a = _check_deps(rec_a, exists, dep_notes)
     rec_b = _check_deps(rec_b, exists, dep_notes)
-    rec_a, rec_b = _canon_pair(rec_a, rec_b, canon, primary)
     if base:
-        base = tuple(_canon_chain(r, canon, primary=primary) for r in base)
-        base = _canon_pair(*(base + (None, None))[:2], canon, primary) + base[2:]
+        base = tuple(_canon_chain(r, canon) for r in base)
     est_info = {}
+    subj = (rec_a or {}).get("subject") or ""
+    established = normalise_modulo(established, subj, canon)
     if established_of is not None:
-        subj = (rec_a or {}).get("subject") or ""
         cands = _all_inputs([rec_a, rec_b] + list(base or ()))
         try:
             est_info = dict(established_of(cands, subj) or {})
         except Exception:        # noqa: BLE001 -- the registry read is best effort
             est_info = {}
-        established = list(normalise_modulo(established, subj, canon)) + sorted(est_info)
+        established += sorted(est_info)
     step_info = None
     if steps and (steps.get("steps") or steps.get("_error")) and not is_reword(rec_a) \
             and not (is_amend(rec_a) or is_amend(rec_b)):
-        subj = (rec_a or {}).get("subject") or ""
-        rec_a, rec_b, step_info = check_steps(
-            rec_a, rec_b, steps, normalise_modulo(established, subj, canon))
+        rec_a, rec_b, step_info = check_steps(rec_a, rec_b, steps, established)
     whole_a, whole_b, weak_notes = rec_a, rec_b, []
     if not is_reword(rec_a) and not _amend_pair(rec_a, rec_b, primary):
         reg = items_of(rec_a["subject"]) if items_of is not None and (rec_a or {}).get(
