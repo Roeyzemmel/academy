@@ -156,6 +156,35 @@ class CarriedTests(LeftoverBase):
         self.assertEqual(ship.current(self.sub), "main")
 
 
+class CarriedReviewTests(LeftoverBase):
+    """Review of 31959dd."""
+
+    @unittest.expectedFailure
+    def test_files_carried_into_a_refusal_after_the_switch_are_listed(self):
+        self.author_home(self.sub)
+        run(self.sub, "commit", "-q", "-am", "author home")
+        self.write(self.sub, "reviews/A.md", "T-0001's\n")
+        self.pending("T-0001", {"sub": ["reviews/A.md"]})
+        self.env("STUB_FINDINGS", json.dumps({"x": "bad"}))
+        rc, out, err = self.check(["claims/c.md"])
+        self.assertEqual((rc, ship.current(self.sub)), (1, self.new))     # moved, then refused
+        self.assertIn("reviews/A.md", out)
+
+    @unittest.expectedFailure
+    def test_a_finished_tickets_deletion_is_not_undone_by_the_switch(self):
+        self.write(self.sub, "reviews/A.md", "v1\n")
+        run(self.sub, "add", "-A")
+        run(self.sub, "commit", "-q", "-m", "a")
+        run(self.sub, "switch", "-q", "-c", self.new)
+        self.write(self.sub, "reviews/A.md", "v2\n")
+        run(self.sub, "commit", "-q", "-am", "differs")
+        run(self.sub, "switch", "-q", self.old)
+        os.remove(os.path.join(self.sub, "reviews", "A.md"))             # T-0001's, unshipped
+        self.pending("T-0001", {"sub": ["reviews/A.md"]})
+        self.check(["claims/c.md"])
+        self.assertFalse(os.path.exists(os.path.join(self.sub, "reviews", "A.md")))
+
+
 class StatusTests(LeftoverBase):
     def test_status_names_the_files_no_checkpoint_shipped(self):
         self.write(self.sub, "reviews/A.md", "unshipped\n")

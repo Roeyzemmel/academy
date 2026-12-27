@@ -165,6 +165,32 @@ class ManifestEndToEnd(unittest.TestCase):
         self.assertEqual(run(self.paper, "branch", "--show-current"), "2026-11-19/notes/author")
         self.assertIn("main.tex", run(self.paper, "status", "--porcelain"))
 
+    # Review of 31959dd: what is "left to the live run" is taken out of the pending manifest
+    @unittest.expectedFailure
+    def test_a_retry_beside_a_live_run_keeps_the_unshipped_part(self):
+        self.ticket("delivered")
+        self.put(self.paper, "main.tex", "the human's\n")
+        self.snapshot()
+        self.work()                      # paper refused (main.tex): the evidence row stays pending
+        self.check()
+        self.assertEqual(ac.load_pending(self.root, TID)["repos"], {"paper": ["claims/paper/lem-x.md"]})
+        ac.lease_take(self.root, "inbox-author", {"paper": ["author@t"]})
+        self.check()                     # the same ticket again, while the Author's run is live
+        self.assertEqual((ac.load_pending(self.root, TID) or {}).get("repos"),
+                         {"paper": ["claims/paper/lem-x.md"]})
+
+    @unittest.expectedFailure
+    def test_a_file_left_to_a_live_run_is_still_recorded_somewhere(self):
+        # written by a script (no touch entry) into a home the Author's run holds; that run
+        # never claims it (it is dirty before its next snapshot)
+        self.ticket("delivered")
+        self.snapshot()
+        self.work()
+        ac.lease_take(self.root, "inbox-author", {"paper": ["author@t"]})
+        self.check()
+        self.assertEqual((ac.load_pending(self.root, TID) or {}).get("repos"),
+                         {"paper": ["claims/paper/lem-x.md"]})
+
     def test_a_path_dirty_before_the_ticket_is_not_committed(self):
         self.ticket("delivered")
         run(self.lib, "switch", "-q", "-c", self.ship.run_branch_name("inbox-all", "expert"))

@@ -237,5 +237,44 @@ class PushTimeoutTests(TagBase):
         self.assertIn("could not be asked", out)
 
 
+class TagReviewTests(TagBase):
+    """Review of 31959dd."""
+
+    @unittest.expectedFailure
+    def test_the_printed_restore_command_works_from_the_workspace_root(self):
+        self.hook("echo 'HTTP 403' >&2; exit 1")
+        self.ticket("T-0001", "one.txt")
+        self.merged()
+        rc, out, err = self.ship("tags", "sub", "--drop-merged")
+        self.assertEqual(rc, 0, out + err)
+        cmd = out.split("undo: ")[1].split(")")[0].split()
+        p = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.tags(), ["ticket/T-0001/1"])
+
+    @unittest.expectedFailure
+    def test_tags_push_does_not_publish_what_the_push_gate_refused(self):
+        self.ticket("T-0001", "one.txt")
+        self.write(self.sub, "ship.json", json.dumps({"pushGate": [{"name": "s", "run": [
+            "{python}", "-c", "import os,sys; sys.exit(os.path.exists('bad.txt'))"]}]}))
+        self.write(self.sub, "bad.txt")
+        rc, out, err = self.cp("--ticket", "T-0002", "--run", RUN)
+        self.assertIn("PUSH FAILED", out)
+        tip = run(self.sub, "rev-parse", "HEAD")
+        self.ship("tags", "sub", "--push")
+        p = subprocess.run(["git", "-C", self.remote, "cat-file", "-e", tip], capture_output=True)
+        self.assertNotEqual(p.returncode, 0, "the refused commit reached the remote")
+
+    @unittest.expectedFailure
+    def test_two_network_errors_are_not_a_refusal(self):
+        self.hook("echo 'Connection reset by peer' >&2; exit 1")
+        self.ticket("T-0001", "one.txt")
+        self.ticket("T-0002", "two.txt")
+        os.remove(os.path.join(self.remote, "hooks", "pre-receive"))
+        self.ticket("T-0003", "three.txt")                      # the network is back
+        self.assertEqual(self.tags(self.remote),
+                         ["ticket/T-0001/1", "ticket/T-0002/1", "ticket/T-0003/1"])
+
+
 if __name__ == "__main__":
     unittest.main()
