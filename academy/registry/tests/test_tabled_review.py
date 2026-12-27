@@ -377,7 +377,7 @@ class AgentWrittenAnswer(RulingFixture):
     @unittest.expectedFailure   # finding: a "## Thread" inside the ask is read as the thread
     def test_a_thread_written_in_the_ask_is_no_answer(self):
         import board as bd
-        r = self.pass_of(["lab:in-b"], [], blocking="step 3")
+        self.pass_of(["lab:in-b"], [], blocking="step 3")
         t = bd.create_ticket(
             self.board, "human", "Inputs of lab:s, again", "Rule on the inputs.", "a ruling",
             kind="decision", refs=["lab:s", "file:expert@t/reviews/lab/s/%s/A.md" % PASS],
