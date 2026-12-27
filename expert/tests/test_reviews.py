@@ -652,6 +652,43 @@ class HashFromRegistryTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("ns:id", err)
 
+    def test_resolve_gives_the_registry_id_of_an_alias(self):
+        """#166: a claim passed by an old label is resolved once, and the commands that open or
+        hash a pass name the id instead of working under the alias."""
+        self.sb.write("nbhome/objects/claim/GEO-1.md", S1_GEO.replace(
+            "status: open\n", "status: open\naliases: [N22]\n", 1))
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        rec = ("---\nid: paper:%s\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+               "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n")
+        for i in ("prop:x", "lem:y", "lem:z"):
+            self.sb.write("paperhome/claims/paper/%s.md" % i.replace(":", "__"), rec % i)
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{cor}[X] \\label{cor:x} \\label{prop:x}\nX holds: \\begin{equation}\\label{eq:q} 1 "
+                      "\\end{equation}\n\\end{cor}\n\\begin{lem}\\label{lem:y}\\label{lem:z}\\label{lem:w} Y. \\end{lem}\n"
+                      "\\begin{lem}\\label{lem:alone} Z. \\end{lem}\n")
+        for given, want in (("s1:GEO-1", "s1:GEO-1"), ("s1:N22", "s1:GEO-1"), ("paper:prop:x", "paper:prop:x"),
+                            ("paper:cor:x", "paper:prop:x"), ("paper:lem:y", "paper:lem:y")):
+            code, out, err = self.run_cli("resolve", given)
+            self.assertEqual((code, str(out).strip()), (0, want), err)
+        for given, word in (("s1:GEO-99", "no record"), ("paper:lem:w", "paper:lem:y, paper:lem:z"),
+                            ("paper:lem:alone", "no record"), ("paper:eq:q", "no record"), ("GEO-1", "ns:id")):
+            code, out, err = self.run_cli("resolve", given)
+            self.assertEqual(code, 1, given)
+            self.assertIn(word, err)
+        for given, want in (("s1:N22", "s1:GEO-1"), ("paper:cor:x", "paper:prop:x")):
+            for args in (("hash", "--claim", given), ("new-pass", given, "--ticket", "T-0001"),
+                         ("snapshot", given, "2026-10-31-T-0001"), ("steps-json", given, "2026-10-31-T-0001")):
+                code, out, err = self.run_cli(*args)
+                self.assertEqual(code, 1, (args, out))
+                self.assertIn("is another name of %s" % want, err)
+        code, out, err = self.run_cli("new-pass", "paper:prop:x", "--ticket", "T-0001", "--home", self.sb.lib)
+        self.assertEqual(code, 0, err)
+
     def test_hash_claim_and_file_are_exclusive(self):
         code, out, err = self.run_cli("hash", "--claim", "s1:GEO-1", "--text", "x")
         self.assertNotEqual(code, 0, out)

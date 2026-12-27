@@ -63,7 +63,7 @@ NOTEX = json.dumps({"tex": False, "written": "", "kept": False, "attested": "", 
                     "reviewed": "", "reviewed_hash": "", "current": "", "current_hash": "",
                     "changed": False, "reason": "not a paper statement"})
 PREP = {"ok": True, "stop_reason": "", "pass": "2026-10-31-T-0001", "snapshot": NOTEX,
-        "pass_dir": "/lib/reviews/paper/x/2026-10-31-T-0001", "statement_hash": "abcdef12",
+        "pass_dir": "/lib/reviews/paper/lem-x/2026-10-31-T-0001", "statement_hash": "abcdef12",
         "location": "sections/a.tex:lem:x", "bundle": "", "ticket": "T-0001",
         "falsifier": FALS, "inputs": [],
         "researcher": "researcher@main", "researcher_why": "the Researcher owning the namespace"}
@@ -99,6 +99,64 @@ class GateTests(unittest.TestCase):
                                       "conclude": DONE})
         self.assertEqual(labels, ["prepare", "run A", "table A", "conclude"])
         self.assertIn("run B skipped by design", " ".join(out["result"]["notes"]))
+
+    def test_a_claim_passed_by_an_alias_is_worked_under_its_registry_id(self):
+        """#166 (T-2316, T-2263): the pass is opened and hashed under the registry id, so the
+        brief, the landing folder and the re-hash take that id too."""
+        prep = dict(PREP, claim="paper:prop:x", pass_dir="/lib/reviews/paper/prop-x/2026-10-31-T-0001")
+        done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
+        out, labels, calls = self.run_wf({
+            "prepare": prep, "run A": "report", "table A": tab("CONFIRMED", "awaiting-b", True),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done},
+            claim="paper:cor:x")
+        self.assertEqual(labels, ["prepare", "run A", "table A", "run B", "table B", "conclude"])
+        for c in calls[1:-1]:
+            self.assertNotIn("paper:cor:x", c["prompt"], c["label"])
+        self.assertIn("claim: paper:prop:x\n", calls[-1]["prompt"])      # its notes name the alias
+        self.assertIn("subject: paper:prop:x", calls[1]["prompt"])
+        self.assertIn("hash --claim paper:prop:x", calls[2]["prompt"])
+        self.assertEqual(out["result"]["claim"], "paper:prop:x")
+        self.assertIn("paper:cor:x is another name of paper:prop:x", " ".join(out["result"]["notes"]))
+        self.assertIn("reviews.py resolve paper:cor:x", calls[0]["prompt"])
+
+    def test_a_pass_folder_of_another_id_starts_no_run(self):
+        prep = dict(PREP, pass_dir="/lib/reviews/paper/prop-x/2026-10-31-T-0001")
+        for claim in ({}, {"claim": ""}, {"claim": "paper:cor:x"}, {"claim": "nonsense"}, {"claim": "s1:X"}):
+            out, labels, _ = self.run_wf({"prepare": dict(prep, **claim)}, claim="paper:cor:x")
+            self.assertEqual((labels, out["result"]["outcome"]), (["prepare"], "not-started"), claim)
+            self.assertIn("reviews.py resolve", out["result"]["reason"])
+
+    def test_an_empty_re_hash_is_asked_again_and_never_read_as_moved(self):
+        """#166: a re-hash that returns nothing says nothing of the statement."""
+        none = tab("CONFIRMED", "awaiting-b", True, hash_now="")
+        done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": none, "table A (hash again)": tab("CONFIRMED", "awaiting-b", True),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done})
+        self.assertEqual(labels, ["prepare", "run A", "table A", "table A (hash again)", "run B", "table B", "conclude"])
+        for h in ("", "unknown", "refused: no record"):
+            out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report", "table A": none,
+                                          "table A (hash again)": dict(none, hash_now=h)})
+            self.assertEqual(labels[-1], "table A (hash again)")
+            res = out["result"]
+            self.assertEqual(res["outcome"], "table-anomaly")
+            self.assertNotIn("moved", " ".join(res["notes"]) + res["reason"])
+            self.assertIn("B not launched", res["reason"])
+            self.assertIn("stays open", res["reason"])
+        # a statement that did move is still said to have moved
+        out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report",
+                                      "table A": tab("CONFIRMED", "awaiting-b", True, hash_now="99999999"),
+                                      "conclude": DONE})
+        self.assertIn("statement moved under the review", " ".join(out["result"]["notes"]))
+
+    def test_an_empty_re_hash_after_b_settles_nothing_and_stays_open(self):
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": tab("CONFIRMED", "awaiting-b", True), "run B": "report",
+            "table B": tab("CONFIRMED", "settle-dependencies", run="B", hash_now=""),
+            "table B (hash again)": tab("CONFIRMED", "settle-dependencies", run="B", hash_now="")})
+        self.assertEqual(labels[-1], "table B (hash again)")
+        self.assertEqual(out["result"]["outcome"], "table-anomaly")
+        self.assertIn("not settled", out["result"]["reason"])
 
     def test_a_confirmed_launches_b_with_the_identical_brief(self):
         done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
@@ -987,7 +1045,7 @@ class AmendPaperStatementTests(unittest.TestCase):
             self.assertIn("reviews.py snapshot", r["reason"])
             self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r)
         # a claim of another namespace is not held to it
-        prep = dict(PREP)
+        prep = dict(PREP, pass_dir="/lib/reviews/flat/GEO-1/2026-10-31-T-0001")
         prep.pop("snapshot")
         _o, labels, _c = self.run_wf({"prepare": prep, "run A": "r",
                                       "table A": tab("GAP", "single-negative"), "conclude": DONE},

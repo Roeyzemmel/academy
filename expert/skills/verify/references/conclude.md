@@ -23,6 +23,12 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   in-progress` (receiver transitions). The review costs two reviewer runs plus you;
   that cost is the route's, counted by the run that launched you (`budget.md` rule 7).
   The ticket's own `budget` field gates nothing: never block a ticket to ask for budget.
+- **Resolve the id.** `py $E/reviews.py resolve <id>` prints the registry id a name stands
+  for: itself, or the record whose old label (in a paper, a second `\label` on the same
+  environment) it is. Use the printed id everywhere below; the brief's `subject` decides
+  where a run lands, so an old label there strands it beside the pass (#166, T-2316).
+  `hash`, `new-pass`, `snapshot` and `steps-json` refuse an old label, naming the id. A
+  re-hash that prints no hash says nothing of the statement: never read it as "moved".
 - **Pin the statement.** `claims_show {id}` gives the statement and where it lives. For
   a statement of a tex file, `py <academy repo>/author/scripts/statement.py <label>
   --where --home <the Author home>` prints its file and the line ranges of the statement

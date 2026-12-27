@@ -1,5 +1,8 @@
 """reviews.py -- where proof-review records live, and the statement hash.
 
+    py reviews.py resolve NS:NAME                     the registry id NAME stands for (#166):
+                                                      itself, or the record whose old label
+                                                      it is; the commands below refuse one
     py reviews.py hash --claim NS:ID                  the registry engine's statement hash of
                                                       a record: the one to pin a pass on (T-0464)
     py reviews.py hash --claim NS:ID --item KEY       the hash of one item of a structured
@@ -337,6 +340,52 @@ def registry_statement(subject):
     if text is None or not h:
         return None, None
     return text, h
+
+
+def resolve_subject(subject):
+    """``(registry id, why)`` of the record ``subject`` names (#166): the id itself, or the
+    record it is another name of -- an old label the registry resolves (a notebook's
+    ``aliases``), or for a paper a second ``\\label`` of the environment that carries the
+    record's. The id is None when there is none, or more than one, and ``why`` says so."""
+    ns, name = split_subject(subject)
+    if not ns:
+        return None, "%r is not a namespaced id (ns:id)" % subject
+    st = _registry_store(ns)
+    if st is None:
+        return None, "the registry of %s cannot be read (no home, or no engine)" % ns
+    try:
+        rid, _exact = st.lookup(name)
+        if rid is not None:
+            return "%s:%s" % (ns, rid), ""
+        named = _same_environment(ns, st, name)
+    except Exception as exc:
+        return None, "the registry of %s cannot be read (%s)" % (ns, exc)
+    if len(named) == 1:
+        return "%s:%s" % (ns, named[0]), ""
+    if named:
+        return None, "%s stands on the statement of several records (%s): name one" % (
+            subject, ", ".join("%s:%s" % (ns, n) for n in named))
+    return None, "no record of %s has the id or the old label %s" % (ns, name)
+
+
+def _same_environment(ns, st, label):
+    """The records of the paper ``ns`` whose own label stands on the environment that carries
+    ``label`` as its own."""
+    from registry.core import model
+    from registry.profiles import fsl
+    if _namespace_home(ns)[1] != "paper":
+        return []
+    env = fsl._paper_statement(st.home, label) or ""
+    own = [re.search(r"\{([^{}]*)\}", env[s:e]).group(1).strip() for s, e in model.own_label_spans(env)]
+    return sorted(x for x in own if x in st.records) if label in own else []
+
+
+def _other_name(subject):
+    """The refusal for a ``subject`` that is only another name of a record, or ''."""
+    rid = resolve_subject(subject)[0]
+    if rid is None or rid == str(subject).strip():
+        return ""
+    return "%s is another name of %s: use that id (a pass and its runs are filed under it)" % (subject, rid)
 
 
 def supersedes_closure(subject, supersedes_of=None, limit=64):
@@ -1094,6 +1143,9 @@ def main(argv=None):
     g.add_argument("--file", help="hash this text as given (a statement no longer in "
                                   "the registry, e.g. a reword pass's old.txt)")
     g.add_argument("--text")
+    rs = sub.add_parser("resolve", help="the registry id SUBJECT names: itself, or the record "
+                        "whose old label (or, in a paper, second label) it is (#166)")
+    rs.add_argument("subject")
     h.add_argument("--item", help="with --claim: the hash of this item of a structured "
                                   "record (#127)")
     d = sub.add_parser("dir")
@@ -1189,6 +1241,18 @@ def main(argv=None):
         inst, why = dt.researcher_for(args.subject, ws, bears, args.party)
         print(json.dumps({"instance": inst, "why": why}))
         return 0
+    if args.cmd == "resolve":
+        rid, why = resolve_subject(args.subject)
+        if rid is None:
+            sys.stderr.write("reviews: refused: %s\n" % why)
+            return 1
+        print(rid)
+        return 0
+    other = _other_name(args.claim if args.cmd == "hash" else args.subject) if args.cmd in (
+        "hash", "new-pass", "snapshot", "steps-json") and (args.cmd != "hash" or args.claim) else ""
+    if other:
+        sys.stderr.write("reviews: refused: %s\n" % other)
+        return 1
     if args.cmd == "hash":
         if args.claim:
             if not split_subject(args.claim)[0]:

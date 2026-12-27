@@ -147,6 +147,7 @@ const PREP = {
     ok: { type: 'boolean', description: 'false when the pass must not start (an open pass, a refused reword base)' },
     stop_reason: { type: 'string' },
     pass: { type: 'string' },
+    claim: { type: 'string', description: 'the registry id `reviews.py resolve <claim>` printed (the claim itself, or the record it is another name of, #166); empty when it refused' },
     pass_dir: { type: 'string', description: 'absolute path of the pass folder' },
     statement_hash: { type: 'string' },
     location: { type: 'string', description: 'where the statement and proof live: for a statement of a tex file, the line of `statement.py <label> --where` (file, the statement\'s lines, the proof\'s lines); else the object and its proofs/ attempt' },
@@ -178,7 +179,7 @@ const PREP = {
     snapshot: { type: 'string', description: 'blind mode: the whole output of `reviews.py snapshot <claim> <pass>`, verbatim (a JSON object: tex, written, kept, has_proof, reviewed, reviewed_hash, current, current_hash, changed, reason; #176)' },
     steps: { type: 'string', description: 'the whole output of `reviews.py steps-json <claim> <pass>`, verbatim (a JSON object: written, kept, level1, skeleton, reason)' },
   },
-  required: ['ok', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
+  required: ['ok', 'claim', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
 }
 const AMEND_OUT = {
   type: 'object',
@@ -390,12 +391,14 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
 const fallbackLine = () => MODEL_FALLBACKS.length ? `; model fallback: ${MODEL_FALLBACKS.join(', ')}` : ''
 
 // ---- 1. Prepare -------------------------------------------------------------
+let GIVEN = ''            // the name the claim was passed by, when it is not its registry id (#166)
 phase('Prepare')
 const prep = await launch(STAGE('prepare', [
   `claim: ${A.claim}`, `ticket: ${A.ticket || 'none'}`, `mode: ${MODE}`,
   MODE === 'reword' ? `base_pass: ${A.base_pass || '(find it: reviews.py list; the last confirmed pass, blind or reword, #127)'}` : '',
   A.base_subject ? `base_subject: ${A.base_subject}` : '',
   A.findings ? `findings for the bundle: ${A.findings}` : '',
+  `First run \`reviews.py resolve ${A.claim}\` once (#166) and return the id it prints as claim. When it prints another id, ${A.claim} is an old label of that record: use the printed id in place of ${A.claim} in every command and search below. When it refuses, open no pass: ok false, its words as stop_reason.`,
   `Once the pass is open (a resumed pass too), run \`reviews.py steps-json ${A.claim} <pass>\` once (#127: it writes the attempt's steps.json into the pass folder when the proof is in the step form, keeps one already there, and writes nothing otherwise) and return its whole output verbatim as steps; fix nothing, whatever it prints.`,
   MODE === 'reword' ? '' : `Then run \`reviews.py snapshot ${A.claim} <pass>\` once (#176: for a paper statement, whose proof is the tex and no attempt file, it records the statement and proof run A reviews as the pass's attempt.json, keeps one already there and says whether the proof changed since; it writes nothing otherwise) and return its whole output verbatim as snapshot; fix nothing, whatever it prints.`,
   '',
@@ -414,6 +417,19 @@ const prep = await launch(STAGE('prepare', [
 if (!prep || !prep.ok) {
   log('pass not started: ' + (prep ? prep.stop_reason || 'no reason given' : 'the prepare stage returned nothing'))
   return { claim: A.claim, outcome: 'not-started', reason: prep ? prep.stop_reason || 'no reason given' : 'prepare lost' }
+}
+{ // #166: from here on the claim is the registry id the pass is filed under
+  const id = String(prep.claim || '').trim() || A.claim
+  const folder = String(prep.pass_dir || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/')
+  const ns = x => String(x).split(':')[0]
+  if (ns(id) !== ns(A.claim) || !/^[a-z][a-z0-9]*:\S+$/.test(id) || slugId(folder[folder.length - 2]) !== slugId(id.slice(ns(id).length + 1))) {
+    const why = `the pass folder ${prep.pass_dir} is not the folder of ${id}${id === A.claim ? '' : ` (${A.claim} as given)`}: the runs would land beside the pass (#166). ` +
+      `Run reviews.py resolve ${A.claim} and rerun with the id it prints`
+    log('pass not started: ' + why)
+    return { claim: A.claim, outcome: 'not-started', pass: prep.pass, reason: why }
+  }
+  if (id !== A.claim) GIVEN = A.claim
+  A.claim = id
 }
 if (!RE_PASS.test(prep.pass) || !RE_HASH.test(prep.statement_hash)) {
   throw new Error(`prepare returned a malformed pass ${JSON.stringify(prep.pass)} or hash ${JSON.stringify(prep.statement_hash)}`)
@@ -439,6 +455,7 @@ if (stale.length) {
 // #127 phase 3c: the pass's steps.json (written by the prepare stage's `reviews.py steps-json`,
 // read beside the runs by decision_table.py) and the step skeleton the blind briefs carry
 const notes = []
+if (GIVEN) notes.push(`${GIVEN} is another name of ${A.claim}: the pass is under the registry id (#166)`)
 const STEPS = (() => {
   const t = String(prep.steps || '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
   if (!t) { notes.push('the prepare stage returned no steps-json output: no step skeleton in the briefs'); return null }
@@ -512,7 +529,7 @@ let suggestedByA = []
 const pairIs = () => !amending ? 'the blind pair'
   : landed.has('B') ? 'run A suggested a dependency; run B landed earlier, and its own mode: line says whether it is an amend run'
     : 'an amend run, mode amend'
-const table = (run) => launch(STAGE('table', [
+const tableStage = (run, label) => launch(STAGE('table', [
   `pass_dir: ${prep.pass_dir}`, `run: ${run}`, `claim: ${A.claim}`,
   `Check that ${run}.md landed in the pass folder; run ` +
   (run === 'B'
@@ -520,7 +537,24 @@ const table = (run) => launch(STAGE('table', [
     : `\`decision_table.py "<pass_dir>/${run}.md" --json\` (no B argument)`) +
   ` and report its outcome, launch_b, add_dependency (the table's own field, never the run file's; empty when it has none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash and mode of the run file's own frontmatter (run_hash, run_mode); re-hash the statement as it stands now ` +
   `exactly as the prepare stage hashed it, through the registry engine (\`reviews.py hash --claim ${A.claim}\`; never \`hash\` on a copied extract). Write nothing.`,
-].join('\n')), { label: `table ${run}`, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
+].join('\n')), { label, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
+// #166: a re-hash that gives no hash says nothing of the statement: asked once more, then the
+// run is marked (no_hash), and nothing that needs an unmoved statement goes on
+async function table(run) {
+  let t = await tableStage(run, `table ${run}`)
+  if (t && t.landed && !RE_HASH.test(String(t.hash_now || '').trim())) {
+    t = await tableStage(run, `table ${run} (hash again)`) || t
+    if (!RE_HASH.test(String(t.hash_now || '').trim())) {
+      t.no_hash = true
+      notes.push(`run ${run}: hashing the statement as it stands gave no hash twice (${JSON.stringify(String(t.hash_now || '').slice(0, 80))}): whether it changed since the pass opened is not known`)
+    }
+  }
+  if (t && !t.no_hash) t.hash_now = String(t.hash_now || '').trim()
+  return t
+}
+const unhashed = (what) => ({ claim: A.claim, outcome: 'table-anomaly', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
+  reason: `\`reviews.py hash --claim ${A.claim}\` gave no hash, so it is not known whether the statement is still the one reviewed: ${what}; the pass ${prep.pass} stays open: run the command, then rerun the ticket (the landed runs are kept)`,
+  launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS })
 
 async function review(run) {
   if (landed.has(run)) {          // a resumed pass (#89): conclude what landed, never relaunch it
@@ -795,6 +829,8 @@ if (MODE === 'reword') {
     // nothing to add
   } else if (!a.launch_b && !amending) {
     notes.push(`run B skipped by design: the table on A says ${a.outcome} (launch_b false)`)
+  } else if (a.no_hash) {
+    return unhashed('B not launched')
   } else if (a.hash_now !== prep.statement_hash) {
     notes.push(`statement moved under the review (hash ${prep.statement_hash} -> ${a.hash_now}): B not launched, nothing to conclude on the old wording`)
   } else {
@@ -1010,6 +1046,7 @@ async function fileSettled(st) {
   if (res.author) notes.push(`Author ticket ${res.author} for the remark (case 3)`)
   return res
 }
+if (settleRun && settleRun.no_hash) return unhashed('the differing inputs are not settled')
 const settled = settleRun ? await settleDependencies(settleRun) : null
 const settleFiled = settled && settled.outcome === 'confirmed-settled' ? await fileSettled(settled) : null
 log(runs.map(r => `${r.run}: ${r.lost ? 'lost' : r.verdict + ' -> ' + r.outcome}`).join('; '))
