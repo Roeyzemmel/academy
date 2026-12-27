@@ -263,7 +263,7 @@ bib:key#pinpoint>` (a missing argument is still GAP). On run A alone the table t
 `awaiting-amendment` (no `launch_b`), with an `add-dependency` item routed as a `prove`
 ticket in mode `repair` (for a paper statement, an `apply` ticket to its Author, #179). A counterexample already on record (section 1a) spends no
 amendment; no falsifier is waited for. Each suggested dependency must be an existing result (a registry id
-`ns:id` the registry knows, or `bib:key[#pinpoint]`, the pinpoint with its items where
+`ns:id` the registry knows or one item of it, `ns:id#C1`, or `bib:key[#pinpoint]`, the pinpoint with its items where
 it names some: `#Prop1.40(a)-(c)`, however it is spaced, #168); anything else (a lemma still to be
 proved, a statement in words) makes the run GAP for this route, with an anomaly, and no
 amendment is asked for.
@@ -273,7 +273,8 @@ amendment is asked for.
   Researcher of the claim's domain, as in section 4.3, with `final_to: scientist`; a
   statement whose proof is a paper's tex: the next item), `parent` and `refs` the verify ticket and the claim, asking (mode
   repair) to add **exactly** those dependencies to the proof and to the claim's
-  `depends_on` (a `bib:` key to its `cites`, cited at its pinpoint), and nothing else, as a
+  `depends_on` (a `bib:` key to its `cites`, cited at its pinpoint; an item by its record, since
+  `depends_on` names records only, #180), and nothing else, as a
   new attempt. It names the dependencies only, never A's verdict or report. Its ask ends
   with the marker `amendment for verify <T> pass <pass>` and says `run A reviewed
   <attempt>`: the Researcher's prove workflow then files **no verify ticket** (this pass's
@@ -525,6 +526,15 @@ LF, Markdown, written by you:
      `decision` ticket (or the re-run's `verify` ticket) itself (#121 item 4). Do not
      file the keeper ticket for a ruling yourself;
    - a missing card: kind `cite`.
+
+   **A claim's repair names the claim first in `refs`** (every `prove` ticket: a blind GAP's,
+   blind B's, a `new-pass-after-amendment`'s, an amendment's), the ticket and the pass record
+   after it, and its title opens with it ("Repair <id>: ..."). Its ask's first line is your own
+   sentence on what is to be repaired; a run's words go below it (`ask_detail`).
+   **A refusal** (`tickets_create` reads the ticket as asking for a new claim, or cannot tell its
+   subject, #189): the refusal says what it read. Put the claim first in `refs`, reword that, and
+   file once more (#201). One still refused is reported: `refusals` of the stage's result, the
+   record's process note, and the packet's Decisions needed.
 
    Each ticket says where the defect lives, what exactly is missing, the repair both
    runs propose, and whether a citation must come first.

@@ -581,6 +581,33 @@ class AmendAfterATests(unittest.TestCase):
         self.assertEqual(out["result"]["outcome"], "awaiting-amendment")
         self.assertIn("paper:lem:lift", " ".join(out["result"]["notes"]))
 
+    def test_an_item_suggested_is_declared_by_its_record(self):
+        """#201: depends_on names records only, so s1:GEO-140#C1 was never found there and the
+        amended proof was not recognised."""
+        for dep, have, amended in (("s1:GEO-140#C1", "s1:GEO-140", True),
+                                   ("s1:GEO-140#C1", "s1:GEO-140#C1", True),
+                                   ("s1:GEO-140#C1", "s1:GEO-141", False),
+                                   ("bib:LMW16#Thm11", "bib:LMW16", False)):
+            sug = dict(self.A_SUG, add_dependency=[dep])
+            out, labels, calls = self.run_wf({"prepare": dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=[have]),
+                                              "table A": sug, "amendment": self.FILED,
+                                              "amend-brief": {"bundle": "", "refusal": "x"}})
+            self.assertEqual("amend-brief" in labels, amended, (dep, have, labels))
+        prep = dict(PREP, amendment=dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md"))
+        out, labels, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": sug, "amendment": self.FILED})
+        self.assertIn("an item ns:id#C1 as its record", calls[-1]["prompt"])
+
+    def test_a_refused_follow_up_is_reported(self):
+        """#198, #201: the stage had no field for one, and it went unsaid."""
+        plan = {"prepare": PREP, "run A": "r", "table A": tab("GAP", "gap")}
+        out, _l, calls = self.run_wf(dict(plan, conclude=dict(DONE, refusals=["Repair paper:lem:x: refused: a prove ticket says ..."])))
+        self.assertEqual(len(out["result"]["refusals"]), 1)
+        self.assertIn("ANOMALY: a follow-up ticket was refused", " ".join(out["result"]["notes"]))
+        p = next(c for c in calls if c["label"] == "conclude")
+        self.assertIn("refusals", p["prompt"])
+        out, _l, _c = self.run_wf(dict(plan, conclude=DONE))
+        self.assertEqual(out["result"]["refusals"], [])
+
     def test_no_falsifier_stage_comes_before_the_amendment(self):
         am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
         out, labels, _ = self.run_wf({"prepare": dict(PREP, falsifier=NO_FALS, amendment=am),

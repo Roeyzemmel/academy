@@ -268,10 +268,11 @@ const DONE = {
     record: { type: 'string', description: 'path of decision.md' },
     packet: { type: 'string', description: 'the packet id, or none' },
     tickets: { type: 'array', items: { type: 'string' }, description: 'tickets filed or updated' },
+    refusals: { type: 'array', items: { type: 'string' }, description: 'follow-up tickets that stayed refused after one rewording: what each was to ask, and the refusal verbatim' },
     run_files: { type: 'array', items: { type: 'string' }, description: 'the run files in the pass folder after concluding (ls)' },
     report: { type: 'string', description: 'the report of conclude.md section 6' },
   },
-  required: ['outcome', 'proposed_status', 'record', 'packet', 'tickets', 'run_files', 'report'],
+  required: ['outcome', 'proposed_status', 'record', 'packet', 'tickets', 'run_files', 'report'],   // refusals: asked; absent means none (#198)
 }
 
 const STAGE = (name, body) =>
@@ -662,6 +663,9 @@ function depKey(x) {
   return i < 0 ? t : t.slice(0, i) + '#' + t.slice(i + 1).trim().replace(PIN_GLUE, '$1')
     .replace(PIN_ITEMS, (_m, items) => items.replace(/\s+/g, '').replace(/[-–—]+/g, '-'))
 }
+// depends_on holds records only (#180): an item suggested as s1:GEO-140#C1 is declared by its record.
+// A card's pinpoint (bib:) is no item: it is declared as suggested
+const itemRecord = d => /^bib:/.test(d) ? '' : depKey(d).split('#')[0]
 const REPAIR_DONE = /^(delivered|closed)$/
 // #179: the proof of a paper statement is its tex, which a Researcher cannot edit and whose Author
 // takes no prove ticket: its repair, citing inputs that exist and arguing nothing new, is an apply
@@ -679,7 +683,7 @@ const NO_ATTEMPT = /^\(?\s*(none|no attempt( reported)?|unknown|n\/a)\s*\)?$/i
 function amendmentIn(deps) {
   const am = prep.amendment || {}
   const have = new Set((prep.inputs || []).map(depKey))
-  const missing = deps.filter(d => !have.has(depKey(d)))
+  const missing = deps.filter(d => !have.has(depKey(d)) && !have.has(itemRecord(d)))
   const status = am.request_status || ''
   const open = !!am.request && !DONE_TICKET.test(status)
   const why = []
@@ -737,7 +741,7 @@ async function requestAmendment(deps, st) {
       : [`File one repair with tickets_create: ` + repairTo(`the Researcher instance that owns the namespace of ${A.claim} ` +
            `(for a claim of another namespace, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist)`) + ', ' +
          `refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; title "Repair: add dependencies to ${A.claim}"; ` +
-         `ask (${repairMode()}): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; ` +
+         `ask (${repairMode()}): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited in the proof at its pinpoint; an item ns:id#C1 as its record ns:id, cited in the proof as that item): ${list}; change nothing else, not the statement; ` +
          repairProof(reviewed) +
          (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}" and its detail says "run A reviewed ${reviewed}": this repair files no verify ticket (run B of ${T}'s pass, on the amended proof, is the second verdict) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
          `deliverable: ${repairResult()} and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
@@ -1030,7 +1034,7 @@ const done = await launch(STAGE('conclude', [
             (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
               : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
               : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: ' +
-                (TEX ? 'an apply ticket to the Author, who files no verify ticket' : 'it files its own verify ticket') + '); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+                (TEX ? 'an apply ticket to the Author, who files no verify ticket' : 'it files its own verify ticket') + '); when tickets_create still refuses it after the rewording of conclude.md section 4.3, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
             (blindOutcome === 'disproved' ? 'File no new verify ticket either: no repair answers a counterexample. ' : '') +
             (TEX && blindOutcome !== 'disproved' && (blindRepair || blindOutcome === 'invalid-amend')
               ? 'File the new pass\'s one verify ticket to this Expert instance too, after the repairs, and block it at once, waiting_on [<the id of every repair of this pass>]: ' +
@@ -1053,6 +1057,7 @@ const done = await launch(STAGE('conclude', [
               'Conclude it as a disagreement (no status, never claims_propose_status): the decision ticket to the human (section 4.3) with the union and intersection of the two lists as options, and the settler\'s classification attached for the human (S.md and S.json in the pass folder when written, the stops and their evidence above). Return outcome disagreement. Then: '
             : '') +
         'conclude.md sections 2-6: the input-by-input status, the final decision_table.py over the landed runs with --established (it also reads the registry for inputs established now, #133: a carried input already proved is dropped, so a reword never proposes proved-modulo on a proved input), the record decision.md, evidence rows, the proposal (only the script\'s proposed_status), follow-up tickets exactly as the script routes them, the packet, the ticket result and delivery, the blast radius, the report.',
+  'A follow-up ticket that tickets_create refuses: section 4.3, "A refusal" (the claim first in refs, reworded, filed again once); one still refused goes into refusals, never unsaid.',
   'Then list the run files in the pass folder (run_files).',
 ].filter(s => s !== '').join('\n')), { label: 'conclude', phase: 'Conclude', agentType: CHAIR, schema: DONE })
 
@@ -1076,7 +1081,9 @@ if (settled && settled.outcome !== 'confirmed-settled' && done.proposed_status &
   notes.push(`ANOMALY: the concluder proposed ${done.proposed_status} on unsettled differing inputs (a disagreement: no status may change)`)
 }
 if (counterexample && done.outcome !== 'falsifier-counterexample') notes.push(`the concluder returned outcome ${done.outcome}: the pass is falsifier-counterexample`)
-const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
+const refusals = (Array.isArray(done.refusals) ? done.refusals : []).map(x => String(x || '').trim()).filter(Boolean)
+for (const x of refusals) notes.push(`ANOMALY: a follow-up ticket was refused and is not filed (${x.replace(/\s+/g, ' ').slice(0, 300)})`)
+const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, notes, refusals,
          outcome: counterexample ? 'falsifier-counterexample' : done.outcome, proposed_status: done.proposed_status, record: done.record,
          packet: done.packet, tickets: done.tickets, report: done.report, anomalies: extra, falsifier_request: falsifierRequest,
          settle: settled ? { outcome: settled.outcome, proposed_status: settled.proposed_status || null, modulo: settled.modulo, stops: settled.stops,
