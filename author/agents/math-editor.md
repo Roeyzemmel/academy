@@ -43,6 +43,10 @@ its lines). Read anything else with `offset` and `limit` from those numbers.
   add them to `depends_on` of the claim's record (the paper's `claims/`); the statement and
   the argument stay as they are. An input the argument does not use is not cited: say so in
   the result. File no `verify` ticket: the Expert's pass resumes when yours is delivered.
+- **An `apply` for a record's naming fields** (#177): add to `aliases` the old label of a
+  relabelled statement, or set `where` to its section file, in the record under `claims/`;
+  no status, `modulo` or evidence changes, and never a label of a different statement. Then
+  `registry.py check`. It is never a keeper ticket (`references/delegation.md`).
 - **Mechanical `write`**: a `\cref`, the author's words wrapped in an environment,
   a `\cite` whose key and pinpoint have a card (`library_lookup`), a statement or
   proof split with the text unchanged.

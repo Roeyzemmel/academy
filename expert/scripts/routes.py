@@ -12,6 +12,7 @@ The one part of the Expert's inbox that is not shared (``inbox.py`` wraps the ac
 | referee | skill ``expert:referee`` |
 | notation | skill ``expert:domain`` (librarian) |
 | any kind with ``final_to`` beyond the Expert | agent ``research-intake`` (toward the Researcher or Scientist) or ``paper-liaison`` (toward an Author): a relay |
+| an Author's keeper ask that is only for ``aliases`` rows or a ``where`` of its paper's records | ``reject``: no keeper tool writes those fields and the record is in the Author's home, so the Author files it as an ``apply`` ticket to itself (#177) |
 | research without ``final_to``, or with ``final_to`` the Expert | agent ``research-intake``, read as ``final_to: researcher`` |
 | note | ``human``: a note is for the Author; block with ``waiting_on [human]`` |
 | decision, other | ``human``: block the ticket with ``waiting_on: [human]`` |
@@ -19,6 +20,7 @@ The one part of the Expert's inbox that is not shared (``inbox.py`` wraps the ac
 """
 
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,8 +58,39 @@ def _final_role(meta):
     return ac.role_of(ft) if ft and ft not in ac.ROLES else ft
 
 
+#: #177: an ask for the naming fields of a paper's registry record (its ``aliases``, its
+#: ``where``), read from the title and the one-line ask
+RE_NAMING = re.compile(r"\balias(?:es)?\b|\bwhere\b\s*(?:/|row|field|to\b)", re.I)
+RE_KEEPER = re.compile(r"\b(?:keeper|registry|records?)\b", re.I)
+#: what else a keeper ask may want: any of these words, and it is relayed as before
+RE_KEEPER_WORK = re.compile(
+    r"\b(?:retir\w*|supersed\w*|drop\w*|delet\w*|remov\w*|merg\w*|repoint\w*|modulo|depend\w*|"
+    r"deps?|lifecycle|discharg\w*|status\w*|proved|sketch|attest\w*|refut\w*|open|evidence|"
+    r"prov(?:e|ing)|proofs?|hypothes\w*|counterexample\w*)\b", re.I)
+RE_NO_STATUS = re.compile(r"\bno (?:other )?status change\b", re.I)
+NAMING_WHY = ("an alias or where edit of a paper's record changes no status, no keeper tool "
+              "writes those fields, and the record is in the Author's home, so relaying it ends "
+              "blocked (#177): reject it with that reason; the Author files it as an apply "
+              "ticket to its own instance (a reworded statement shows in registry.py stale, and "
+              "its review is a verify ticket)")
+
+
+def naming_only(meta):
+    """Whether a new ticket from an Author asks the keeper only for ``aliases`` or ``where``
+    of its records (#177). Read narrowly: an ask that names anything else the keeper or the
+    Researcher does is no such ask, and a ticket already relayed keeps its route."""
+    if ac.role_of(meta.get("from")) != "author" or meta.get("_return") or \
+            meta.get("status") not in (None, "open", "accepted"):
+        return False
+    text = RE_NO_STATUS.sub(" ", "%s. %s" % (meta.get("title") or "", meta.get("ask") or ""))
+    return bool(RE_NAMING.search(text) and RE_KEEPER.search(text)
+                and not RE_KEEPER_WORK.search(text))
+
+
 def route(meta):
     final = _final_role(meta)
+    if final == "researcher" and naming_only(meta):
+        return {"how": "reject", "target": None, "why": NAMING_WHY}
     if final and final != "expert" and final in RELAYS:
         return {"how": "agent", "target": RELAYS[final],
                 "why": "relay toward %s: check, sharpen, forward (final_to)" % final}

@@ -9,6 +9,7 @@ import unittest
 import fixtures
 import _academy as ac
 import inbox
+import routes
 
 PLUGIN = fixtures.PLUGIN
 LIB = os.path.join(fixtures.REPO, "academy", "lib", "academy_common")
@@ -356,6 +357,59 @@ class ReturnLegTests(unittest.TestCase):
         self.put("T-0001", "author@main", "expert@main", "blocked", waiting_on=["T-0002"])
         row = inbox.plan(self.sb.board, "expert@main", 3)["take"][0]
         self.assertEqual((row["route"]["target"], row["return"]), ("research-intake", True))
+
+    # ---- #177: record fields no keeper tool writes ------------------------------------------
+    ALIAS = ("Keeper: alias rows for the retyped full-preimage statements (markings 3.4.2, B-g)",
+             "Add alias rows (no status change) for two labels added in B-g (T-2523): "
+             "lem:full-preimage-locus on paper:cor:full-preimage-locus; record the reword "
+             "reviews owed listed in the detail.")                                 # T-2578
+    WHERE = ("Keeper: alias prop:orbit-closures on paper:rmk:orbit-closures; where/alias of "
+             "defn:saddle-connection; fact:positive-systole reworded (Appendix C, B-l2)",
+             "Add alias rows (no status change): prop:orbit-closures on paper:rmk:orbit-closures, "
+             "defn:systole on paper:defn:saddle-connection (and its where to "
+             "sections/appendix_thick_part.tex)")                                  # T-2605
+
+    @staticmethod
+    def ask(text, **kw):
+        return dict({"id": "T-0001", "kind": "decision", "status": "open", "from": "author@main",
+                     "to": "expert@main", "final_to": "researcher", "title": text[0],
+                     "ask": text[1]}, **kw)
+
+    def test_an_alias_or_where_ask_is_not_relayed(self):
+        for text in (self.ALIAS, self.WHERE):
+            for st in ("open", "accepted"):
+                r = routes.route(self.ask(text, status=st))
+                self.assertEqual((r["how"], r["target"]), ("reject", None), text[0])
+                for want in ("#177", "apply", "its own", "no status", "registry.py stale"):
+                    self.assertIn(want, r["why"])
+
+    def test_every_other_keeper_ask_is_relayed(self):
+        texts = [
+            ("Keeper: retire fact:compatible and rmk:orbifold-vs-marked; alias rows for the G4 merge",
+             "Retire paper:fact:compatible (labels kept as aliases), and add alias rows; no other "
+             "status change."),                                                    # T-2609
+            ("Keeper: retire paper:lem:covering-moduli-proper; repoint modulo and deps",
+             "Retire the records, repoint the inputs, and add the alias rows."),   # T-2572
+            ("Keeper: alias row of lem:x", "Add the alias lem:x and set the status to proved."),
+            ("Keeper: alias row of lem:x", "Add the alias lem:x; paper:lem:x -> proved."),
+            ("Keeper: modulo of lem:x", "Drop lem:y from the modulo; alias lem:z."),
+            ("Prove lem:x (alias lem:y)", "Prove the lemma whose alias is lem:y."),
+            ("Where does lem:x fail?", "Find the surfaces where the lemma fails."),
+        ]
+        for text in texts:
+            self.assertEqual(routes.route(self.ask(text))["target"], "research-intake", text[0])
+        # from a Researcher the record is its own notebook's
+        r = routes.route(self.ask(self.ALIAS, **{"from": "researcher@s1", "final_to": "author"}))
+        self.assertEqual(r["target"], "paper-liaison")
+
+    def test_an_alias_ask_already_relayed_keeps_its_return_leg(self):
+        self.put("T-0002", "expert@main", "researcher@s1", "delivered", final_to="researcher",
+                 parent="T-0001")
+        for st, wait in (("blocked", ["T-0002"]), ("accepted", [])):
+            self.put("T-0001", "author@main", "expert@main", st, final_to="researcher",
+                     waiting_on=wait, title=self.ALIAS[0], ask=self.ALIAS[1])
+            row = inbox.plan(self.sb.board, "expert@main", 3)["take"][0]
+            self.assertEqual((row["route"]["target"], row["return"]), ("research-intake", True), st)
 
     def test_parent_with_open_child_is_not_taken(self):
         self.parent("T-0001", "T-0002", "in-progress")

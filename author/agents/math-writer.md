@@ -109,7 +109,8 @@ its lines). Read anything else with `offset` and `limit` from those numbers.
    to check first>", and your ticket in the detail. You never launch a verifier; the
    Expert runs it.
    If the statement has no registry record yet, create it with `claims_new` at status
-   `sketch` (never higher).
+   `sketch` (never higher). A statement you relabelled or moved: its record's `aliases` and
+   `where` are this home's edit, never a keeper ticket (`references/delegation.md`, #177).
 
 **Report**, per ticket: what you did and where (file and label); the verbatim text of
 every sketch span and every machine note you added; the honest status of anything
