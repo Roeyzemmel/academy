@@ -193,6 +193,27 @@ class InboxWorkflowTests(unittest.TestCase):
             "lease release": [OK]}), snapshot=True, leases=True, run_id="mine")
         self.assertIn("lease take --run inbox-mine ", next(c["prompt"] for c in calls if c["label"] == "lease take"))
 
+    def test_a_lease_taken_twice_by_the_clerk_skips_nothing_of_its_own(self):
+        """#167: the clerk ran the take again (no exit code was printed), and the second call
+        found the homes leased by the first: only the first call's lines count."""
+        first = ("run inbox-all-20261213T093842-1b3a\nleased author@t: paper\n"
+                 "skipped expert@t: library is leased by run inbox-expert@t-x (pid 7 on h)\n")
+        second = ("run inbox-all-20261213T093843-21f5\n"
+                  "skipped author@t: paper is leased by run inbox-all-20261213T093842-1b3a (pid 9 on h)\n"
+                  "skipped expert@t: library is leased by run inbox-expert@t-x (pid 7 on h)\n")
+        listed = {"instances": [inst("author@t", [row("T-1")]), inst("expert@t", [row("T-2", to="expert@t")])]}
+        for text in (first + second, first + "\nexit 0\n$ again\n" + second, first):
+            plan = {"list": [listed], "lease take": [{"exit": 0, "output": text}],
+                    "sweep plan author@t": [SWEEP_WORK], "sweep author@t": ["0 notes"], "T-1 start": [OK],
+                    "math-writer T-1": ["done"], "check T-1": [DONE], "close author@t": [OK],
+                    "lease release": [{"exit": 0, "output": "released"}]}
+            res, labels, calls = self.run_wf(plan, leases=True)
+            self.assertEqual(res["leases"], {"run": "inbox-all-20261213T093842-1b3a", "skipped": ["expert@t"]})
+            self.assertEqual([t["id"] for t in res["taken"]], ["T-1"])
+            self.assertIn("--run inbox-all-20261213T093842-1b3a",
+                          next(c["prompt"] for c in calls if c["label"] == "lease release"))
+        self.assertIn("never run it a second time", next(c["prompt"] for c in calls if c["label"] == "lease take"))
+
     def test_leases_are_released_on_an_early_stop_and_a_failed_take_runs_unleased(self):
         listed = {"instances": [inst("author@t", [row("T-1")])]}
         lease = {"exit": 0, "output": "run inbox-all-x1\nleased author@t: paper\n"}

@@ -371,9 +371,13 @@ async function takeLeases(xs) {
   if (!LEASES || !xs.length) return xs
   const r = await tryClerk('lease', [`py ${ROOT}/academy/scripts/manifest.py lease take ${A.run_id ? '--run' : '--prefix'} ${RUN_BASE} ` +
     `--instances ${xs.map(i => i.name).join(',')} --pid $PPID`,
-  `Run it once, as written (python3 where there is no py; ${PID_NOTE}). Return the exit code the shell printed and the output verbatim.`], SNAP, 'lease take')
-  const text = String((r && r.output) || '')
-  const m = /^run (\S+)\s*$/m.exec(text)
+  `Run it once, as written (python3 where there is no py; ${PID_NOTE}). Return the exit code the shell printed and the output verbatim. ` +
+  'If no exit code was printed, an output that starts with a line "run ..." is exit 0: never run it a second time, it would find the leases it just took.'], SNAP, 'lease take')
+  // #167: a clerk that ran it twice returns both outputs, and the second one reads the first
+  // one's leases as another run's: only the first `run <id>` block says what this run holds
+  const all = String((r && r.output) || '')
+  const m = /^run (\S+)\s*$/m.exec(all)
+  const text = m ? all.slice(0, m.index + m[0].length) + all.slice(m.index + m[0].length).split(/^run \S+\s*$/m)[0] : all
   const id = m && m[1]
   if (!r || r.exit !== 0 || !id || !/^[A-Za-z0-9@+._-]{1,120}$/.test(id) || !id.startsWith(RUN_BASE)) {
     notes.push(`no leases taken (${r ? text.replace(/\s+/g, ' ').slice(0, 120) || 'exit ' + r.exit : 'the stage returned nothing'}): ` +
