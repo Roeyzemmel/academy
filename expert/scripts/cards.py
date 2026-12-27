@@ -589,10 +589,6 @@ def resolve_bib(bib):
     return None
 
 
-def _pin(p):
-    return re.sub(r"\s+", " ", str(p or "")).strip().rstrip(".").lower()
-
-
 def duplicates(home, key, pinpoint, bib=None, ref=None):
     """Count the entries of ``key`` (and of the DOI / arXiv id ``ref`` names) in the
     bibliography, and the cards of ``key`` at ``pinpoint``; more than one is a problem.
@@ -617,7 +613,6 @@ def duplicates(home, key, pinpoint, bib=None, ref=None):
             out["bib_id"] = len(same)
             if len(same) > 1:
                 out["problems"].append("%d entries for %s in %s: %s" % (len(same), out["id"], path, ", ".join(same)))
-    want = _pin(pinpoint)
     slug_path = os.path.normcase(os.path.abspath(card_path(home, key, pinpoint)))
     for p in iter_cards(home, key):
         same = os.path.normcase(os.path.abspath(p)) == slug_path
@@ -626,7 +621,8 @@ def duplicates(home, key, pinpoint, bib=None, ref=None):
                 meta, _ = read_card(p)
             except (OSError, ac.AcademyError, UnicodeDecodeError):
                 continue
-            same = _pin(meta.get("pinpoint")) == want
+            same = ac.card_at(pinpoint, os.path.splitext(os.path.basename(p))[0],
+                              meta.get("pinpoint"))
         if same:
             out["card_paths"].append(p.replace("\\", "/"))
     out["cards"] = len(out["card_paths"])

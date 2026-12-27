@@ -449,8 +449,10 @@ def cards_for(workspace, key, pinpoint=None, excerpt=False):
         for p in sorted(glob.glob(os.path.join(h.path, "**", "cards", key, "*.md"),
                                   recursive=True)):
             pin = os.path.splitext(os.path.basename(p))[0]
-            if pinpoint and pin != pinpoint:
-                continue
+            if pinpoint:
+                m = re.search(r"^pinpoint:[ \t]*(.*)$", _read(p, MAX_TEXT) or "", re.M)
+                if not ac.card_at(pinpoint, pin, m.group(1) if m else ""):
+                    continue
             out.append({"key": key, "pinpoint": pin, "path": p.replace("\\", "/"),
                         "text": _read(p, MAX_TEXT)})
         idx = _read(os.path.join(h.path, "index.md")) or ""

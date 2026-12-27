@@ -50,7 +50,7 @@ class TabledGrounds(K.KeeperFixture):
         for kw in ({}, {"item_hash": False}):
             with self.subTest(**kw):
                 g = self.runs(**kw)
-                self.refused(lambda: itemedit.set_item("lab:s", self.lab, "C2", "proved", g),
+                self.refused(lambda g=g: itemedit.set_item("lab:s", self.lab, "C2", "proved", g),
                              "item C2 modulo lab:in-b", "lab:in-b is open")
         itemedit.set_item("lab:s", self.lab, "C2", "proved-modulo", self.runs(modulo=["lab:in-b"]))
         self.assertEqual(self.rec("s").fields["items"]["C2"], ["proved-modulo", "lab:in-b"])
@@ -84,8 +84,8 @@ class TabledGrounds(K.KeeperFixture):
                     g = self.runs(key="C1") if key else self.whole(lines="")
                     self.edit("B", ("model: claude-opus-5-5\n", new))
                     self.refused(
-                        (lambda: itemedit.set_item("lab:s", self.lab, "C1", "proved", g)) if key
-                        else (lambda: fsl.set_status(self.lab, "lab:s", "proved", g)),
+                        (lambda g=g: itemedit.set_item("lab:s", self.lab, "C1", "proved", g)) if key
+                        else (lambda g=g: fsl.set_status(self.lab, "lab:s", "proved", g)),
                         "proposes no status", "not a primary")
 
     def test_runs_that_differ_are_settled_first(self):

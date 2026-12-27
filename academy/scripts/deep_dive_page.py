@@ -24,8 +24,12 @@ import html
 import json
 import os
 import re
+import sys
 
-import deep_dive_form as form
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib"))
+
+import academy_common as ac  # noqa: E402
+import deep_dive_form as form  # noqa: E402
 
 #: what the explainer's file may add to the gathered bundle, besides its sections
 PAGE_KEYS = ("title", "lead", "hero", "glossary", "references", "provenance")
@@ -122,13 +126,14 @@ def _is_settled(status):
 # ----------------------------------------------------------------------------
 
 def _pin(s):
-    """A pinpoint compared by its letters and digits: ``Thm1.3``, ``theorem-1-3``."""
+    """A pinpoint with its first word written out (``Thm1.3`` as ``theorem1.3``), for
+    ``ac.card_at``. Only the page does this: the discharge takes the card's own word."""
     s = str(s or "").lower()
     for short, word in (("thm", "theorem"), ("lem", "lemma"), ("prop", "proposition"),
                         ("cor", "corollary"), ("defn", "definition"), ("def", "definition"),
                         ("rmk", "remark"), ("rem", "remark"), ("sec", "section")):
         s = re.sub(r"\b%s(?![a-z])" % short, word, s)
-    return re.sub(r"[^0-9a-z]", "", s)
+    return s
 
 
 def cite_status(bid, cards):
@@ -140,7 +145,7 @@ def cite_status(bid, cards):
             continue
         m = re.match(r"---\s*\n(.*?)\n---", str(c.get("text") or ""), re.S)
         meta = dict(re.findall(r"^([a-z_]+):[ \t]*(.*)$", m.group(1), re.M)) if m else {}
-        if _pin(pin) not in (_pin(c.get("pinpoint")), _pin(meta.get("pinpoint"))):
+        if not ac.card_at(_pin(pin), _pin(c.get("pinpoint")), _pin(meta.get("pinpoint"))):
             continue
         verdict = re.split(r"[^a-z/-]", (meta.get("verdict") or "").strip().lower())[0]
         if not verdict:

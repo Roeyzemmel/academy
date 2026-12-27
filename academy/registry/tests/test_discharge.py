@@ -230,6 +230,26 @@ class Discharge(unittest.TestCase):
                                        "bib:AW21#Theorem 3.6 cited, lab:in-a proved")
         self.lab_clean()
 
+    def test_a_card_at_another_number_establishes_nothing(self):
+        """#196: Thm 1.12 and Thm 11.2 have the same letters and digits."""
+        cards = discharge.library_cards(self.lab)
+        for stem, pin in (("theorem-11-2", "Theorem 11.2"), ("theorem-2-1-3", "Theorem 2.1(3)"),
+                          ("section-13", "Section 13"), ("lemma-4-2", "Lemma 4")):
+            (cards / "AW21" / (stem + ".md")).write_text(
+                CARD.format(key="AW21", pin=pin, verdict="match"), encoding="utf-8")
+        for pin, ok in (("Theorem 11.2", True), ("theorem-11-2", True), ("Theorem11.2", True),
+                        ("Theorem 1.12", False), ("Theorem1.12", False), ("Theorem 112", False),
+                        ("Theorem 2.1(3)", True), ("Theorem2.1 (3)", True),
+                        ("theorem-2-1-3", True), ("Theorem 2.1.3", False),
+                        ("Theorem 2.13", False), ("Theorem 21(3)", False),
+                        ("Section 1.3", False), ("Section 13", True),
+                        ("Lemma 4.2", False), ("Lemma 4", True)):
+            with self.subTest(pin=pin):
+                self.assertEqual(discharge.card_state("bib:AW21#" + pin, self.lab)[0], ok)
+        key = lambda p: discharge.input_key("bib:AW21#" + p, "lab", self.lab)  # noqa: E731
+        self.assertEqual(key("Theorem 1.12"), key("theorem-1-12"))
+        self.assertNotEqual(key("Theorem 1.12"), key("Theorem 11.2"))
+
     def test_a_notation_only_definition_counts(self):
         self.claim("usesdef", "proved-modulo", ["lab:defn-n"])
         a = discharge.assess("lab:usesdef", self.lab)

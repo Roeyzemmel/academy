@@ -39,15 +39,10 @@ from pathlib import Path
 
 from . import federation, schema, structure, workspace
 from . import grounds as _grounds
+from .common import ac
 
 #: the card verdict that makes a ``bib:`` input established
 CARD_MATCH = "match"
-
-
-def _norm_pin(s):
-    """A pinpoint compared by its letters and digits only: ``Theorem 3.6``,
-    ``theorem-3-6`` and ``Thm. 3.6`` differ, ``Theorem 3.6`` and ``theorem-3-6`` do not."""
-    return re.sub(r"[^0-9a-z]", "", str(s or "").lower())
 
 
 def library_cards(repo):
@@ -88,12 +83,12 @@ def card_state(item, repo):
     d = cards / key
     if not d.is_dir():
         return False, "the library has no card of %s" % key
-    want, found = _norm_pin(pin), []
+    found = []
     for p in sorted(d.glob("*.md")):
         if p.name.startswith("_"):
             continue
         meta = _card_meta(p)
-        if _norm_pin(p.stem) == want or _norm_pin(meta.get("pinpoint")) == want:
+        if ac.card_at(pin, p.stem, meta.get("pinpoint")):
             found.append((p, str(meta.get("verdict") or "").strip().lower()))
     if not found:
         return False, "no card of %s at %s" % (key, pin)
@@ -212,11 +207,11 @@ def _name(i):
 
 def input_key(item, own_ns, repo):
     """What two spellings of one modulo input share: the id it resolves to, a ``bib:``
-    key with its pinpoint compared by letters and digits, else its text."""
+    key with its pinpoint in one spelling (``ac.pin_key``), else its text."""
     s = " ".join(str(item or "").split()).strip("`'\"")
     if s.startswith("bib:"):
         key, _, pin = s[len("bib:"):].partition("#")
-        return "bib", key.strip(), _norm_pin(pin)
+        return "bib", key.strip(), ac.pin_key(pin)
     r = resolve_input(s, own_ns, repo)
     return ("id", r["id"], schema.split_item(s)[1]) if r["id"] else ("text", s, "")
 
