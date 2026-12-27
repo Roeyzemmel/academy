@@ -19,8 +19,8 @@ ones); callers never import a part, they use ``ac.<name>`` on the package:
     _files      the frontmatter subset, atomic writes, ids
     _tickets    ticket vocabulary, transitions, edges, blocking, validation, the thread
     _artefacts  what a delivered ticket of each kind must leave behind (#100)
-    _verdicts   the items: / steps: line of a review record, one strict reader (#195)
     _pins       a card pinpoint's spellings, one reader (#196)
+    _verdicts   the items: / steps: line of a review record, one strict reader (#195)
     _store      the board store, and the ticket rules that read other tickets through it
     _inbox      the inbox core
     _packets    packets
@@ -91,11 +91,11 @@ import sys
 import types
 
 from . import (_base, _config, _workspace, _touched, _manifest, _agents, _files, _tickets, _artefacts,
-               _verdicts, _pins, _store, _inbox, _packets, _hooks)
+               _pins, _verdicts, _store, _inbox, _packets, _hooks)
 
 #: the parts, in import order
 _PARTS = (_base, _config, _workspace, _touched, _manifest, _agents, _files, _tickets,
-          _artefacts, _verdicts, _pins, _store, _inbox, _packets, _hooks)
+          _artefacts, _pins, _verdicts, _store, _inbox, _packets, _hooks)
 
 #: names a part rebinds while running (a ``global`` statement): the package holds no
 #: copy of them, it reads the owner's current value
