@@ -6,8 +6,11 @@ case that relaunched was an expectedFailure until its fix.
 Skipped where node is not installed.
 """
 
+import json
 import os
 import shutil
+import subprocess
+import sys
 import unittest
 from unittest import mock
 
@@ -15,6 +18,13 @@ import test_review_experiment_home as home
 
 KEEPS_UNPARSED = home.HARNESS.replace("hook_event_name: 'SubagentStop',",
                                       "hook_event_name: 'SubagentStop', stop_hook_active: true,")
+ACADEMY = os.path.join(home.REPO, "academy", "scripts")
+
+
+def no_record(run="RUN", verdict="SOUND"):
+    return "I could not finish the review."
+
+
 # a real agent_id is unique across passes; the shared harness numbers from 1 in each
 UNIQUE_IDS = home.HARNESS.replace("agent_id: 'ag-' + runs", "agent_id: 'ag-' + process.pid + '-' + runs")
 
@@ -78,6 +88,49 @@ class RelaunchTests(home.HomeCase):
         res, labels, _ = self.run_wf(home=link)
         self.assertEqual(self.launched(labels), ["run A", "run B"], res["notes"])
         self.assertEqual(res["outcome"], "cleared")
+
+    # ---- second round, on the block and the kept reports ----
+
+    @unittest.expectedFailure
+    def test_a_kept_report_with_no_record_block_in_this_home_is_not_relaunched(self):
+        """The usual unparsed report restates nothing, so it has no subject. Elsewhere it now
+        blocks; in the pass's own home the clerk is asked only for files of this subject, and
+        the script drops the landed stage's ``here`` entries, so the run is launched again."""
+        with mock.patch.object(home, "HARNESS", KEEPS_UNPARSED), mock.patch.object(home, "report", no_record):
+            _, labels, _ = self.run_wf(hook_cwd=self.R)
+        self.assertTrue(os.listdir(os.path.join(self.R, "audits", "_unparsed")))
+        self.assertEqual(self.launched(labels), ["run A"])
+
+    def test_an_old_kept_report_with_no_subject_stops_one_pass_only(self):
+        """It matches any subject, but once it is known before the launch it blocks nothing."""
+        both = KEEPS_UNPARSED.replace("agent_id: 'ag-' + runs", "agent_id: 'ag-' + process.pid + '-' + runs")
+        with mock.patch.object(home, "HARNESS", both), mock.patch.object(home, "report", no_record):
+            first, labels, _ = self.run_wf(hook_cwd=self.O)
+            self.assertEqual((first["outcome"], first["ticket_blocked"]), ("unlanded", True))
+            second, labels, _ = self.run_wf(hook_cwd=self.L)
+        self.assertNotIn("block", labels, second["notes"])
+
+    @unittest.expectedFailure
+    def test_the_block_reason_reaches_the_human_through_decide(self):
+        """The reason says to release with /academy:decide, whose item for a ticket blocked on
+        the human carries the ask and the deliverable, never the reason: the file and the move
+        are not shown, and (b) Decline cancels the ticket."""
+        self.land("A", home=self.O, agent_id="a1")
+        _, _, calls = self.run_wf()
+        prompt = next(c for c in calls if c["label"] == "block")["prompt"]
+        reason = prompt.split('with exactly this reason: "', 1)[1].rsplit('".', 1)[0]
+
+        def script(name, *args):
+            p = subprocess.run([sys.executable, os.path.join(ACADEMY, name)] + list(args),
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            return p.stdout
+
+        script("board.py", "transition", "T-0003", "blocked", "--waiting-on", "human",
+               "--reason", reason, "--as", "researcher@t")
+        shown = script("decisions.py", "list", "--json")
+        self.assertIn("T-0003", shown)
+        self.assertIn("2026-09-27-A.md", json.dumps(json.loads(shown)))
 
 
 if __name__ == "__main__":
