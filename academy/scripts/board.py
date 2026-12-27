@@ -173,7 +173,8 @@ def create_ticket(board, to, title, ask, deliverable, kind="other", priority="no
     ``campaign`` (a registry id, the campaign's target) tags the ticket so
     ``inbox.py --campaign <target>`` selects it; ``cowork`` (a slug, the plan
     ``board/cowork/<slug>.md``) the same way for ``inbox.py --cowork <slug>``
-    (academy/lib/workplan.py). Omitted, the field is not written. ``via`` (``"session"``
+    (academy/lib/workplan.py). Omitted, a ticket with a ``parent`` takes the parent's tag
+    (#163); else the field is not written. ``via`` (``"session"``
     or ``"human"``) says who wrote a human line (``ac.format_who``; #100).
     """
     ws = workspace if workspace is not None else _workspace_or_none()
@@ -209,6 +210,7 @@ def create_ticket(board, to, title, ask, deliverable, kind="other", priority="no
         meta["campaign"] = campaign
     if cowork:
         meta["cowork"] = cowork
+    meta.update(ac.workplan_tag(store, meta))
     probs = ac.validate_ticket(meta)
     if probs:
         raise ac.AcademyError("invalid ticket: " + "; ".join(probs))

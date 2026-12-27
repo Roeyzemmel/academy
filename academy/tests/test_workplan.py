@@ -148,6 +148,20 @@ class CoworkEndToEnd(Board):
                 rc = exc.code
         return rc, out.getvalue(), err.getvalue()
 
+    def test_a_child_filed_by_the_script_keeps_the_tag(self):
+        perms = ac.load_permissions(os.path.join(PLUGIN, "permissions.json"))
+
+        def new(**kw):
+            return bd.create_ticket(self.board, "expert@t", "Verify lem:x", "Verify it.", "A packet.",
+                                    kind="verify", as_instance="human", workspace=self.ws, perms=perms,
+                                    return_meta=True, **kw)[1]
+        for tag in ({"cowork": "sec-2"}, {"campaign": "paper:x"}):
+            up = new(**tag)
+            got = new(parent=up["id"])
+            self.assertEqual({k: got[k] for k in ("cowork", "campaign") if got.get(k)}, tag)
+            self.assertEqual(new(parent=up["id"], cowork="other").get("cowork"), "other")
+        self.assertNotIn("cowork", new(parent=new()["id"]))
+
     def test_the_tag_is_accepted_end_to_end(self):
         path = bd.create_ticket(self.board, "expert@t", "Verify lem:x", "Verify it.", "A packet.",
                                 kind="verify", as_instance="human", workspace=self.ws,

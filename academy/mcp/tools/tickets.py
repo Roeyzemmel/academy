@@ -228,6 +228,7 @@ def create_ticket(ctx, a, clerical=False):
     cowork = _one_line("cowork", a.get("cowork"), required=False, tag=True)
     if cowork:
         meta["cowork"] = cowork         # the cowork's slug (inbox --cowork; /academy:cowork)
+    meta.update(ac.workplan_tag(ctx.store, meta))   # else its parent's
     meta["id"] = "T-0000"                           # placeholder for validation
     probs = ac.validate_ticket(meta)
     if probs:
@@ -513,7 +514,7 @@ TOOLS = [
          "longer ask keeps its first line and goes whole to the ## Ask body. A ticket must pass the chain "
          "(docs/protocol.md section 5): to a neighbouring role, by a liaison; final_to "
          "names the role a relay forwards it to. campaign / cowork tag the ticket for a "
-         "workplan (academy/lib/workplan.py): a campaign's target id or a cowork's slug. "
+         "workplan (academy/lib/workplan.py): a campaign's target id or a cowork's slug (default: the parent's). "
          "A prove ticket for a new claim has new:<ns> in refs; for an existing one, the claim first.",
          obj({"title": S, "kind": {"type": "string", "enum": list(ac.TICKET_KINDS)},
               "to": S, "ask": S, "deliverable": S, "ask_detail": S,
