@@ -3,6 +3,8 @@ table is asked about the same runs: every input it leaves the status on is in th
 modulo or established now, and a run on a model that is not a primary confirms nothing. On
 every route: one item, the whole record (lab, paper), a notebook's set-status."""
 
+import json
+import os
 import unittest
 
 import test_items_keeper as K
@@ -125,7 +127,17 @@ class NotebookSetStatus(unittest.TestCase):
     """``registry.py set-status`` on a notebook: the route of the MCP tool too."""
 
     H = S.FlatShapedHome
-    setUp, rec, verdicts, path, set, v2 = H.setUp, H.rec, H.verdicts, H.path, H.set, H.v2
+    rec, verdicts, path, set, v2 = H.rec, H.verdicts, H.path, H.set, H.v2
+
+    def setUp(self):
+        self.H.setUp(self)
+        # a workspace of its own: `flat:` is this home, whatever workspace the machine has
+        ws = self.root / "workspace.json"
+        write(ws, json.dumps({"instances": {"researcher@flat": {
+            "role": "researcher", "ns": "flat", "home": str(self.root)}}}))
+        env = K.mock.patch.dict(os.environ, {"ACADEMY_WORKSPACE": str(ws)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def landed(self, *pairs):
         v = self.verdicts("FND-1")
