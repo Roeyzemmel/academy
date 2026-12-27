@@ -18,7 +18,7 @@ import subprocess
 
 from ._base import HUMAN, ROLES
 from ._files import read_frontmatter
-from ._tickets import find_packet, role_of
+from ._tickets import card_subject, find_packet, role_of
 
 #: attempt outcomes (the attempt's frontmatter ``outcome:``) that are not a proof delivered
 NOT_DELIVERED_OUTCOMES = ("incomplete", "failed", "in-progress")
@@ -232,7 +232,11 @@ def check_prove(meta, texts, workspace):
 
 def check_verify(meta, texts, workspace):
     """A review pass folder holding ``decision.md``, under an Expert library's
-    ``reviews/``: the folder named for the ticket (``<date>-T-NNNN[-...]``) or named."""
+    ``reviews/``: the folder named for the ticket (``<date>-T-NNNN[-...]``) or named. A
+    ticket about a library card (``card_subject``, #172) is worked by the cite workflow and
+    leaves that card instead."""
+    if card_subject(meta):
+        return check_cite(meta, texts, workspace)
     tid = str(meta.get("id") or "")
     word = re.compile(r"(?<![A-Za-z0-9])%s(?![0-9])" % re.escape(tid)) if tid else None
     homes = _homes(workspace, "expert", first=meta.get("to"))
@@ -368,7 +372,8 @@ def check_commit(meta, texts, workspace):
 ARTEFACTS = {
     "prove": ("a proof attempt (proofs/<ID>/attempt-<n>.md, not incomplete or failed)",
               check_prove),
-    "verify": ("a review pass with decision.md under the library's reviews/", check_verify),
+    "verify": ("a review pass with decision.md under the library's reviews/ (for a bib: card, "
+               "the card)", check_verify),
     "cite": ("a library card (cards/<key>/<slug>.md)", check_cite),
     "experiment": ("an experiment header (experiments/*.py) or a result JSON (results/*.json)",
                    check_experiment),

@@ -477,7 +477,11 @@ LF, Markdown, written by you:
      is not edited for wording: the ticket says it waits for the human's batch;
    - a `lab:` claim: to the Researcher with `final_to: scientist`, since the
      Scientist is not a neighbour of the Expert;
-   - an input that is itself a proof to review: kind `verify`, back to the Expert;
+   - an input that is itself a proof to review: kind `verify`, back to the Expert; an input
+     that is a library card (`bib:`) has no proof to review: kind `cite` (#172). Both carry
+     the route's `title`, which names the input alone (the inbox reads the claim to verify
+     from the title), and its `ask`, which names the citing claim; put the input first in
+     `refs`;
    - a kept definition (`definition-input`, the definition rule, #103): a `decision`
      ticket to the human with the route's `title` and `ask` (tag it notation-only, or
      keep it as an input), **at most once per definition id** (`route.once`): first

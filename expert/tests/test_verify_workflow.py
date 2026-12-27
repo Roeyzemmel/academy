@@ -244,6 +244,9 @@ class GateTests(unittest.TestCase):
     def test_a_malformed_claim_or_pass_is_refused(self):
         out, labels, _ = self.run_wf({}, claim="GEO-3")
         self.assertIn("namespaced registry id", out["error"])
+        out, labels, _ = self.run_wf({}, claim="bib:AC24#Prop6.1")       # #172
+        self.assertIn("expert:cite", out["error"])
+        self.assertEqual(labels, [])
         out, labels, _ = self.run_wf({"prepare": dict(PREP, statement_hash="not in brief")})
         self.assertIn("malformed", out["error"])
         self.assertEqual(labels, ["prepare"])

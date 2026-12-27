@@ -122,6 +122,9 @@ const launchOnce = (prompt, opts) => {
 if (!A.claim || !/^[a-z][a-z0-9]*:\S+$/.test(A.claim)) {
   throw new Error('args.claim must be a namespaced registry id (paper:lem:x, flat:GEO-3), got ' + JSON.stringify(A.claim))
 }
+if (/^bib:/.test(A.claim)) {   // #172: a card has no proof to review
+  throw new Error(`args.claim ${A.claim} is a library card, not a registry claim: run expert:cite on it`)
+}
 const MODE = A.mode === 'reword' ? 'reword' : 'blind'
 const QUESTION = A.question || 'may it be raised to proved?'
 const CHAIR = 'expert:review-chair'

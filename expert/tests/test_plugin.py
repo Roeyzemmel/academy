@@ -242,6 +242,23 @@ class InboxTests(unittest.TestCase):
         r = inbox.route({"kind": "cite", "final_to": "expert"})
         self.assertEqual(r["target"], "expert:cite")          # final_to is the receiver
 
+    def test_a_verify_ticket_on_a_card_goes_to_cite(self):
+        """#172, T-2425 and T-2426: the input is a bib: card; the verify pass it got reviewed
+        the claim that cites it."""
+        card, claim = "bib:AC24#Proposition 6.1", "paper:prop:orthogonal-pillowcase"
+        base = {"kind": "verify", "refs": [card, claim, "T-2419"]}
+        for title in ("Verify input %s (modulo input of %s)" % (card, claim),
+                      "Verify input %s" % card, "Establish the Riemann-Hurwitz pinpoint"):
+            r = inbox.route(dict(base, title=title))
+            self.assertEqual((r["how"], r["target"]), ("skill", "expert:cite"), title)
+            self.assertIn(card, r["why"])
+        for title, refs in (("Verify %s" % claim, base["refs"]),
+                            ("Verify prop:orthogonal-pillowcase after the repair", base["refs"]),
+                            ("Verify s1:GEO-3 (cites %s)" % card, [card]),
+                            ("Verify the lemma", [claim, card])):
+            r = inbox.route({"kind": "verify", "title": title, "refs": refs})
+            self.assertEqual(r["target"], "expert:verify", title)
+
     def test_research_without_final_to_goes_to_intake(self):
         for meta in ({"kind": "research"}, {"kind": "research", "final_to": "expert"},
                      {"kind": "research", "final_to": "expert@main"}):

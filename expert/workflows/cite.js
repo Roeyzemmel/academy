@@ -281,7 +281,8 @@ if (T) {
       return Object.assign(out, { outcome: 'not-started', reason: `${T} is ${a.status || 'in no status the clerk read'}` +
         (waits.filter(Boolean).length ? ` (waiting on ${waits.filter(Boolean).join(', ')})` : '') +
         ', not parked on the human: --from-human resumes a cite ticket parked on the human (blocked, waiting_on [human])' })
-    if (a.kind !== 'cite') return Object.assign(out, { outcome: 'not-started', reason: `${T} is a ${a.kind || 'ticket of no kind the clerk read'} ticket: --from-human resumes a cite ticket` })
+    // #172: the inbox sends a verify ticket whose subject is a bib: card here, so it parks here too
+    if (a.kind !== 'cite' && !(a.kind === 'verify' && /^bib:/.test(String(a.ref || '')))) return Object.assign(out, { outcome: 'not-started', reason: `${T} is a ${a.kind || 'ticket of no kind the clerk read'} ticket: --from-human resumes a cite ticket` })
     const why = String(a.park_reason || '')
     // the park must be cite's own (the unreachable source), not another wait on the human
     if (!/source unreachable from this session: /.test(why))

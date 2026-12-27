@@ -579,8 +579,15 @@ def follow_up(item, subject="", producer_role="", rec=None):
         return {"kind": "decision", "to_role": "human", "final_to": None, "gap_class": gc,
                 "why": "a counterexample goes to the human at once"}
     if kind == "verify-input":
-        return {"kind": "verify", "to_role": "expert", "final_to": None, "gap_class": gc,
-                "why": "an input that is itself a proof to review"}
+        # #172: the title names the input alone (a verify ticket's title is where its claim is
+        # read), the citing claim is in the ask; a card has no proof to review
+        i = item.get("text") or ""
+        card = i.startswith("bib:")
+        return {"kind": "cite" if card else "verify", "to_role": "expert", "final_to": None,
+                "gap_class": gc, "title": "%s %s" % ("Cite" if card else "Verify", i),
+                "ask": "Establish %s, a modulo input of %s." % (i, subject or "the claim"),
+                "why": "an input that is a library card: its verdict, or a better pinpoint"
+                       if card else "an input that is itself a proof to review"}
     if kind == "definition-input":
         # #103 (the coordinator's decision on the review of 47ab60e): a definition has no
         # status to verify; the human says once per definition whether it is notation-only

@@ -360,6 +360,12 @@ class FromHumanTests(unittest.TestCase):
             self.assertEqual((labels, res["outcome"]), (["start"], "not-started"))
             self.assertIn(why, res["reason"])
 
+    def test_a_verify_ticket_on_a_card_parked_by_cite_is_resumed(self):
+        """#172: the inbox routes it here, so what the human read must find it again."""
+        res, labels, _ = self.run_wf(self.plan(start=[dict(PARKED, kind="verify", ref="bib:HU95#Lemma 4.1")]),
+                                     ticket="T-0904", from_human={"text": HUMAN_TEXT})
+        self.assertEqual(res["outcome"], "cited (human-supplied)", res)
+
     def test_a_ref_that_is_not_the_parked_key_is_refused(self):
         res, labels, _ = self.run_wf({"start": [PARKED]}, ticket="T-0904", from_human={"text": HUMAN_TEXT}, ref="Ot99")
         self.assertEqual(res["outcome"], "not-started")

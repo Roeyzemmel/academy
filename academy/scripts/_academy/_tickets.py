@@ -582,6 +582,28 @@ def prove_subject(meta, ns=None):
     return {"mode": "claim", "claim": claims[0]}
 
 
+#: the claim that uses the input a verify ticket is about, in its title: "(modulo input of
+#: s1:GEO-135)" (#172); one level of brackets inside
+_RE_INPUT_OF = re.compile(r"(?i)\s*\((?:[^()]|\([^()]*\))*?\binput\s+of\b(?:[^()]|\([^()]*\))*\)")
+
+
+def card_subject(meta):
+    """The library card (its ``bib:`` ref) a ``verify`` ticket asks to establish, or '' when
+    it asks about a claim (#172, T-2425): the title, read without "(modulo input of X)",
+    names no claim, and it names a ``bib:`` ref or the first ref is one. A card has no proof
+    to review: the ticket is the librarian's."""
+    if meta.get("kind") != "verify":
+        return ""
+    refs = [str(r).strip() for r in (meta.get("refs") or [])]
+    cards = [r for r in refs if r.startswith("bib:")]
+    title = _RE_INPUT_OF.sub("", str(meta.get("title") or ""))
+    claims = claim_refs(meta)
+    if not cards or any(_names_ref(title, c) for c in claims) or _strangers(title, claims):
+        return ""
+    named = [c for c in cards if c in title]
+    return named[0] if named else refs[0] if refs[0] in cards else ""
+
+
 def receiver_ns(meta, workspace):
     """The registry namespace of the ticket's receiver, or None."""
     inst = ((workspace or {}).get("instances") or {}).get(meta.get("to")) or {}

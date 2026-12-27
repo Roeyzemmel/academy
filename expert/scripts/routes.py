@@ -6,6 +6,7 @@ The one part of the Expert's inbox that is not shared (``inbox.py`` wraps the ac
 | kind | route |
 |---|---|
 | verify | skill ``expert:verify`` (review-chair; two rigor-reviewer runs) |
+| verify whose subject is a ``bib:`` card (``ac.card_subject``) | skill ``expert:cite``: a card has no proof to review (#172) |
 | cite | skill ``expert:cite`` (librarian) |
 | lookup, question | agent ``clerk``; a miss escalates to ``librarian`` |
 | referee | skill ``expert:referee`` |
@@ -61,6 +62,12 @@ def route(meta):
         return {"how": "agent", "target": RELAYS[final],
                 "why": "relay toward %s: check, sharpen, forward (final_to)" % final}
     kind = meta.get("kind") or "other"
+    card = ac.card_subject(meta)
+    if card:
+        how, target, _why = ROUTES["cite"]
+        return {"how": how, "target": target,
+                "why": "the input to establish is the card %s, which has no proof to review "
+                       "(#172): librarian" % card}
     if kind in ROUTES:
         how, target, why = ROUTES[kind]
         return {"how": how, "target": target, "why": why}

@@ -703,9 +703,12 @@ function titleIds(title) {
   }
   return out
 }
+// #172: "(modulo input of s1:GEO-135)" names the claim that uses the input, not the one to verify
+// (the same reading as academy_common card_subject)
+const RE_INPUT_OF = /\s*\((?:[^()]|\([^()]*\))*?\binput\s+of\b(?:[^()]|\([^()]*\))*\)/gi
 function verifyClaim(row) {
   const ids = (row.refs || []).filter(x => RE_QID.test(x) && !NOT_CLAIM.test(x))
-  const title = row.title || ''
+  const title = (row.title || '').replace(RE_INPUT_OF, '')
   const inTitle = ids.filter(x => namesId(title, x) || namesId(title, x.slice(x.indexOf(':') + 1)))
   if (inTitle.length === 1) return { claim: inTitle[0] }
   if (inTitle.length > 1) return { claim: '', why: `the title names several refs (${inTitle.join(', ')})` }

@@ -126,6 +126,18 @@ class OtherKinds(Workspace):
                            "decision.md"))
         self.assertFalse(self.check(m2)["ok"])
 
+    def test_a_verify_ticket_on_a_card_needs_the_card(self):
+        """#172: routed to the cite workflow, it leaves a card, not a review pass."""
+        t = ticket(kind="verify", to="expert@x", title="Verify input bib:Fo99#Theorem 2.1 "
+                   "(modulo input of paper:lem:x)", refs=["bib:Fo99#Theorem 2.1", "paper:lem:x"],
+                   result="card cards/Fo99/theorem-2-1.md; verdict match")
+        self.assertFalse(self.check(t)["ok"])
+        write(os.path.join(self.lib, "cards", "Fo99", "theorem-2-1.md"), "card")
+        self.assertTrue(self.check(t)["ok"], self.check(t))
+        # a claim's verify ticket still needs its pass, whatever card it names
+        r = self.check(dict(t, title="Verify paper:lem:x", refs=["paper:lem:x", "bib:Fo99#Theorem 2.1"]))
+        self.assertFalse(r["ok"], r)
+
     def test_cite_needs_its_card(self):
         m = ticket(kind="cite", to="expert@x", result="Card cards/Mo06/theorem-2-6.md; P-0305")
         self.assertFalse(self.check(m)["ok"])

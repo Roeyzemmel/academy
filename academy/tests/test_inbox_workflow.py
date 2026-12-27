@@ -601,6 +601,18 @@ class InboxWorkflowTests(unittest.TestCase):
         self.assertEqual(next(c for c in calls if c["label"] == "workflow verify.js")["args"]["claim"], "s1:GEO-3")
         self.assertIn("read from the title", " ".join(res["notes"]))
 
+    def test_the_claim_a_verify_title_cites_as_the_user_of_its_input_is_not_the_claim(self):
+        """#172: T-2749 and T-2759 went back to the main session, which ended the run."""
+        for title, refs in (
+                ("Verify paper:lem:open (modulo input of s1:GEO-135)", ["paper:lem:open", "s1:GEO-135", "T-2746"]),
+                ("Verify paper:lem:open at its current hash (modulo input of s1:GEO-139)", ["s1:GEO-139", "paper:lem:open"]),
+                ("Verify paper:lem:open (an input of s1:GEO-139 (item 1))", ["paper:lem:open", "s1:GEO-139"])):
+            r = dict(row("T-1", how="skill", target="expert:verify", kind="verify", to="expert@t", refs=refs), title=title)
+            res, labels, calls = self.run_wf({"list": [{"instances": [inst("expert@t", [r])]}],
+                                              "workflow verify.js": [{"outcome": "x"}], "check T-1": [DONE]})
+            self.assertIn("workflow verify.js", labels, title)
+            self.assertEqual(next(c for c in calls if c["label"] == "workflow verify.js")["args"]["claim"], "paper:lem:open")
+
     def test_a_reword_verify_ticket_runs_verify_in_reword_mode(self):
         """#85: prove.js files a repair's reword verify titled "Verify <claim> (reword of
         <pass>)"; the inbox passes mode reword and that base pass. Any other title is blind."""

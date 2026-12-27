@@ -1313,6 +1313,24 @@ class FollowUpRoutingTests(unittest.TestCase):
         it = self.gap("the second sentence is ambiguous", gap_class="wording")
         self.assertEqual(("question", "author"), (it["route"]["kind"], it["route"]["to_role"]))
 
+    def test_a_card_input_is_a_cite_ticket_and_the_input_is_the_titles_only_claim(self):
+        """#172: T-2425 (``bib:AC24#Proposition 6.1``) was filed as a verify ticket, and its
+        pass reviewed the citing claim; T-2749's title named the citing claim too."""
+        m = "bib:AC24#Proposition 6.1, s1:GEO-135#C1"
+        r = dt.decide(rec("CONFIRMED", modulo=m), rec("CONFIRMED", run="B", modulo=m))
+        got = {i["text"]: i for i in r["file_items"]}
+        card, claim = got["bib:AC24#Proposition6.1"], got["s1:GEO-135#C1"]
+        self.assertEqual({i["kind"] for i in got.values()}, {"verify-input"})
+        self.assertEqual((card["route"]["kind"], card["route"]["to_role"]), ("cite", "expert"))
+        self.assertEqual((claim["route"]["kind"], claim["route"]["to_role"]),
+                         ("verify", "expert"))
+        self.assertEqual(card["route"]["title"], "Cite bib:AC24#Proposition6.1")
+        self.assertEqual(claim["route"]["title"], "Verify s1:GEO-135#C1")
+        for i in (card, claim):
+            self.assertNotIn("paper:lem:x", i["route"]["title"])
+            self.assertIn("paper:lem:x", i["route"]["ask"])
+        self.assertIn("-> cite ticket to expert", dt._text(r))
+
     def test_a_disagreement_repair_and_a_counterexample_are_routed_too(self):
         res = dt.decide(rec("CONFIRMED"), rec("GAP", run="B", blocking="needs the "
                                                  "hypothesis that M is compact"))
