@@ -75,11 +75,24 @@ branches to merge after each night. Now:
   the branch's next push. When that atomic push fails, the branch is pushed alone and the
   checkpoint reports `tags not pushed (<reason>)`, not a failed push (#148: a proxy that
   refuses tag refs); `"shipPushTags": false` in workspace.json keeps the tags local, where
-  `tickets` reads them. The tag stays on the ticket's commit when a later merge (forks,
+  `tickets` reads them. A **refused** tag push (HTTP 403, a declined hook; or twice cut off
+  with no reason while the branch went through, #160: a cloud session's git proxy refuses
+  every tag ref; a network error never counts) is recorded in the clone (`<git dir>/ship-tags-refused.json`, per remote
+  url), said once, and never repeated by a checkpoint: later tags are marked `local only`.
+  `status` counts the ticket tags the remote lacks, by name and commit (clones that cannot
+  push tags all number theirs from 1; a name taken by another commit is said, never forced);
+  `ship.py tags <sub>` lists them, `tags <sub> --push` offers again those whose commit is on
+  a branch of the remote (a tag would take a commit the push gate refused along) and clears
+  the record when they land, `tags <sub> --drop-merged` fetches the remote's `main`, refuses
+  when it cannot, and deletes those whose commit is on it, naming each with the command that
+  makes it again from its commit and its message (kept in `<git dir>/ship-dropped-tags/`). The last two change refs, so `tags` always prompts. The tag stays on the ticket's commit when a later merge (forks,
   below) moves the branch on. A ticket tag is made only by `ship.py`: the shell guard denies
   a raw `git tag` that makes, moves or deletes one.
 - **Review per issue.** `py scripts/ship.py tickets <sub> [<branch>]` lists a branch's
   ticket commits over `main`, oldest first: tag, commit, subject, files (`--json` too).
+  A commit whose tag this clone lacks is listed by its subject (`no tag here`), and a branch
+  already merged is listed over what `main` was before its merge, so the review per issue
+  needs neither the tags nor an unmerged branch.
   `git show ticket/T-NNNN/1` is one ticket's change. Like `stack`, it is allowlisted (it only reads). The run branch merges as any template
   branch (`merge <sub> <branch> --sha <tip>`); `stack` and `status` treat it as one.
 - **Code tickets** keep a branch of their own: the developer works in a worktree it
@@ -113,7 +126,16 @@ those, in **every** home that has any (a verify's evidence row in the paper's cl
 included), on the checkpoint's branch (the run's: the claim names it). A path dirty before the ticket and unchanged is not the
 ticket's and stays as it is. The rules above hold per home (a home dirty on `main` is
 refused, a home with other uncommitted work is not moved); a refused home's part stays in
-the manifest for the next `--check`. A ticket that ends blocked, unfinished or lost is
+the manifest for the next `--check`, with each file's content hash. Not every uncommitted
+file is other work: each run has a branch of its own, so a home is switched at every new
+run, and until 2026-12-27 one dirty `.errors/*.jsonl` refused all of a night's packets.
+These are carried across the switch, stay uncommitted, and are listed under the repo's line
+(`not this ticket's and not committed`): ledgers and counters (`.errors/`, `.usage/`,
+`.ids/`), the home's generated views (`paths.views`), and the files a finished run's ticket
+left in its manifest, unchanged since. Anything else refuses as before, and the refusal
+names it; so does a carried deletion the switch would undo (the file differs on the other
+branch). The push gate runs on the working tree, carried files included; when tracked ones
+are uncommitted, the checkpoint says under the repo's line that the commit alone was not judged. `ship.py status` lists the tickets whose files no checkpoint has shipped. A ticket that ends blocked, unfinished or lost is
 committed and pushed too, as `WIP: <id> unfinished (<outcome>)`. A ticket the inbox did not
 snapshot (a standalone skill run, `snapshot: false`) is checkpointed by `--only` as before.
 
@@ -153,7 +175,15 @@ Author and the Expert in one, the Researchers and the Scientist in another):
   the next `--check`.
 - **Attribution.** A touch-ledger entry that names its instance is claimed only by a ticket
   of that instance (role-only matching is left for entries with none), and the stop check
-  passes over every home a live run holds.
+  passes over every home a live run holds. A ticket's checkpoint does not commit, and names
+  (`kept back: <target>:<path> [why]`), a file edited since the ticket left it and what may
+  belong to another live run. Both stay in the ticket's manifest, since that run does not
+  claim a file dirty before its own next snapshot, and go with a later `--check` of the
+  ticket once no live run holds them, unless edited since. What may be another run's: everything
+  in a home it leases except the paths the touch ledger gives this ticket, and the board
+  files whose path names one of its instances (`packets/<instance>/`,
+  `.errors/<instance>.jsonl`). A board file naming none (`.ids/next-packet`,
+  `.errors/workspace.jsonl`, a cowork page) cannot be told apart and goes with either.
 
 **The stop check** (`stop_check.py`, a `Stop` hook of the academy plugin, opt-in with
 `"stopCheck": true` in workspace.json) lists the dirty paths of every home except those a
@@ -196,8 +226,9 @@ Those files are shipped with the ticket, and nothing else there:
   Expert's bib entry lands on `.../expert` in the paper repo), through that home's commit
   gate and push gate.
 - The repo is refused, and nothing is shipped there, when it is on `main`, or when it
-  would have to switch to the checkpoint's branch while anything else in it is uncommitted
-  (a switch would carry that work onto it). Already on that branch, only the paths are
+  would have to switch to the checkpoint's branch while anyone else's work in it is
+  uncommitted (a switch would carry that work onto it; "The manifest" above says which
+  files do not count). Already on that branch, only the paths are
   committed. The entries then stay with that ticket, so its
   next `--check` retries them and no other ticket takes them; a shipped repo's entries
   are dropped. Entries are pruned after 14 days.
@@ -230,6 +261,7 @@ allowlist matches; `py scripts/ship.py --help` lists the flags):
     py scripts/ship.py ship <sub> -m "..." --paths P...     # commit + push (or `commit` and `push` separately)
     py scripts/ship.py start <sub> <next topic>             # on a template branch: stacked on it (--on BRANCH names the base)
     py scripts/ship.py stack <sub>                          # the chain, bottom first, and each pull request's head and base
+    py scripts/ship.py tags <sub> [--push | --drop-merged]  # the ticket tags only this clone has (prompts)
     py scripts/ship.py sync <sub> [--from main]             # origin/main into the work branch (ledgers resolved); then push
     py scripts/ship.py sync <sub> --continue                # after resolving a conflict it stopped on: record the merge
     (human)  py scripts/ship.py merge <sub> <branch> --sha <tip> [-m MSG] [--bump]

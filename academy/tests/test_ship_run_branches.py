@@ -52,6 +52,12 @@ class RunBranchNameTests(CheckpointBase):
 
 
 class RunBranchCheckpointTests(CheckpointBase):
+    def ship(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = ship.main(list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
     def tags(self, repo, ticket=""):
         return run(repo, "tag", "-l", "ticket/%s*" % ticket).splitlines()
 
@@ -175,18 +181,19 @@ class RunBranchCheckpointTests(CheckpointBase):
         self.assertIn("tags not pushed", out)
         self.assertIn("ticket/T-0001/1", out)
         self.assertNotIn("PUSH FAILED", out)
-        # every later checkpoint still lands its branch, carrying the unpushed tags
+        # every later checkpoint still lands its branch
         self.write(self.sub, "two.txt")
         rc, out, err = self.cp("--ticket", "T-0002", "--run", RUN)
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(run(self.remote, "rev-parse", "refs/heads/" + RUN_BRANCH),
                          run(self.sub, "rev-parse", RUN_BRANCH))
-        self.assertIn("ticket/T-0001/1", out)
-        self.assertIn("ticket/T-0002/1", out)
-        # once the remote takes tags again, the next checkpoint pushes them
+        # #160: a refused tag is not pushed again by a checkpoint, only by 'tags --push'
         os.remove(hook)
         self.write(self.sub, "three.txt")
         rc, out, err = self.cp("--ticket", "T-0002", "--run", RUN)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(run(self.remote, "tag", "-l"), "")
+        rc, out, err = self.ship("tags", "sub", "--push")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(run(self.remote, "tag", "-l").splitlines(),
                          ["ticket/T-0001/1", "ticket/T-0002/1", "ticket/T-0002/2"])

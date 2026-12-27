@@ -12,8 +12,9 @@ import workspace_bootstrap as bootstrap  # noqa: E402
 
 REAL_ROOT = bootstrap.ROOT
 SAFE = ["status", "start", "commit", "push", "ship", "checkpoint", "stack", "tickets"]
-# accept-baseline rewrites what the gate accepts, so it prompts like merge and publish
-DANGEROUS = ["merge", "publish", "accept-baseline"]
+# accept-baseline rewrites what the gate accepts, and tags can delete a tag, so they prompt
+# like merge and publish
+DANGEROUS = ["merge", "publish", "accept-baseline", "tags"]
 #: the claim-keeper's one write (#132), under the plugin's and a plain install's server name
 KEEPER = ["mcp__plugin_academy_academy__claims_set_status", "mcp__academy__claims_set_status"]
 
