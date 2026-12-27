@@ -16,7 +16,8 @@ ticket and unchanged is not claimed (it is not the ticket's work); nothing is cl
 home listed in ``failed``. A file above ``MANIFEST_HASH_CAP`` is compared by size and mtime.
 A snapshot diff cannot tell who changed a path: concurrent runs in one checkout are kept
 apart by the run leases at the end of this module (#96), one per home, so they never
-share an instance.
+share an instance, and ``manifest_foreign`` leaves another live run's files out of the
+manifest (#101).
 
 The inbox's ``--check`` turns the claim into a *pending manifest*
 (``.academy/manifests/<ticket>.json``), releases the claim, and hands the manifest to
@@ -352,14 +353,18 @@ def merge_manifest(*parts):
     return {t: sorted(ps) for t, ps in out.items() if ps}
 
 
-def save_pending(root, ticket, repos, run=None):
+def save_pending(root, ticket, repos, run=None, board="board"):
     """Write (or, with no paths left, remove) ``ticket``'s pending manifest; its path.
     ``run``: the inbox run the ticket was worked in (``ship.py checkpoint`` reads it: a
-    home leased by that run is its own, #96)."""
+    home leased by that run is its own, #96). ``hashes`` keeps each path's content as the
+    ticket left it, so that a later reader can tell its file from an edit made since (#101)."""
     path = pending_path(root, ticket)
     repos = merge_manifest(repos)
     if repos:
-        doc = {"ticket": ticket, "repos": repos}
+        where = {t: (repo, prefix) for t, repo, prefix in manifest_targets(root, board)}
+        doc = {"ticket": ticket, "repos": repos, "hashes": {
+            t: {p: manifest_hash(_mf_full(where[t][0], where[t][1], p)) for p in ps}
+            for t, ps in repos.items() if t in where}}
         if run:
             doc["run"] = run
         _mf_write(path, doc)
@@ -570,6 +575,35 @@ def lease_release(root, run, targets=None):
                 release_claim(lease_path(root, t))
                 done.append(t)
     return done
+
+
+def _mf_names(path, instances):
+    """Whether a segment of ``path`` is one of ``instances``, or that and an extension
+    (``packets/author@x/P-1.md``, ``.errors/author@x.jsonl``)."""
+    return any(seg == i or seg.startswith(i + ".") for seg in path.split("/") for i in instances)
+
+
+def manifest_foreign(root, repos, run, touched=None, now=None):
+    """``(own, left)``: ``repos`` (a manifest ``{target: [paths]}`` of run ``run``) without the
+    files that visibly belong to another live run, and those files, ``{run: ["target/path",
+    ...]}`` (#101). In a home that run holds the lease of, everything is its own but the
+    paths of ``touched`` (``{target: [paths]}``: the touch ledger names what this ticket
+    wrote there); on the shared board, a path naming one of its instances. A board file
+    naming none (``.ids/next-packet``, ``.errors/workspace.jsonl``, a cowork page) cannot be
+    told apart and stays in the manifest."""
+    others = [l for l in live_leases(root, now) if l.get("run") != run]
+    own, left = {}, {}
+    for target, paths in (repos or {}).items():
+        mine = set((touched or {}).get(target) or [])
+        for p in paths:
+            holder = next((l["run"] for l in others if (
+                l.get("target") == target and p not in mine) or (
+                target == "board" and _mf_names(p, l.get("instances") or []))), None)
+            if holder:
+                left.setdefault(holder, []).append("%s/%s" % (target, p))
+            else:
+                own.setdefault(target, []).append(p)
+    return own, left
 
 
 def instance_target(root, home):

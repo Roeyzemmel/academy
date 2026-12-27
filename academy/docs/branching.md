@@ -123,7 +123,14 @@ those, in **every** home that has any (a verify's evidence row in the paper's cl
 included), on the checkpoint's branch (the run's: the claim names it). A path dirty before the ticket and unchanged is not the
 ticket's and stays as it is. The rules above hold per home (a home dirty on `main` is
 refused, a home with other uncommitted work is not moved); a refused home's part stays in
-the manifest for the next `--check`. A ticket that ends blocked, unfinished or lost is
+the manifest for the next `--check`, with each file's content hash. Not every uncommitted
+file is other work: each run has a branch of its own, so a home is switched at every new
+run, and until 2026-12-27 one dirty `.errors/*.jsonl` refused all of a night's packets.
+These are carried across the switch, stay uncommitted, and are listed under the repo's line
+(`not this ticket's and not committed`): ledgers and counters (`.errors/`, `.usage/`,
+`.ids/`), the home's generated views (`paths.views`), and the files a finished run's ticket
+left in its manifest, unchanged since. Anything else refuses as before, and the refusal
+names it. `ship.py status` lists the tickets whose files no checkpoint has shipped. A ticket that ends blocked, unfinished or lost is
 committed and pushed too, as `WIP: <id> unfinished (<outcome>)`. A ticket the inbox did not
 snapshot (a standalone skill run, `snapshot: false`) is checkpointed by `--only` as before.
 
@@ -163,7 +170,12 @@ Author and the Expert in one, the Researchers and the Scientist in another):
   the next `--check`.
 - **Attribution.** A touch-ledger entry that names its instance is claimed only by a ticket
   of that instance (role-only matching is left for entries with none), and the stop check
-  passes over every home a live run holds.
+  passes over every home a live run holds. A ticket's manifest leaves out, and the check
+  names (`left to the live run ...`), what visibly belongs to another live run: everything
+  in a home it leases except the paths the touch ledger gives this ticket, and the board
+  files whose path names one of its instances (`packets/<instance>/`,
+  `.errors/<instance>.jsonl`). A board file naming none (`.ids/next-packet`,
+  `.errors/workspace.jsonl`, a cowork page) cannot be told apart and goes with either.
 
 **The stop check** (`stop_check.py`, a `Stop` hook of the academy plugin, opt-in with
 `"stopCheck": true` in workspace.json) lists the dirty paths of every home except those a
@@ -206,8 +218,9 @@ Those files are shipped with the ticket, and nothing else there:
   Expert's bib entry lands on `.../expert` in the paper repo), through that home's commit
   gate and push gate.
 - The repo is refused, and nothing is shipped there, when it is on `main`, or when it
-  would have to switch to the checkpoint's branch while anything else in it is uncommitted
-  (a switch would carry that work onto it). Already on that branch, only the paths are
+  would have to switch to the checkpoint's branch while anyone else's work in it is
+  uncommitted (a switch would carry that work onto it; "The manifest" above says which
+  files do not count). Already on that branch, only the paths are
   committed. The entries then stay with that ticket, so its
   next `--check` retries them and no other ticket takes them; a shipped repo's entries
   are dropped. Entries are pruned after 14 days.

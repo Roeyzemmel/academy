@@ -144,6 +144,27 @@ class ManifestEndToEnd(unittest.TestCase):
         self.assertIsNone(ac.load_pending(self.root, TID))
         self.assertTrue(out.strip().endswith("T-1481: delivered (delivered)"), out)
 
+    def test_another_live_runs_files_are_left_to_it_and_said(self):
+        self.ticket("delivered")
+        self.snapshot()
+        self.work()
+        # beside it the Author's run writes its own packet and its own section
+        ac.lease_take(self.root, "inbox-author", {"paper": ["author@t"]})
+        self.put(self.root, "board/packets/author@t/P-0434.md", "the other run's\n")
+        self.put(self.paper, "main.tex", "the other run's\n")
+        ac.record_touch(self.root, [os.path.join(self.paper, "claims", "paper", "lem-x.md")],
+                        "expert", "expert@t")
+        code, out, err = self.check()
+        name = self.ship.run_branch_name("inbox-all", "expert")
+        self.assertEqual(sorted(run(self.root, "show", "--name-only", "--format=", name).splitlines()),
+                         ["board/.ids/next-packet", "board/packets/P-0433.md"])
+        self.assertIn("left to the live run inbox-author: paper/main.tex, "
+                      "board/packets/author@t/P-0434.md", out)
+        # the evidence row is this ticket's: kept for its next --check, the paper not moved
+        self.assertEqual(ac.load_pending(self.root, TID)["repos"], {"paper": ["claims/paper/lem-x.md"]})
+        self.assertEqual(run(self.paper, "branch", "--show-current"), "2026-11-19/notes/author")
+        self.assertIn("main.tex", run(self.paper, "status", "--porcelain"))
+
     def test_a_path_dirty_before_the_ticket_is_not_committed(self):
         self.ticket("delivered")
         run(self.lib, "switch", "-q", "-c", self.ship.run_branch_name("inbox-all", "expert"))
@@ -165,6 +186,8 @@ class ManifestEndToEnd(unittest.TestCase):
         self.assertEqual(self.head(self.lib)[0], "T-1481: checkpoint")       # the others went
         self.assertEqual(run(self.paper, "branch", "--show-current"), "2026-11-19/notes/author")
         self.assertEqual(ac.load_pending(self.root, TID)["repos"], {"paper": ["claims/paper/lem-x.md"]})
+        self.assertEqual(ac.load_pending(self.root, TID)["hashes"], {"paper": {
+            "claims/paper/lem-x.md": ac.manifest_hash(os.path.join(self.paper, "claims", "paper", "lem-x.md"))}})
         self.assertEqual(ac.find_claim(self.root, TID), (None, None))
         # the human commits main.tex; the next --check ships the rest
         run(self.paper, "commit", "-q", "-m", "human", "--", "main.tex")

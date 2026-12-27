@@ -93,8 +93,9 @@ evidence row in another home's registry) each such submodule outside ``--only`` 
 checkpointed too, for those paths only: they alone are staged and committed, on the same
 checkpoint branch (the acting role's, given by ``--role``), through that
 home's commit gate and push gate; the repo is refused, and nothing is shipped there, when
-it is on main/master, or when it would have to switch branches while anything else in it
-is uncommitted (that work is not the ticket's).
+it is on main/master, or when it would have to switch branches while anyone else's work in
+it is uncommitted (ledgers, generated views and a finished run's unshipped files do not
+count: ``split_leftovers``).
 
 ``--manifest FILE`` (#101 part 1; instead of ``--only``/``--touched``) is the inbox's snapshot
 diff of the ticket, ``{"repos": {TARGET: [paths relative to it]}}``: the paths that were clean
@@ -1827,11 +1828,52 @@ def cmd_status(a):
                  "holding work not on a remote (--all: the clean ones too)"))
         for row in rows:
             print(row)
+    rows = unshipped_report()
+    if rows:
+        print("files of inbox tickets that no checkpoint could ship (re-run the ticket's --check, or "
+              "'checkpoint --ticket <id> --role <role> --manifest .academy/manifests/<id>.json'):")
+        for row in rows:
+            print(row)
     rows = local_tag_report(status_repos(), ship_remote())
     if rows:
         print("ticket tags only in this clone (their commits name the tickets too: 'tickets <sub> <branch>'):")
         for row in rows:
             print(row)
+
+
+def unshipped_report():
+    """``status``'s lines on the pending manifests (#101): per ticket and target, its files
+    that are still uncommitted as the ticket left them, machine-written ones aside (they are
+    dirty again whatever became of the ticket's). A file edited since is somebody else's
+    change by now and is not listed; one of a manifest that recorded no content is, and the
+    line says so. A manifest whose files are all committed says nothing."""
+    out, seen = [], {}
+    known, dirs = targets(), root_dirs()
+    for ticket, _run, repos in pending_manifests():
+        if repos is None:
+            out.append("  %-10s its manifest is unreadable" % ticket)
+            continue
+        for target, paths in repos.items():
+            if target not in known:
+                continue
+            pre = dirs[target].rstrip("/") + "/" if target in dirs else ""
+            if target not in seen:
+                try:
+                    repo = repo_of(target)
+                    seen[target] = repo, set(_status_paths(repo, [scope_spec(pre) if pre else ":/"])[0])
+                except Refuse:                      # not checked out: nothing of it to see
+                    seen[target] = None, set()
+            repo, dirty = seen[target]
+            left = [p for p, h in paths.items() if pre + p in dirty
+                    and not machine_written(repo, pre + p)
+                    and (not h or h == _content(repo, pre + p))]
+            if left:
+                out.append("  %-10s %-26s %d file(s): %s%s%s" % (
+                    ticket, target, len(left), ", ".join(left[:3]),
+                    " +%d more" % (len(left) - 3) if len(left) > 3 else "",
+                    "" if all(paths[p] for p in left) else
+                    " (an older manifest: these may have been edited since; look first)"))
+    return out
 
 
 TICKET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
@@ -1951,6 +1993,83 @@ def dirty_among(repo, paths):
 
 
 NAMES_SHOWN = 20
+#: files scripts write and no ticket's work rests on: ledgers and counters
+MACHINE_LEDGERS = (UNION_LEDGERS, MAX_COUNTERS, re.compile(r"(^|/)\.usage/[^/]+\.jsonl$"))
+
+
+def machine_written(repo, path):
+    """Whether ``path`` (repo-relative) is written by a script and rebuilt or appended to by
+    any session: a ledger or counter, or a generated view of the home (academy.json
+    ``paths.views``)."""
+    if any(r.search(path) for r in MACHINE_LEDGERS):
+        return True
+    try:
+        return bool(_lib().path_in_role(path, dict(academy_cfg(repo), _home=repo), "views"))
+    except Exception:  # noqa: BLE001 -- no library or a malformed config: someone's work
+        return False
+
+
+def pending_manifests():
+    """``[(ticket, run, {target: {path: hash}})]``: the tickets' files no checkpoint has shipped
+    yet (``.academy/manifests/<ticket>.json``, #101), by ticket, with the content the ticket
+    left ('' in a manifest written before that was recorded); an unreadable one has None for
+    its repos."""
+    folder = os.path.join(ROOT, ".academy", "manifests")
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as f:
+                doc = json.load(f)
+            was = doc.get("hashes") or {}
+            repos = {t: {str(p): (was.get(t) or {}).get(p, "") for p in ps}
+                     for t, ps in doc["repos"].items()}
+            out.append((n[:-len(".json")], doc.get("run"), repos))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            out.append((n[:-len(".json")], None, None))
+    return out
+
+
+def _content(repo, path):
+    """The manifest's hash of ``path`` now (``manifest_hash``); None without the library."""
+    try:
+        return _lib().manifest_hash(os.path.join(repo, *path.split("/")))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def live_runs():
+    """The runs with a live lease or a live claim in the workspace; None when that cannot be
+    told (then no run counts as over)."""
+    try:
+        ac = _lib()
+        return {l.get("run") for l in ac.live_leases(ROOT)} | {
+            c.get("run") for _f, c in ac.run_claims(ROOT) if ac.claim_live(c)}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def split_leftovers(sub, repo, paths, pathspec=None, run=None):
+    """``(carried, blocking)`` of the uncommitted ``paths`` of ``repo`` that are not a
+    ticket's, when its checkpoint has to switch the checkout to its branch (#101). Carried:
+    machine-written files (``machine_written``) and the files an earlier ticket's checkpoint
+    could not ship (``pending_manifests``), unchanged since, once that ticket's run is over:
+    a switch keeps them uncommitted in the working tree and they are not committed with the
+    ticket. Blocking: everything else, the human's edits first of all (one made since to a
+    file such a manifest names included), and a live run's files."""
+    if not paths:
+        return [], []
+    live, pre = live_runs(), pathspec.rstrip("/") + "/" if pathspec else ""
+    over = set()
+    for _t, r, repos in pending_manifests() if live is not None else []:
+        if r == run or r not in live:
+            over.update(pre + p for p, h in ((repos or {}).get(sub) or {}).items()
+                        if pre + p in paths and h == _content(repo, pre + p))
+    carried = [p for p in paths if p in over or machine_written(repo, p)]
+    return carried, [p for p in paths if p not in carried]
 
 
 def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=None, paths=None,
@@ -1965,9 +2084,11 @@ def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=Non
 
     ``paths`` (``--touched``: the files the ticket's role wrote in another role's home,
     repo-relative): only these are looked at, staged and committed, and the repo is never
-    moved to the ticket's branch while anything else in it is uncommitted -- that work is
-    not the ticket's, and a switch would carry it onto the ticket's branch: the repo is
-    then refused and nothing is shipped there. Already on the ticket's branch, only the
+    moved to the ticket's branch while anyone else's work in it is uncommitted -- a switch
+    would carry it onto the ticket's branch: the repo is then refused, the files named, and
+    nothing is shipped there. Ledgers, generated views and the files a finished run's
+    ticket left unshipped do not count (``split_leftovers``, #101): they stay uncommitted
+    across the switch (``res["carried"]``). Already on the ticket's branch, only the
     paths are committed. Always scoped (a dirty repo on main/master is refused).
 
     While another live run holds a lease anywhere in the workspace (``foreign_lease``), a
@@ -2016,13 +2137,16 @@ def checkpoint_repo(sub, repo, name, message, remote, scoped=False, pathspec=Non
                            "its changes are not this ticket's to sweep up -- commit or move them by hand"
                            % cur)
         if specs and cur != name:
-            others, _ = worktree_state(repo, specs=[scope_spec(pathspec) if pathspec else ":/"] + [
+            others, _ = _status_paths(repo, [scope_spec(pathspec) if pathspec else ":/"] + [
                 ":(top,literal,exclude)%s" % p for p in paths])
+            res["carried"], others = split_leftovers(sub, repo, others, pathspec, run)
             if others:
                 return refused("%s has other uncommitted changes besides %s, which are not "
-                               "this ticket's; nothing is shipped there (commit or stash them, "
+                               "this ticket's: %s%s; nothing is shipped there (commit them, "
                                "then re-run the ticket's --check)"
-                               % (cur, ", ".join(paths)))
+                               % (cur, ", ".join(paths), ", ".join(others[:NAMES_SHOWN]),
+                                  " +%d more" % (len(others) - NAMES_SHOWN)
+                                  if len(others) > NAMES_SHOWN else ""))
         if cur != name:
             # #96: a checkout another live run holds the lease of is that run's to switch
             holder = lease_holder(sub, run)
@@ -2726,6 +2850,11 @@ def cmd_checkpoint(a):
             print("    +%d more" % (len(names) - NAMES_SHOWN))
         for p in r.get("skipped") or []:
             print("    skipped nested repo: %s (not committed)" % p)
+        kept = r.get("carried") or []
+        if kept and r["files"]:
+            print("    not this ticket's and not committed: %s%s" % (
+                ", ".join(kept[:NAMES_SHOWN]),
+                " +%d more" % (len(kept) - NAMES_SHOWN) if len(kept) > NAMES_SHOWN else ""))
         for tag in r.get("tags") or []:
             print("    tag %s (%sthis ticket's commit; 'tickets %s' lists a branch's)"
                   % (tag, "local only; " if r.get("tags_refused") else "", r["sub"]))

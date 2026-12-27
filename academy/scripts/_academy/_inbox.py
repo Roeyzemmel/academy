@@ -16,7 +16,7 @@ from ._config import instance_for_home, load_config
 from ._workspace import load_workspace
 from ._touched import claim_touches, drop_touches
 from ._manifest import (ManifestError, find_claim, lease_heartbeat, live_leases, load_pending,
-                        manifest_changed, manifest_targets, merge_manifest, prune_claims,
+                        manifest_changed, manifest_foreign, manifest_targets, merge_manifest, prune_claims,
                         release_claim, save_pending)
 from ._tickets import (PARTIAL, append_thread, format_who, is_dead_route, relay_return_ready,
                        validate_ticket)
@@ -624,12 +624,17 @@ class inbox_core(object):
         # #96: the run the ticket was worked in rides along: ship.py never switches a home
         # leased by another live run, and this run's own leases are its to switch
         run = (claim or {}).get("run") or (pending or {}).get("run")
+        # #101: what another live run is writing beside this ticket is that run's to ship
+        repos, left = manifest_foreign(root, repos, run, touches)
+        for holder, paths in left.items():
+            (out or sys.stderr).write("checkpoint for %s: left to the live run %s: %s\n"
+                                      % (tid, holder, ", ".join(paths)))
         if run:
             try:
                 lease_heartbeat(root, run)          # the run is alive: its check is a heartbeat
             except (ManifestError, OSError):
                 pass
-        path = save_pending(root, tid, repos, run=run)
+        path = save_pending(root, tid, repos, run=run, board=b)
         if claim_file:
             release_claim(claim_file)
         if not repos:
@@ -670,7 +675,8 @@ class inbox_core(object):
                 done.add(m.group(1))
         if p.returncode == 0:
             done |= set(repos)
-        save_pending(root, tid, {t: ps for t, ps in repos.items() if t not in done}, run=run)
+        save_pending(root, tid, {t: ps for t, ps in repos.items() if t not in done}, run=run,
+                     board=b)
         drop_touches([f for t, fs in by_target.items() if t in done for f in fs])
         if p.returncode != 0:
             sys.stderr.write("warning: checkpoint for %s exited %d (see its output); its "
