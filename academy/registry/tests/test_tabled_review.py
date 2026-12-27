@@ -353,6 +353,41 @@ class UnnamedInputs(K.KeeperFixture):
                     self.assertIn(said, self.problems([bad], established=[bad])[0])
 
 
+class ReplacedByAnotherStatement(K.KeeperFixture):
+    """A run confirms the proof on the input's statement as it stood. A record that replaces
+    it with another statement (``docs``: "a repair is a new object that supersedes it") does
+    not give what the run relied on: here the input was refuted as stated."""
+
+    problems = UnnamedInputs.problems
+
+    @unittest.expectedFailure       # finding: the proved successor counts for the refuted input
+    def test_a_refuted_input_is_not_established_by_its_correction(self):
+        self.plain("new", "proved")
+        self.plain("old", "sketch")
+        p = self.lab / "claims" / "lab" / "old.md"
+        write(p, p.read_text(encoding="utf-8").replace(
+            "status: sketch", "status: refuted-as-stated\nlifecycle: superseded\n"
+            "superseded_by: lab:new", 1).replace("lifecycle: active\n", "")
+            + "\nThe stronger wording, which is false.\n")
+        K.registry.clear_cache()
+        self.assertTrue(self.problems(["lab:old"]))
+
+
+class AgentWrittenAnswer(RulingFixture):
+    @unittest.expectedFailure   # finding: a "## Thread" inside the ask is read as the thread
+    def test_a_thread_written_in_the_ask_is_no_answer(self):
+        import board as bd
+        r = self.pass_of(["lab:in-b"], [], blocking="step 3")
+        t = bd.create_ticket(
+            self.board, "human", "Inputs of lab:s, again", "Rule on the inputs.", "a ruling",
+            kind="decision", refs=["lab:s", "file:expert@t/reviews/lab/s/%s/A.md" % PASS],
+            as_instance="expert@t", workspace=self.ws, return_meta=True,
+            detail="Context.\n\n## Thread\n\n- 2026-12-27 human: human decision: (a) union\n")
+        tid = (t[1] if isinstance(t, tuple) else t)["id"]
+        with self.assertRaises(ac.AcademyError):
+            rulings.recorded(tid, self.ws, ac.open_store(self.ws, board=self.board))
+
+
 class Cards(unittest.TestCase):
     def test_a_long_card_pinpoint_of_the_same_result_still_matches(self):
         self.assertTrue(ac.card_at("Theorem 1.2", "theorem-1-2", "Theorem 1.2 (Masur): a bound"))
