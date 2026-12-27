@@ -65,6 +65,11 @@ hypotheses. The record's `status` is the one its items derive (every item `prove
 of the items'; otherwise the weakest item status), and `registry.py check` refuses a
 mismatch. Each item's hash covers the hypotheses' texts and its own text:
 `registry.py statement ID --items` lists them (the whole-statement hash is unchanged).
+An item's status is set on two independent runs that agree **on that item**: with grounds
+naming the `item` and its current `item_hash`, the keeper reads each run's `items:` entry
+for it, not the run's verdict on the whole (#180); a run without such an entry counts by
+its verdict. If a run counts so although its own verdict is another one, every input the
+runs name for the item must be in the grounds' `modulo` or be established already.
 In the paper an item key is its `\label{it:KEY}` without the `it:` prefix, its text is
 the `\item` that carries the label, and the hypotheses' texts are the frontmatter's.
 The migration is lazy: a new or reworded claim takes the form; an old record keeps its

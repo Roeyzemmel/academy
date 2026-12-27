@@ -75,6 +75,14 @@ The roles in the grounds are declared by the caller. :func:`check_verdict_refs` 
 the rows to the files: each ``ref`` must be a landed review record on disk whose own
 ``verdict`` and ``run_id`` match the row, and whose ``subject``, ``statement_hash`` and
 reviewer (``agent``, or the hook that landed it), when it records them, agree too.
+
+One item of a structured record (#127, #180): a run on such a record gives its own word
+on each item (its ``items:`` line), beside one verdict for the whole. Grounds for an item
+are tied to the run's word **on that item** (:func:`item_word`), whatever the record's
+verdict says of the others: a GAP on C3 does not hold C1, and a CONFIRMED record does not
+carry an item it calls a GAP. The keeper asks for this only with grounds that name the
+item and carry its current ``item_hash`` (``core.itemedit``); all other grounds, and a run
+with no entry for the item, are read by the record's verdict.
 """
 
 import re
@@ -460,6 +468,73 @@ def record_fields(text):
     return {}
 
 
+#: the brackets inside which a ``;`` or ``,`` separates nothing (``x (a; b), y``)
+_OPEN, _CLOSE = "([{", ")]}"
+_NO_ITEMS = ("", "none", "-", "n/a", "[]", "null")
+_RE_ITEM_MODULO = re.compile(r"(?i)^modulo\b\s*")
+
+
+def _split_top(s, seps):
+    """``s`` split at the characters ``seps`` outside brackets, blanks dropped."""
+    out, depth, cur = [], 0, []
+    for ch in str(s):
+        if ch in seps and depth == 0:
+            out.append("".join(cur))
+            cur = []
+            continue
+        depth += (ch in _OPEN) - (ch in _CLOSE and depth > 0)
+        cur.append(ch)
+    out.append("".join(cur))
+    return [x.strip() for x in out if x.strip()]
+
+
+def items_line(text):
+    """The ``items:`` value of a review record's leading frontmatter, its continuation
+    lines (indented) joined; '' when there is none."""
+    lines = str(text or "").replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return ""
+    got = None
+    for ln in lines[1:]:
+        if ln.strip() == "---":
+            break
+        if got is not None:
+            if ln[:1] not in (" ", "\t"):
+                break
+            got.append(ln.strip())
+        elif ln.startswith("items:"):
+            got = [ln.split(":", 1)[1].strip()]
+    s = " ".join(got or []).strip()
+    return s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"" else s
+
+
+def item_word(line, key):
+    """``(verdict, modulo, problem)``: a run's word on item ``key`` in its ``items:`` line
+    (entries ``KEY VERDICT [modulo a, b]`` separated by ``;``, the grammar of the Expert's
+    ``decision_table.parse_items``; ``KEY:`` and an ``it:`` prefix are read past).
+    ``(None, [], None)`` when the line has no entry for it; ``problem`` when its entry
+    cannot be read, or there are two."""
+    if str(line or "").strip().lower() in _NO_ITEMS:
+        return None, [], None
+    hits = []
+    for part in _split_top(line, ";"):
+        toks = part.split(None, 2)
+        k = toks[0].rstrip(":")
+        if (k[3:] if k.startswith("it:") else k) == key:
+            hits.append((part, toks))
+    if not hits:
+        return None, [], None
+    if len(hits) > 1:
+        return None, [], "its items line gives item %s twice" % key
+    part, toks = hits[0]
+    word = norm_verdict(toks[1]) if len(toks) > 1 else ""
+    rest = toks[2].strip() if len(toks) > 2 else ""
+    if word not in PROOF_VERDICTS or (rest and not _RE_ITEM_MODULO.match(rest)):
+        return None, [], "its items entry %r is not `KEY VERDICT [modulo ids]`" % part
+    mod = _split_top(_RE_ITEM_MODULO.sub("", rest, count=1), ",")
+    return word, [m for m in mod if m.lower() not in _NO_ITEMS], None
+
+
 def _ids(v):
     """``supersedes`` as a list of ids, whether a scalar (v1) or a list (v2)."""
     if not v:
@@ -511,7 +586,8 @@ def supersedes_closure(claim_id, supersedes=(), supersedes_of=None, limit=64):
     return out
 
 
-def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersedes_of=None):
+def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersedes_of=None,
+                       item=None, input_lost=None):
     """Problems (empty when fine) tying each verdict row of proof/computation ``grounds``
     to its review record on disk. ``resolve(ref)`` returns a path or None. Each record
     must exist and carry the row's ``verdict`` and ``run_id``; when it records them,
@@ -531,7 +607,15 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
     On a reword chain (#127) an earlier link's record (a reword row that is not the last
     link) may be about such a superseded id too, on the same condition; each reword row
     is compared with its own ``base_hash`` / ``base_pass`` (the grounds' stand in only
-    for the last link's)."""
+    for the last link's).
+
+    ``item`` (#180; the caller has compared the grounds' ``item_hash`` with the item's
+    current one): each row's verdict is compared with the run's word on that item
+    (:func:`item_word`) in place of the record's verdict; a run that gives none is still
+    read by its record's verdict. When a run counts so against its own record's verdict,
+    an input that any of the runs names for the item must not be lost:
+    ``input_lost(input)`` says why one is neither in the grounds' ``modulo`` nor
+    established (None when it is). Reword grounds are read by the record's verdict."""
     g = grounds or {}
     if g.get("basis") not in ("proof", "computation"):
         return []
@@ -545,6 +629,10 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
     admitted = []               # (base_subject, statement hash) of rows admitted so
     reword_recs = []            # (ref, record fields) of the reword rows
     probs = []
+    if g["basis"] != "proof" or is_reword(g):
+        item = None
+    named = []                  # (ref, input) the runs name for the item
+    on_item = False             # a run counts on the item against its record's verdict
     for r in rows_all:
         ref = str(r.get("ref") or "").strip()
         if not ref:
@@ -561,9 +649,17 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
             probs.append("review record %s: not a landed review record (no verdict and "
                          "run_id in its frontmatter)" % ref)
             continue
-        if norm_verdict(f["verdict"]) != norm_verdict(r.get("verdict")):
-            probs.append("review record %s says %s, the grounds say %s"
-                         % (ref, norm_verdict(f["verdict"]), norm_verdict(r.get("verdict"))))
+        said, row_says = norm_verdict(f["verdict"]), norm_verdict(r.get("verdict"))
+        word, inputs, bad = item_word(items_line(text), item) if item else (None, [], None)
+        if bad:
+            probs.append("review record %s: %s" % (ref, bad))
+        elif (word or said) != row_says:
+            probs.append("review record %s says %s%s, the grounds say %s"
+                         % (ref, word or said, (" on item %s" % item) if word else "",
+                            row_says))
+        elif word:
+            on_item = on_item or word != said
+            named += [(ref, x) for x in inputs]
         if f["run_id"] != str(r.get("run_id") or "").strip():
             probs.append("review record %s is run %s, the grounds say %s"
                          % (ref, f["run_id"], r.get("run_id")))
@@ -626,6 +722,12 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
         if who and who not in fit:
             probs.append("review record %s was written by %s, not a %s reviewer (%s)"
                          % (ref, who, g["basis"], " / ".join(fit)))
+    for ref, x in named if on_item and input_lost is not None else ():
+        why = input_lost(x)
+        if why:
+            probs.append("review record %s confirms item %s modulo %s, which the grounds' "
+                         "modulo does not name: %s (add it to grounds.modulo)"
+                         % (ref, item, x, why))
     # a base pass of a superseded id counts only with a reword run that was told of it:
     # the reword record resting on the admitted row records it as base_subject, or (a
     # chain link filed beside it) is about that id itself

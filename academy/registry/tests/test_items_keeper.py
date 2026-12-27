@@ -15,7 +15,7 @@ from _util import notebook_config, write
 
 import registry
 from registry import cli
-from registry.core import discharge, federation, itemedit, schema
+from registry.core import discharge, federation, grounds, itemedit, schema
 from registry.profiles import fsl, s1kb
 
 LAB = """---
@@ -79,7 +79,7 @@ def quiet(fn, *a):
     return rc, out.getvalue(), err.getvalue()
 
 
-class KeeperPerItem(unittest.TestCase):
+class KeeperFixture(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="items-keeper-"))
         self.addCleanup(shutil.rmtree, str(self.tmp), True)
@@ -155,6 +155,8 @@ class KeeperPerItem(unittest.TestCase):
         errs, _ = fsl.check(claims, repo=self.lab)
         return perrs + errs
 
+
+class KeeperPerItem(KeeperFixture):
     # -- set one item --------------------------------------------------------
     def test_fixture_is_clean(self):
         self.lab_claim()
@@ -315,6 +317,136 @@ class KeeperPerItem(unittest.TestCase):
         v2 = s1kb.load_kb(self.nb).entities["GEO-1"].v2
         self.assertEqual((v2["status"], v2["items"]), ("open", {"C1": ["open"],
                                                                 "C2": ["open"]}))
+
+
+class ItemWordsOfTheRuns(KeeperFixture):
+    """#180: a run's word on an item is its `items:` entry for it, not the record's own
+    verdict. The shape is a recorded pass: run A `verdict: GAP` because of C3 alone, `items:
+    C1 CONFIRMED; C2 CONFIRMED modulo ..; C3 GAP`; run B CONFIRMED on every item. The keeper
+    refused C1 and C2, which the decision table had proposed."""
+
+    A_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
+    B_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
+
+    def runs(self, a=("GAP", A_ITEMS), b=("CONFIRMED", B_ITEMS), key="C1", modulo=(),
+             **over):
+        """Grounds for ``key`` whose two records say ``(verdict, items line)``."""
+        self.lab_claim(c1="sketch", c2="sketch", status="sketch", modulo=())
+        g = self.grounds("s", key, modulo=modulo)
+        for run, (word, items) in (("A", a), ("B", b)):
+            p = self.lab / "reviews" / "s" / (run + ".md")
+            t = p.read_text(encoding="utf-8").replace("verdict: CONFIRMED",
+                                                      "verdict: " + word)
+            if items is not None:
+                t = t.replace("agent:", "items: %s\nagent:" % items)
+            p.write_text(t, encoding="utf-8")
+        g.update(over)
+        return g
+
+    def refused(self, g, key, status, *words):
+        p = self.lab / "claims" / "lab" / "s.md"
+        before = p.read_bytes()
+        with self.assertRaises(itemedit.Refused) as cm:
+            itemedit.set_item("lab:s", self.lab, key, status, g)
+        self.assertEqual(p.read_bytes(), before)
+        for w in words:
+            self.assertIn(w, str(cm.exception))
+
+    def test_a_gap_on_another_item_does_not_hold_this_one(self):
+        g = self.runs()
+        res = itemedit.set_item("lab:s", self.lab, "C1", "proved", g)
+        self.assertEqual((res["new"], res["record"]), ("proved", "sketch"))
+        rows = [r for r in self.rec("s").evidence if r.startswith("verdict |")]
+        self.assertEqual(len(rows), 2)
+        # the row says whose word it is: the item's, beside the record's own verdict
+        self.assertIn("item C1", rows[0])
+        self.assertIn("record verdict GAP", rows[0])
+        self.assertNotIn("record verdict", rows[1])
+        self.assertEqual(self.lab_errors(), [])
+
+    def test_the_item_with_its_modulo(self):
+        g = self.runs(key="C2", modulo=["lab:in-b"])
+        res = itemedit.set_item("lab:s", self.lab, "C2", "proved-modulo", g)
+        self.assertEqual(res["new"], "proved-modulo")
+        self.assertEqual(self.rec("s").fields["items"]["C2"], ["proved-modulo", "lab:in-b"])
+
+    def test_the_item_a_run_did_not_confirm_is_refused(self):
+        g = self.runs(a=("GAP", "C1 GAP; C2 CONFIRMED"))
+        self.refused(g, "C1", "proved", "A.md says GAP on item C1", "the grounds say CONFIRMED")
+
+    def test_a_confirmed_record_does_not_carry_an_item_it_calls_a_gap(self):
+        g = self.runs(a=("CONFIRMED", "C1 PLAUSIBLE; C2 CONFIRMED"))
+        self.refused(g, "C1", "proved", "A.md says PLAUSIBLE on item C1")
+
+    def test_grounds_of_one_item_carry_no_other(self):
+        g = self.runs()
+        self.refused(g, "C2", "proved", "the grounds are for item C1, not C2")
+        g["item"] = "C2"          # relabelled: the hash is still C1's
+        self.refused(g, "C2", "proved", "is not item C2's current")
+
+    def test_without_the_item_or_its_hash_the_record_verdict_counts(self):
+        for k in ("item", "item_hash"):
+            g = self.runs()
+            g.pop(k)
+            self.refused(g, "C1", "proved", "A.md says GAP, the grounds say CONFIRMED")
+
+    def test_a_record_without_a_readable_word_on_the_item(self):
+        for items, word in ((None, "A.md says GAP"),
+                            ("C2 CONFIRMED", "A.md says GAP"),
+                            ("C1 CONFIRMED; C1 GAP", "item C1 twice"),
+                            ("C1 CONFIRMED but see below", "not `KEY VERDICT [modulo ids]`"),
+                            ("C1", "not `KEY VERDICT [modulo ids]`")):
+            g = self.runs(a=("GAP", items))
+            self.refused(g, "C1", "proved", word)
+
+    def test_two_independent_runs_are_still_needed(self):
+        g = self.runs()
+        one = dict(g, verdicts=[g["verdicts"][1]] * 2)
+        self.refused(one, "C1", "proved", "must be distinct")
+        self.refused(dict(g, verdicts=g["verdicts"][:1]), "C1", "proved",
+                     "two agreeing verdicts are required")
+
+    def test_the_whole_record_still_reads_the_record_verdict(self):
+        g = self.runs()
+        for k in ("item", "item_hash"):
+            g.pop(k)
+        with self.assertRaises(fsl.Refused) as cm:
+            fsl.set_status(self.lab, "lab:s", "proved", g)
+        self.assertIn("A.md says GAP", str(cm.exception))
+        # item fields on whole-record grounds change nothing
+        with self.assertRaises(fsl.Refused):
+            fsl.set_status(self.lab, "lab:s", "proved", self.runs())
+
+    def test_an_input_the_run_names_is_not_lost(self):
+        # A confirms C2 modulo lab:in-b (open): `proved` would drop the input
+        g = self.runs(key="C2")
+        self.refused(g, "C2", "proved", "A.md confirms item C2 modulo lab:in-b",
+                     "lab:in-b is open")
+        # an input established now needs no modulo
+        a = ("GAP", "C1 CONFIRMED; C2 CONFIRMED modulo in-a")
+        b = ("CONFIRMED", "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-a")
+        itemedit.set_item("lab:s", self.lab, "C2", "proved", self.runs(a, b, key="C2"))
+        self.assertEqual(self.rec("s").fields["items"]["C2"], ["proved"])
+
+    def test_a_pointer_spelling_of_a_named_input_is_the_same_input(self):
+        a = ("GAP", "C1 GAP; C2 CONFIRMED modulo bib:Ab12#Theorem 2.1, in-b (the bound)")
+        b = ("CONFIRMED", "C1 CONFIRMED; C2 CONFIRMED modulo bib:Ab12#Theorem2.1, lab:in-b")
+        g = self.runs(a, b, key="C2", modulo=["bib:Ab12#theorem-2-1", "lab:in-b"])
+        st = self.store()
+        ok, why = itemedit.check_item_grounds(st, st.records["s"], "C2", "proved-modulo", g)
+        self.assertTrue(ok, why)
+
+    def test_a_paper_label_key(self):
+        self.assertEqual(grounds.item_word("it:part-a: CONFIRMED modulo x (a; b), y; c GAP",
+                                           "part-a"),
+                         ("CONFIRMED", ["x (a; b)", "y"], None))
+        self.assertEqual(grounds.item_word("none", "C1"), (None, [], None))
+
+    def test_a_wrapped_items_line_is_read_whole(self):
+        text = ("---\nverdict: GAP\nitems: C1 CONFIRMED modulo lab:x,\n  lab:y; C2 GAP\n"
+                "run_id: r\n---\nitems: C1 GAP\n")
+        self.assertEqual(grounds.item_word(grounds.items_line(text), "C1"),
+                         ("CONFIRMED", ["lab:x", "lab:y"], None))
 
 
 if __name__ == "__main__":

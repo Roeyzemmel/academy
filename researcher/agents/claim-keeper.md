@@ -34,9 +34,12 @@ under `.git`.
 **A structured record** (#127: `claims_show` gives its `structure`, the items with
 their status, modulo and hash) takes its status from its items. A request for one item
 names it: `claims_set_status {id, item: <key>, status, grounds}` with that item's
-grounds (the decision table's `items.<key>.grounds`, carrying `item_hash`); the server
-checks them against the item's hash and re-derives the record. A request without
-`item` on such a record sets every item to the status.
+grounds (the decision table's `items.<key>.grounds`, carrying `item` and `item_hash`:
+pass both); the server checks them against the item's hash, and each run's word on that
+item (the `items:` line of its `A.md` / `B.md`), and re-derives the record. So a run whose
+own verdict is GAP because of another item still counts for this one, and only for this
+one (#180); do not refuse it for the record's verdict. A request without `item` on such a
+record sets every item to the status, on the runs' own verdicts.
 
 ## A request
 

@@ -150,6 +150,17 @@ def resolve_input(item, own_ns, repo):
     return out
 
 
+def input_key(item, own_ns, repo):
+    """What two spellings of one modulo input share: the id it resolves to, a ``bib:``
+    key with its pinpoint compared by letters and digits, else its text."""
+    s = " ".join(str(item or "").split()).strip("`'\"")
+    if s.startswith("bib:"):
+        key, _, pin = s[len("bib:"):].partition("#")
+        return "bib", key.strip(), _norm_pin(pin)
+    r = resolve_input(s, own_ns, repo)
+    return ("id", r["id"], "") if r["id"] else ("text", s, "")
+
+
 def established_now(item, own_ns, repo):
     """``resolve_input`` of one input, held to the input's **current** statement (#133):
     a ``proved`` record whose statement changed after its last positive review pass
