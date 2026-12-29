@@ -388,7 +388,8 @@ inputs both runs name and mark each one: `proved`, `verified citation`, `sketch`
 `uncitable`. The script then decides whether the recolour is earned; you do not.
 The script also reads the registry itself at conclude time (#133): every input the runs,
 a reword's base chain or an amend suggestion name that is established **now** (a
-`proved` record on its current statement, a `match` card, a notation-only definition:
+`proved` record on its current statement, a `match` card with no unresolved `[CHECK]`
+(#191; however the source was read), a notation-only definition:
 the discharge's rule) counts as if you had listed it, and is reported in
 `established_inputs`. `--established` adds what the registry cannot show; never pass
 `--no-registry` in a conclude. A citation you add so (its card is filed under a longer

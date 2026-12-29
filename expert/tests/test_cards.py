@@ -28,6 +28,16 @@ class CardTests(unittest.TestCase):
         self.assertEqual(q["status"], "verified")
         self.assertEqual(q["against"], "ABC21.txt (extraction)")
 
+    def test_a_match_with_an_open_check_warns(self):
+        """#191: the registry does not count the card while a [CHECK] of it is open."""
+        text = fixtures.card_text()
+        self.assertIn("verdict: match", text)
+        for note, n in (("p. 4 [CHECK] is confirmed.", 0), ("genus at least 2 [CHECK]", 1)):
+            warns = self.check(text + "\n## Notes\n\n- %s\n" % note)[1]
+            self.assertEqual(sum("unresolved [CHECK]" in w for w in warns), n, warns)
+        warns = self.check(text.replace("verdict: match", "verdict: partial") + "\n[CHECK]\n")[1]
+        self.assertFalse([w for w in warns if "[CHECK]" in w])          # it counts nowhere
+
     def test_ligature_and_typographic_quotes(self):
         errs, warns, q = self.check(fixtures.card_text(
             pinpoint="Theorem 3.4", quote='Every "nice" surface is illuminated.'))

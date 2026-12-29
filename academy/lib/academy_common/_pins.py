@@ -3,6 +3,9 @@
 The registry's discharge, the deep dive and the Expert's cards each compared pinpoints by
 their letters and digits only, so ``Thm1.12`` and ``Thm11.2`` were one pinpoint and a
 ``match`` card at one established the other.
+
+:func:`open_checks` reads the ``[CHECK]`` marks of a card's text: with one of them open the
+card establishes nothing (#191, the human's decision of 2026-12-29).
 """
 
 import re
@@ -121,3 +124,42 @@ def card_at(pin, stem, field=""):
     """Whether the card of file ``<stem>.md`` with ``pinpoint: <field>`` is the card at
     ``pin`` (:func:`card_doubt`)."""
     return card_doubt(pin, stem, field) is None
+
+
+#: a check mark (``[CHECK]``, ``[CHECK T-1144]``, any case; ``[CHECK]s``, ``**[CHECK]**``) and
+#: what the decision table takes for one (``decision_table.RE_OPEN_CHECK``)
+_RE_MARK = re.compile(r"(?i)\[\s*check\b(?:[^\[\]]*(\])(?:s\b|[*`]+)?)?")
+#: where a line starts something else than the sentence above it: a bullet, a heading, a quote,
+#: a table row, a ``field:`` (the frontmatter's ``checked: DATE`` is of the card, not of a mark)
+_RE_NEW_BLOCK = re.compile(r"\n[ \t]*(?=\n|[-*+>#|]|\d+[.)][ \t]|[A-Za-z_]+:)")
+#: said of the mark itself: ``[CHECK] is confirmed``, ``[CHECK] resolved``, ``[CHECK] on the
+#: standing hypotheses settled above``
+_RE_SETTLED = re.compile(
+    r"(?i)\s*(?:(?:(?:is|are|was|were|has\s+been|have\s+been)\s+(?:now\s+)?)?%s|"
+    r"(?:on|of|about)\s+(?P<what>[^:,()\[\]]{1,80}?)\s+(?:(?:is|are|was|were)\s+%s|"
+    r"%s(?=\s+(?:above|below|here)\b|\s*[:,)]|\s*$)))"
+    % (("(?:confirmed|settled|resolved|verified|checked)\\b",) * 3))
+#: and not denied, limited, put off, asked, or said by a clause of something else
+_RE_UNSETTLED = re.compile(
+    r"(?i)\?|\b(?:not|no|never|nor|none|cannot|only|except|but|partly|partially|later|until|till|unless|"
+    r"if|whether|when|once|while|should|must|may|might|need|needs|be|open|pending|still|yet|"
+    r"what|which|that|who|how|we|i|he|she|they|it)\b|n't\b")
+
+
+def open_checks(text):
+    """The unresolved ``[CHECK]`` marks of a card's ``text``, each as the words before it; []
+    when there is none. A mark is resolved only when the card records it as checked: right after
+    it, in the same sentence, the card says of it that it is confirmed, settled, resolved,
+    verified or checked, with no word that denies, limits or puts that off. Everything else is
+    open: a mark that stands alone, one that is only mentioned, one settled in another place
+    (say it at the mark, or replace the mark by the quote)."""
+    out = []
+    for block in _RE_NEW_BLOCK.split(str(text or "").replace("\r\n", "\n")):
+        block = " ".join(block.split())
+        for m in _RE_MARK.finditer(block):
+            said = re.split(r"[.;!](?=\s|$)|\[\s*(?i:check)\b", block[m.end():])[0]
+            got = _RE_SETTLED.match(said) if m.group(1) else None
+            if got and not _RE_UNSETTLED.search(said):
+                continue
+            out.append(re.sub(r"^[-*+>#|\s]+", "", block[:m.end()])[-120:])
+    return out

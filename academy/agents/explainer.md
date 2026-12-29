@@ -80,7 +80,7 @@ a statement names the items an input list on the page rests on: say the item, no
 "status": "cited (card verified, match)"}` for each `bib:` id the page shows that has no
 status in the bundle's `statements` (the bundle lists the ones it knows as
 `citations_needing_status`). The status is what the bundle's card says: `cited (card
-verified, match)`, `cited (card unverified, ...)`, `cited (card verified, mismatch: ...)`,
+verified, match)`, `cited (card verified, open [CHECK])`, `cited (card unverified, ...)`, `cited (card verified, mismatch: ...)`,
 `cited (no card)`; the renderer reads the card itself, and shows the lower of the two. When
 the card quotes another statement than the one you cite, say `mismatch`. An entry for
 anything but a `bib:` id is refused.

@@ -136,6 +136,10 @@ def _pin(s):
     return s
 
 
+#: a ``match`` card with an unresolved ``[CHECK]`` (``ac.open_checks``)
+OPEN_CHECK = "open [CHECK]"
+
+
 def cite_status(bid, cards):
     """The status of ``bib:KEY#PIN`` by the bundle's cards: the best card at that pinpoint."""
     key, _, pin = str(bid)[len("bib:"):].partition("#")
@@ -153,6 +157,8 @@ def cite_status(bid, cards):
         checked = "unverified" if (meta.get("status") or "").strip() == "unverified" else "verified"
         said = {"match": "match", "partial": "partial match"}.get(
             verdict, "mismatch" if verdict == "mismatch" else "no match: " + verdict)
+        if verdict == "match" and ac.open_checks(c.get("text")):
+            said = OPEN_CHECK                   # no more than the registry counts (#191)
         found.append("cited (card %s, %s)" % (checked, said))
     return max(found, key=cite_rank) if found else "cited (no card)"
 
@@ -171,6 +177,8 @@ def cite_words(status):
         return "published, card does not match"
     if "partial" in s:
         return "published, card matches in part"
+    if OPEN_CHECK.lower() in s.lower():
+        return "published, a [CHECK] of its card is open"
     return "published" if cite_rank(s) == 2 else "published, quote not checked"
 
 

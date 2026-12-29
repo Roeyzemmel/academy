@@ -58,6 +58,11 @@ human's text is the source); a record that no longer matches its digest is an er
 quote transcribed from a page image cannot be checked and the card must say ``status:
 unverified`` with its ``status_reason``.
 
+A ``match`` card with an unresolved ``[CHECK]`` anywhere in it establishes nothing (#191): the
+mark is resolved by replacing it with the quote, or by saying of it, right after it and in its
+sentence, that it is confirmed, settled, resolved, verified or checked (``[CHECK] is confirmed:
+printed p. 67``; ``ac.open_checks``). ``validate`` warns on an open one.
+
 Exit codes: 0 valid (warnings allowed unless --strict), 1 problems, 2 usage error.
 """
 
@@ -402,6 +407,10 @@ def validate_card(meta, body, home=None, path=None, check_text=True, _cache=None
                               % qres["status"])
     if st == "verified" and not quote:
         errors.append("status verified, but the card has no quote")
+    if v == "match":
+        for mark in ac.open_checks("\n".join("%s: %s" % kv for kv in meta.items()) + "\n" + body):
+            warnings.append("unresolved [CHECK]: the registry does not count this match until the "
+                            "card says at the mark that it is confirmed: %s" % mark)
     return errors, warnings, qres
 
 

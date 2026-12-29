@@ -256,6 +256,32 @@ class Discharge(unittest.TestCase):
         self.assertIn("theorem-2-1-3.md is not taken: its file name is alike, and its pinpoint "
                       "field says Theorem 2.1(3)", why)
 
+    def test_a_match_card_with_an_open_check_establishes_nothing(self):
+        """The human's decision of 2026-12-29 (#191): read only from an extraction it counts,
+        unless a [CHECK] of it is unresolved (whatever it was read from, the strict reading)."""
+        p = self.lib / "cards" / "AW21" / "theorem-3-6.md"
+        pm = self.claim("pm", "proved-modulo", ["bib:AW21#Theorem 3.6"])
+        plain = p.read_text(encoding="utf-8")
+        for read in ("extraction", "source", "page-images"):
+            for note, counts in (("", True), ("p. 4 [CHECK] is confirmed: p. 24 - 20.", True),
+                                 ("genus at least 2 [CHECK]", False),
+                                 ("p. 4 [CHECK] is confirmed: p. 24 - 20.\n- genus [CHECK]", False)):
+                with self.subTest(read=read, note=note):
+                    write(p, plain.replace("read_from: source", "read_from: " + read) +
+                          "\n## Notes\n\n- %s\n" % note)
+                    now = discharge.established_now("bib:AW21#Theorem 3.6", "lab", self.lab)
+                    hand = discharge.checked_by_hand("bib:AW21#Thm 3.6", self.lab)
+                    self.assertEqual((now["established"], hand[0]), (counts, counts), now)
+                    self.assertEqual(discharge.assess("lab:pm", self.lab)["dischargeable"], counts)
+                    if not counts:
+                        for why in (now["why"], hand[1]):
+                            self.assertIn("unresolved [CHECK]", why)
+                            self.assertIn("genus", why)
+        self.assertIn("proved-modulo", pm.read_text(encoding="utf-8"))
+        # a second card at the pinpoint without a mark is enough
+        self.card("AW21", "Theorem 3.6", "match", "theorem-3-6-v2")
+        self.assertTrue(discharge.card_state("bib:AW21#Theorem 3.6", self.lab)[0])
+
     def test_a_notation_only_definition_counts(self):
         self.claim("usesdef", "proved-modulo", ["lab:defn-n"])
         a = discharge.assess("lab:usesdef", self.lab)

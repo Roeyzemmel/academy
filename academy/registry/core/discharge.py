@@ -15,8 +15,8 @@ An input is established when it
   statement confirms it, or a pass on the item as it stands when only a sibling item was
   reworded since (#200, :func:`_item_unverified`); or
 * is a card pinpoint ``bib:KEY#PIN`` whose card in the Expert's library (``cards/KEY/``,
-  the card at that pinpoint) has verdict ``match``: a verified citation card, what the
-  decision table counts as established for a ``bib:`` input.
+  the card at that pinpoint) has verdict ``match`` and no unresolved ``[CHECK]``
+  (:func:`_card`, #191): what the decision table counts as established for a ``bib:`` input.
 
 Anything else holds the record and is reported: free text (it names no record, so it
 cannot be followed), an id that does not resolve or whose home is not beside this repo,
@@ -70,13 +70,22 @@ def library_cards(repo):
     return None
 
 
-def _card_meta(path):
-    """The flat ``key: value`` lines of a card's frontmatter ({} when unreadable)."""
+def _card(path):
+    """``(the flat key: value lines of a card's frontmatter, why it establishes nothing)``: ({},
+    a reason) when it is unreadable; None for the reason of a ``match`` card with no unresolved
+    ``[CHECK]`` (``ac.open_checks``: the human's decision of 2026-12-29, #191; however the
+    source was read, an automatic extraction included)."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return {}
-    return _grounds.record_fields(text)
+        return {}, "no verdict"
+    meta = _grounds.record_fields(text)
+    word = str(meta.get("verdict") or "").strip().lower() or "no verdict"
+    marks = ac.open_checks(text) if word == CARD_MATCH else []
+    if marks:
+        return meta, "%s with an unresolved [CHECK]%s: \"%s\"" % (
+            CARD_MATCH, " (the first of %d)" % len(marks) if marks[1:] else "", marks[0])
+    return meta, None if word == CARD_MATCH else word
 
 
 def card_state(item, repo):
@@ -95,19 +104,25 @@ def card_state(item, repo):
     for p in sorted(d.glob("*.md")):
         if p.name.startswith("_"):
             continue
-        meta = _card_meta(p)
+        meta, lacks = _card(p)
         why = ac.card_doubt(pin, p.stem, meta.get("pinpoint"))
         if why is None:
-            found.append((p, str(meta.get("verdict") or "").strip().lower()))
+            found.append((p, lacks))
         elif why:
             doubt.append("; %s is not taken: %s" % (p.name, why))
     if not found:
         return False, "no card of %s at %s%s" % (key, pin, "".join(doubt))
-    for p, v in found:
-        if v == CARD_MATCH:
+    for p, lacks in found:
+        if lacks is None:
             return True, "card %s/%s, %s" % (key, p.name, CARD_MATCH)
-    return False, "the card of %s at %s says %s (only %s counts)" % (
-        key, pin, ", ".join(sorted(set(v or "no verdict" for _, v in found))), CARD_MATCH)
+    return False, "the card of %s at %s says %s (only %s counts%s)" % (
+        key, pin, ", ".join(sorted({v for _, v in found})), CARD_MATCH, _to_resolve(found))
+
+
+def _to_resolve(found):
+    """What a refusal adds when a card lacks only a check: how the mark is resolved."""
+    return ", and no open [CHECK]: a cite ticket checks what it marks against the source and says " \
+        "so at the mark" if any("[CHECK]" in v for _p, v in found) else ""
 
 
 def _head(s):
@@ -460,15 +475,15 @@ def checked_by_hand(item, repo):
         return False, "the library has no card of %s" % key.strip()
     said = []
     for p in sorted((cards / key.strip()).glob("*.md")):
-        meta = {} if p.name.startswith("_") else _card_meta(p)
+        meta, lacks = _card(p) if not p.name.startswith("_") else ({}, None)
         if ac.names_first(pin, meta.get("pinpoint")):
-            said.append((str(meta.get("verdict") or "no verdict").strip().lower(), p.name))
-    if any(v == CARD_MATCH for v, _n in said):
-        return True, "card %s/%s, %s" % (key.strip(), next(n for v, n in said if v == CARD_MATCH),
-                                         CARD_MATCH)
-    return False, "no card of %s names %s first in its pinpoint field with verdict %s%s" % (
+            said.append((p.name, lacks))
+    ok = [n for n, lacks in said if lacks is None]
+    if ok:
+        return True, "card %s/%s, %s" % (key.strip(), ok[0], CARD_MATCH)
+    return False, "no card of %s names %s first in its pinpoint field with verdict %s%s%s" % (
         key.strip(), pin.strip(), CARD_MATCH,
-        " (%s)" % ", ".join("%s: %s" % (n, v) for v, n in said) if said else "")
+        " (%s)" % ", ".join("%s: %s" % s for s in said) if said else "", _to_resolve(said))
 
 
 def modulo_of(store, rid):

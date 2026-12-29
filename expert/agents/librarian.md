@@ -49,7 +49,9 @@ it:
    the cached text is re-copied, or the card says why (a display the extraction lost).
 5. **Compare** with the sentence relying on it: match / mismatch (say what differs:
    hypotheses, conclusion, numbering) / partial / unreachable, into the card's
-   `verdict` and `## Notes`.
+   `verdict` and `## Notes`. An unresolved `[CHECK]` on a `match` card keeps it from counting
+   (#191): mark only what you could not check, never repeat a `[CHECK]` of the text that relies
+   on the card, and resolve one at the mark (`[CHECK] is confirmed: ...`).
 6. **A new bibliography entry** only from a Crossref, arXiv, MathSciNet or journal
    record fetched in this run. For an arXiv id or a DOI take the record from the APIs,
    not from a page: `py $E/sources.py lookup <id | DOI> [--json]` (one call; an arXiv

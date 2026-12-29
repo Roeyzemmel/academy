@@ -136,7 +136,7 @@ never ask it to.
    that is `proved-modulo` and reaches it by `modulo`, `claims_set_status {id:
    <dependant>, status: proved, grounds: {basis: discharge}}`. The server resolves the
    dependant's inputs itself: it writes `proved` when every one is established (proved,
-   a matching card, a notation-only definition), and otherwise refuses with the inputs
+   a matching card with no open `[CHECK]`, a notation-only definition), and otherwise refuses with the inputs
    still open (free text, an open or proved-modulo input, a citation without a matching
    card): report them, never promote by hand (proved on the reviews that gave
    `proved-modulo` is refused without a discharge). Repeat for each record discharged:

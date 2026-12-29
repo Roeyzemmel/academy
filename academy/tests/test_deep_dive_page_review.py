@@ -103,6 +103,19 @@ class TestPinpointsOfCards(unittest.TestCase):
             self.assertEqual(page.cite_status("bib:AB#" + pin, [card]), want, pin)
 
 
+    def test_a_card_with_an_open_check_is_not_shown_as_checked(self):
+        """#191: the page says of a card what the registry counts."""
+        import deep_dive_page as page
+        card = ("---\npinpoint: Theorem 1.2\nverdict: match\nread_from: extraction\n---\n"
+                "## Hypotheses\n\n- genus at least 2 [CHECK]%s\n")
+        for more, rank, words in ((" is confirmed: p. 3.", 2, "published"),
+                                  ("", 1, "published, a [CHECK] of its card is open")):
+            st = page.cite_status("bib:AB#Thm1.2", [{"key": "AB", "pinpoint": "theorem-1-2",
+                                                     "text": card % more}])
+            self.assertEqual((page.cite_rank(st), page.cite_words(st)), (rank, words), st)
+            self.assertTrue(page.RE_CITED.match(st), st)
+
+
 class TestReviewSafety(PageCase):
     BAD = '<img src=x onerror=alert(1)>'
 

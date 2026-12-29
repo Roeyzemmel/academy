@@ -99,7 +99,7 @@ itself `proved`: once a pass confirms the item as it stands, on the current stat
 pass's `items.json`, on one where only sibling items read differently, #200) and which must
 exist (`check`); or a cited result as its card pinpoint `bib:KEY#PIN`, with or without
 spaces in the pinpoint, in every registry (#181: it is no claim link; the discharge reads
-its card, and only a `match` establishes it; the numbers are read as written, so `Thm1.12` is
+its card, and only a `match` with no unresolved `[CHECK]` establishes it, #191; the numbers are read as written, so `Thm1.12` is
 not `Thm11.2`, nor the item `Thm1(12)`, the range `1-12` or `Thm1.12'`; where a card's file
 name cannot tell them apart its `pinpoint` field does, else it is not taken, #196). An input that
 is refuted (by its own status when it is one item) is refused; one refuted since is reported by
