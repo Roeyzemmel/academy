@@ -64,8 +64,8 @@ Rules:
   matching the target (supports -> supported, refutes -> refuted*);
 * discharge (#127, the human's ruling of 2026-11-27): ``basis: discharge`` carries a
   proved-modulo record to ``proved`` and nothing else: ``modulo`` (the record's inputs)
-  and ``inputs`` (each ``{input, id, status}``, as ``core.discharge`` resolved it), every
-  input established (``proved``, a ``cited`` card match, a ``notation-only``
+  and ``inputs`` (each ``{input, id, status, established}``, as ``core.discharge``
+  resolved it), every input established (``proved``, a ``cited`` card match, a ``notation-only``
   definition). Proof grounds for ``proved`` that still name a ``modulo`` pass only with
   such a ``discharge`` list beside the same CONFIRMED verdicts
   (:func:`discharge_problems`); without one, proved with open inputs is proved-modulo.
@@ -292,17 +292,19 @@ def reword_problems(new_status, grounds, rows, statement_hash=None):
 
 
 def discharge_problems(modulo, inputs):
-    """Why ``inputs`` (``[{input, id, status, why}]``) do not discharge ``modulo``
-    (empty when every item of it is an established input)."""
+    """Why ``inputs`` (``[{input, id, status, established, why}]``, as
+    ``core.discharge.resolve_input`` gives them) do not discharge ``modulo`` (empty when every
+    item of it is an established input). The status word is not enough (#204): an item may be
+    ``proved`` in a record whose passes do not confirm it, and is then not ``established``."""
     if not isinstance(inputs, list) or not all(isinstance(i, dict) for i in inputs):
-        return ["the discharge must be a list of inputs {input, id, status}"]
+        return ["the discharge must be a list of inputs {input, id, status, established}"]
     by = {str(i.get("input") or "").strip(): i for i in inputs}
     probs = []
     for m in modulo or []:
         i = by.get(str(m).strip())
         if i is None:
             probs.append("modulo input %r is not in the discharge" % str(m))
-        elif i.get("status") not in ESTABLISHED_INPUTS or \
+        elif i.get("established") is not True or i.get("status") not in ESTABLISHED_INPUTS or \
                 (i.get("status") == "cited" and not str(i.get("id") or "").startswith("bib:")):
             probs.append("modulo input %r is not established: %s"
                          % (str(m), i.get("why") or "%s is %s" % (i.get("id") or m,

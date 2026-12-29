@@ -337,6 +337,17 @@ class Keeper(PassFixture):
         self.assertTrue(self.ask()[0], self.ask())
         self.assertTrue(self.reads()[0])
 
+    def test_a_discharge_list_is_resolved_here(self):
+        """Proof grounds that carry ``discharge``: never the caller's word (#204)."""
+        self.noted("2026-12-01-T-1")
+        said = [{"input": "lem:two#C2", "id": "paper:lem:two", "status": "proved",
+                 "established": True}]
+        st, rec = itemedit.locate("paper:lem:two", self.bi)
+        ok, why = itemedit.check_item_grounds(st, rec, "C1", "proved", dict(
+            self.grounds("2026-12-01-T-1"), modulo=["lem:two#C2"], discharge=said))
+        self.assertFalse(ok)
+        self.assertIn("'lem:two#C2' is not established", "; ".join(why))
+
     def test_the_shared_text_changed(self):
         self.noted("2026-12-01-T-1")
         self.edit("Let $S$ be compact.", "Let $S$ be closed.")

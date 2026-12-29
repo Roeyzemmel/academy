@@ -1,6 +1,7 @@
 """An item of a record that is not itself proved, cited as an input (#180): it counts only
 when a verified version of the current statement confirms it (the review of #180, 4)."""
 import json
+import re
 import unittest
 
 import test_keeper_grounds_review as R
@@ -104,6 +105,43 @@ class ItemInputDrift(DriftFixture):
         self.blind_pass("lem:two", "2026-11-01-T-1", self.hash_of("lem:two"))
         self.assertTrue(self.reads()[0])
         self.assertIsNotNone(federation.store("paper", self.bi).structure("lem:two"))
+
+
+class DischargeByAnItem(DriftFixture):
+    """#204: a discharge writes ``proved`` from an item only when a pass confirms it."""
+
+    def setUp(self):
+        super().setUp()
+        (self.lib / "reviews").mkdir()
+        self.tex["a.tex"] += "\\begin{lem}\\label{lem:three}Three.\\end{lem}\n"
+        self._write_tex()
+        self.three = self.bi / "claims" / "paper" / "lem__three.md"
+
+    def three_is(self, structured):
+        t = R.StaleItemInput.REC.format(status="proved-modulo", c2="proved")
+        t = t.replace("lem:two", "lem:three").replace("title: two", "title: three")
+        if structured:
+            t = t.replace("C1: [proved]", "C1: [proved-modulo, lem:two#C1]")
+        else:
+            t = re.sub(r"(?m)^(hypotheses|items|modulo):\n(  .*\n)+", "", t)
+        write(self.three, t.replace("lifecycle:", "modulo:\n  - lem:two#C1\nlifecycle:"))
+        registry.clear_cache()
+
+    def test_an_input_item_that_no_pass_confirms(self):
+        for structured in (False, True):
+            with self.subTest(structured=structured):
+                self.three_is(structured)
+                was = self.three.read_bytes()
+                a = discharge.assess("paper:lem:three", self.bi)
+                self.assertEqual([i["status"] for i in a["inputs"]], ["proved"])
+                self.assertFalse(a["dischargeable"])
+                self.assertIn("no review pass confirms it", " ".join(a["problems"]))
+                with self.assertRaises(ValueError):
+                    discharge.apply("paper:lem:three", self.bi)
+                self.assertEqual(self.three.read_bytes(), was)
+        self.items_pass("2026-11-01-T-1", self.hash_of("lem:two"))
+        registry.clear_cache()
+        self.assertTrue(discharge.assess("paper:lem:three", self.bi)["dischargeable"])
 
 
 if __name__ == "__main__":

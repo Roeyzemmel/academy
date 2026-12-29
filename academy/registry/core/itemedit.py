@@ -97,6 +97,9 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
                                                                   status)]
     if g.get("item") not in (None, "", key):
         return False, ["the grounds are for item %s, not %s" % (g.get("item"), key)]
+    if g.get("discharge"):              # resolved here, never the caller's word (#127, #204)
+        g = dict(g, discharge=[_dis.resolve_input(m, rec.ns, st.home)
+                               for m in _grounds.modulo_list(g)])
     ih = str(g.get("item_hash") or "").strip()
     if ih:
         now = s["hashes"].get(key)

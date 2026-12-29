@@ -103,7 +103,9 @@ Computation never reaches `proved` or `proved-modulo`.
 
 **Discharge is mechanical** (the human's ruling of 2026-11-27, #127). A `proved-modulo`
 record becomes `proved` once every input in its `modulo` is established: a record whose
-status is `proved` (not `proved-modulo`: a chain discharges bottom-up), a `bib:KEY#PIN`
+status is `proved` (not `proved-modulo`: a chain discharges bottom-up), one item `ID#C1`
+that is `proved` and, in a record that is not, confirmed by a review pass as it stands (#204),
+a `bib:KEY#PIN`
 whose library card at that pinpoint says `match` with no unresolved `[CHECK]` (#191), or a
 definition tagged `notation-only`.
 Free text, an unresolved id or an input still open holds it. The two CONFIRMED reviews

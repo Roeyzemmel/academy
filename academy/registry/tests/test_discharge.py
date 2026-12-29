@@ -359,7 +359,7 @@ class Discharge(unittest.TestCase):
         self.assertEqual(find.call_args[0][2], {"in-a"})
 
     def test_check_grounds_on_discharge_grounds(self):
-        ok = {"input": "lab:a", "id": "lab:a", "status": "proved"}
+        ok = {"input": "lab:a", "id": "lab:a", "status": "proved", "established": True}
         cases = (({"basis": "discharge", "modulo": ["lab:a"], "inputs": [ok]}, "proved", True),
                  ({"basis": "discharge", "modulo": ["lab:a"], "inputs": [ok]},
                   "proved-modulo", False),
@@ -369,7 +369,12 @@ class Discharge(unittest.TestCase):
                  ({"basis": "discharge", "modulo": ["lab:a"],
                    "inputs": [dict(ok, status="proved-modulo")]}, "proved", False),
                  ({"basis": "discharge", "modulo": ["lab:a"],
-                   "inputs": [dict(ok, status="cited")]}, "proved", False))   # not a bib:
+                   "inputs": [dict(ok, status="cited")]}, "proved", False),   # not a bib:
+                 # the word alone is not enough (#204)
+                 ({"basis": "discharge", "modulo": ["lab:a"],
+                   "inputs": [dict(ok, established=False)]}, "proved", False),
+                 ({"basis": "discharge", "modulo": ["lab:a"],
+                   "inputs": [{k: ok[k] for k in ("input", "id", "status")}]}, "proved", False))
         for g, status, want in cases:
             with self.subTest(g=g, status=status):
                 self.assertEqual(grounds.check_grounds(status, g)[0], want)
@@ -382,10 +387,12 @@ class Discharge(unittest.TestCase):
         ok, why = grounds.check_grounds("proved", g)
         self.assertFalse(ok)
         self.assertIn("proved with open inputs is proved-modulo", " ".join(why))
-        dis = [{"input": "lab:a", "id": "lab:a", "status": "proved"}]
+        dis = [{"input": "lab:a", "id": "lab:a", "status": "proved", "established": True}]
         self.assertTrue(grounds.check_grounds("proved", dict(g, discharge=dis))[0])
         self.assertFalse(grounds.check_grounds(
             "proved", dict(g, discharge=[dict(dis[0], status="sketch")]))[0])
+        self.assertFalse(grounds.check_grounds(
+            "proved", dict(g, discharge=[dict(dis[0], established=False)]))[0])
 
     def test_set_status_refuses_proved_on_the_modulo_pass_while_inputs_are_open(self):
         p = self.claim("pm", "proved-modulo", ["lab:mid"])
