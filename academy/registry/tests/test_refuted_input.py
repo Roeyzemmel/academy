@@ -95,6 +95,51 @@ class RefutedInput(K.KeeperFixture):
         p.write_text(p.read_text(encoding="utf-8").replace("one.", "one more."), encoding="utf-8")
         self.assertIsNone(self.why("s1:GEO-1"))
 
+    def reworded(self, eid):
+        p = self.nb / "objects" / "claim" / (eid + ".md")
+        p.write_text(p.read_text(encoding="utf-8").replace("one.", "one, weakened."),
+                     encoding="utf-8")
+
+    def test_a_refuted_record_in_the_middle_of_the_chain(self):
+        """GEO-1, then GEO-2 with its statement, refuted and corrected by GEO-3."""
+        self.note("GEO-1", "proved", lifecycle="superseded")
+        self.note("GEO-2", "refuted", lifecycle="superseded", supersedes="GEO-1")
+        self.note("GEO-3", "conjectured", supersedes="GEO-2")
+        self.reworded("GEO-3")
+        why = self.why("s1:GEO-1")
+        self.assertIn("s1:GEO-1, now s1:GEO-2, is refuted", why or "accepted")
+        self.assertIn("s1:GEO-3 replaces it", why)
+        self.note("GEO-2", "proved", lifecycle="superseded", supersedes="GEO-1")
+        self.note("GEO-3", "refuted", supersedes="GEO-2")               # two steps away
+        self.assertIn("now s1:GEO-3, is refuted", self.why("s1:GEO-1") or "accepted")
+        self.reworded("GEO-3")                  # the correction is refuted, not the statement
+        self.assertIsNone(self.why("s1:GEO-1"))
+        self.note("GEO-2", "conjectured", lifecycle="superseded", supersedes="GEO-1")
+        self.reworded("GEO-2")                  # and no statement is reached through another
+        self.note("GEO-3", "refuted", supersedes="GEO-2")
+        self.assertIsNone(self.why("s1:GEO-1"))
+
+    def test_a_chain_that_closes_on_itself(self):
+        self.note("GEO-1", "proved", lifecycle="superseded", supersedes="GEO-2")
+        self.note("GEO-2", "proved", lifecycle="superseded", supersedes="GEO-1")
+        self.assertIsNone(self.why("s1:GEO-1"))
+
+    def test_an_item_of_a_retired_record(self):
+        two = "C1: [%s]\n  C2: [%s]"
+        self.note("GEO-1", "proved", two % ("proved", "proved"), lifecycle="superseded")
+        self.note("GEO-2", "refuted", two % ("refuted", "proved"), supersedes="GEO-1")
+        why = self.why("s1:GEO-1#C1")
+        self.assertIn("s1:GEO-1#C1, now s1:GEO-2#C1, is refuted", why or "accepted")
+        self.assertIsNone(self.why("s1:GEO-1#C2"))                      # that one stands
+        self.assertIsNone(self.why("s1:GEO-1#C9"))
+        self.note("GEO-2", "refuted", two % ("refuted", "proved"), lifecycle="superseded",
+                  supersedes="GEO-1")
+        self.note("GEO-3", "proved", two % ("proved", "proved"), supersedes="GEO-2")
+        self.reworded("GEO-3")
+        self.assertIn("now s1:GEO-2#C1, is refuted", self.why("s1:GEO-1#C1") or "accepted")
+        self.note("GEO-1", "proved", two % ("proved", "proved"))        # live: its own word
+        self.assertIsNone(self.why("s1:GEO-1#C1"))
+
     # -- the refusal ------------------------------------------------------------------
     def test_every_route_of_a_lab_or_paper_record(self):
         self.bad()

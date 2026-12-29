@@ -342,8 +342,9 @@ def refuted_input(item, own_ns, repo, store=None):
     It is when the record it names is ``refuted`` / ``refuted-as-stated`` (a v1 notebook's
     ``Disproved``); one item of a structured record by that item's own status, so an item stands
     although a sibling is refuted; a superseded or dropped record when it was refuted before
-    (:func:`_refuted`), or when the record that replaced it with the same statement is. A record
-    that was merely superseded, a citation, free text and an id that does not resolve are not.
+    (:func:`_refuted`), or when a record that replaced it with the same statement is, at any step
+    of the chain, itself replaced since or not (its item, for an item). A record that was merely
+    superseded, a citation, free text and an id that does not resolve are not.
     ``store``: the caller's own store of its namespace, read instead of the cached one."""
     s = ac.unquoted(item)
     head = None if not s or s.startswith("bib:") else _head(s)[0]
@@ -359,20 +360,31 @@ def refuted_input(item, own_ns, repo, store=None):
     if rec is None:
         return None
     key = schema.split_item(s)[1]
-    items = structure.parse_items(rec.fields)[0] or {}
-    if key and items:
-        if key not in items or not str(items[key][0]).startswith("refuted"):
-            return None
-        name, status = "%s#%s" % (rec.qid, key), items[key][0]
-    elif _false(rec) if _live(rec) else _refuted(rec):
-        name, status = rec.qid, rec.fields.get("status") or rec.status
+
+    def said(r):
+        """The status that makes ``r``, or its item ``key``, refuted; None when it is not."""
+        held = structure.parse_items(r.fields)[0] or {}
+        if key and held:
+            word = str(held[key][0]) if key in held else ""
+            return word if word.startswith("refuted") else None
+        return (r.fields.get("status") or r.status) \
+            if (_false(r) if _live(r) else _refuted(r)) else None
+    first, todo, seen = rec, [rec], {rec.qid}
+    while todo:                 # a retired record: what replaced it with the same statement
+        rec = todo.pop(0)
+        status = said(rec)
+        if status:
+            break
+        for q in () if _live(rec) else sorted(_superseders(rec.qid, rec, repo) - seen):
+            seen.add(q)
+            new = find(q)
+            if new is not None and same_statement(rec.qid, q, own_ns, repo):
+                todo.append(new)
     else:
-        new = None if _live(rec) else successor(rec.qid, own_ns, repo)
-        now = find(new) if new else None
-        if now is None or not _false(now) or not same_statement(rec.qid, new, own_ns, repo):
-            return None
-        name, status, rec = "%s, now %s," % (rec.qid, now.qid), now.status, now
-        items = structure.parse_items(rec.fields)[0] or {}
+        return None
+    items = structure.parse_items(rec.fields)[0] or {}
+    tail = "#" + key if key and items else ""
+    name = rec.qid + tail if rec is first else "%s%s, now %s%s," % (first.qid, tail, rec.qid, tail)
     if not str(status).lower().startswith(("refuted", "disproved")):
         status = "refuted (now %s)" % rec.status
     todo = []
