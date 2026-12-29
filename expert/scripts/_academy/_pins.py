@@ -132,34 +132,83 @@ _RE_MARK = re.compile(r"(?i)\[\s*check\b(?:[^\[\]]*(\])(?:s\b|[*`]+)?)?")
 #: where a line starts something else than the sentence above it: a bullet, a heading, a quote,
 #: a table row, a ``field:`` (the frontmatter's ``checked: DATE`` is of the card, not of a mark)
 _RE_NEW_BLOCK = re.compile(r"\n[ \t]*(?=\n|[-*+>#|]|\d+[.)][ \t]|[A-Za-z_]+:)")
+#: words that govern the mark from before it: ``None of the [CHECK]s is resolved``, ``once the
+#: [CHECK] is confirmed``
+_RE_GOVERNED = re.compile(
+    r"(?i)\b(?:not|no|none|neither|never|nobody|some|half|most|many|few|if|once|when|whenever|until|"
+    r"till|unless|whether|while|after|before|that|which|pretend|assume|assuming|suppose|say|says|claims)"
+    r"(?:\s+(?:all|any|both|each|every|one|of|the|this|these|those|its|his|her|their|that|a|"
+    r"attempt's|proof's|card's))*[\s*`(]*$")
 #: said of the mark itself: ``[CHECK] is confirmed``, ``[CHECK] resolved``, ``[CHECK] on the
 #: standing hypotheses settled above``
 _RE_SETTLED = re.compile(
-    r"(?i)\s*(?:(?:(?:is|are|was|were|has\s+been|have\s+been)\s+(?:now\s+)?)?%s|"
+    r"(?i)[\s*`]*(?:(?:(?:is|are|was|were|has\s+been|have\s+been)\s+(?:now\s+)?)?%s|"
     r"(?:on|of|about)\s+(?P<what>[^:,()\[\]]{1,80}?)\s+(?:(?:is|are|was|were)\s+%s|"
     r"%s(?=\s+(?:above|below|here)\b|\s*[:,)]|\s*$)))"
     % (("(?:confirmed|settled|resolved|verified|checked)\\b",) * 3))
+#: all that may follow the word in its sentence: where, when or against what it was settled, a
+#: parenthesis, and the reason after a colon. Anything else leaves the mark open
+_RE_THEN = re.compile(
+    r"(?i)(?:\s+(?:above|below|here)\b|,?\s+(?:(?:on|in|by|at|of|against|from|with)\s+)?"
+    r"(?:\d{4}-\d\d-\d\d\b|[TP]-\d+\b|pp?\.\s*\d[\d\u2013,-]*|v\d+\b)|"
+    r"\s+(?:in|by|of|against|from|with)\s+(?:the\s+)?(?:(?:published|printed|journal|arxiv)\s+version|"
+    r"source|quote|paper|text|extraction|pdf|page\s+images?|original)\b)*"
+    r"(?:\s*\([^()]*\))?[\s*`)]*(?::\s*(?P<why>\S.*))?$")
+#: a reason names something that can be looked up: a number, a quotation, a place
+_RE_EVIDENCE = re.compile(r"(?i)\d|[\"\u201c\u201d$]|\bquote|\babove\b|\bbelow\b")
 #: and not denied, limited, put off, asked, or said by a clause of something else
 _RE_UNSETTLED = re.compile(
     r"(?i)\?|\b(?:not|no|never|nor|none|cannot|only|except|but|partly|partially|later|until|till|unless|"
     r"if|whether|when|once|while|should|must|may|might|need|needs|be|open|pending|still|yet|"
-    r"what|which|that|who|how|we|i|he|she|they|it)\b|n't\b")
+    r"what|which|that|who|how|we|i|he|she|they|it|"
+    r"part|parts|partial|half|some|most|almost|nearly|hardly|barely|scarcely|nobody|nothing|nowhere|"
+    r"neither|without|false|falsely|untrue|wrong|wrongly|incorrect|incorrectly|negative|negatively|"
+    r"fail|fails|failed|failing|error|errors|mistake|mistaken|differ|differs|different|contradict\w*|"
+    r"refute[sd]?|disprove[ds]?|disproved|doubt\w*|un(?:clear|confirmed|settled|resolved|verified|checked|"
+    r"known|proved)|missing|lack|lacks|lacking|absent|instead|however|although|though|apart|excluding|"
+    r"modulo|assum\w+|maybe|perhaps|probably|presumably|apparently|supposedly|allegedly|seems?|"
+    r"\d+\s+(?:out\s+)?of\s+\d+|guess\w*|memory|todo|tbc|tbd)\b|n't\b")
+#: what the next clause, sentence or line takes back: ``confirmed. But H3 fails.``
+_RE_TAKEN_BACK = re.compile(
+    r"(?i)[\W\d_]*(?:but|except|excepting|however|only|not|though|although|yet|still|apart|unless|"
+    r"nevertheless|nonetheless|partly|partially|in\s+part|wrong|wrongly|false|falsely|negative|"
+    r"(?:this|that|it|these|they)\s+(?:(?:is|are|was|were|does|do|did|holds?)\s+)?"
+    r"(?:only|not|wrong|false|incorrect|fails?|failed))\b")
+_RE_DEFEATED = re.compile(
+    r"(?i)\b(?:but|except|however|only|not|cannot|open|partly|partially|part|wrong|false|incorrect|"
+    r"fails?|failed|unless|though|although)\b|n't\b")
+#: the end of a sentence; the period of ``p. 67`` is none
+_RE_STOP = re.compile(r"(?i)(?<!\bp)(?<!\bpp)[.!](?=\s|$)|(?<=\bp)\.(?=\s*$)|\[\s*check\b")
 
 
 def open_checks(text):
     """The unresolved ``[CHECK]`` marks of a card's ``text``, each as the words before it; []
     when there is none. A mark is resolved only when the card records it as checked: right after
     it, in the same sentence, the card says of it that it is confirmed, settled, resolved,
-    verified or checked, with no word that denies, limits or puts that off. Everything else is
-    open: a mark that stands alone, one that is only mentioned, one settled in another place
-    (say it at the mark, or replace the mark by the quote)."""
+    verified or checked, and then at most where, when or against what, and after a colon the
+    reason; with no word that denies, limits or puts that off, there or in what follows. In
+    doubt it is open: a mark that stands alone, one that is only mentioned, one settled in
+    another place (say it at the mark, or replace the mark by the quote)."""
     out = []
-    for block in _RE_NEW_BLOCK.split(str(text or "").replace("\r\n", "\n")):
-        block = " ".join(block.split())
+    blocks = [" ".join(b.split()) for b in
+              _RE_NEW_BLOCK.split(str(text or "").replace("\r\n", "\n"))]
+    for n, block in enumerate(blocks):
         for m in _RE_MARK.finditer(block):
-            said = re.split(r"[.;!](?=\s|$)|\[\s*(?i:check)\b", block[m.end():])[0]
-            got = _RE_SETTLED.match(said) if m.group(1) else None
-            if got and not _RE_UNSETTLED.search(said):
-                continue
-            out.append(re.sub(r"^[-*+>#|\s]+", "", block[:m.end()])[-120:])
+            if not (m.group(1) and _recorded(block[:m.start()], block[m.end():], blocks[n + 1:])):
+                out.append(re.sub(r"^[-*+>#|\s]+", "", block[:m.end()])[-120:])
     return out
+
+
+def _recorded(before, after, blocks):
+    """Whether the words ``after`` a mark record it as checked (:func:`open_checks`);
+    ``blocks``: the lines under its own."""
+    stop = _RE_STOP.search(after)
+    sentence, rest = (after[:stop.start()], after[stop.start():]) if stop else (after, "")
+    said, _, clauses = sentence.partition(";")
+    got = _RE_SETTLED.match(said)
+    then = _RE_THEN.match(said, got.end()) if got else None
+    if not then or _RE_GOVERNED.search(before) or _RE_UNSETTLED.search(said) or \
+            then.group("why") and not _RE_EVIDENCE.search(then.group("why")):
+        return False
+    rest = rest if rest.strip(" .!") else " ".join(b for b in blocks if b)
+    return not (_RE_DEFEATED.search(clauses) or _RE_TAKEN_BACK.match(rest))

@@ -43,8 +43,11 @@ part nobody can verify stays marked and keeps the step an unverified input.
 extraction, establishes its theorem unless a `[CHECK]` of it is unresolved. A mark is resolved
 when it is replaced by the quote, or when the card says at the mark, in the same sentence and
 right after it, that it is confirmed, settled, resolved, verified or checked: `the guess p. 67
-[CHECK] is confirmed: ...`, `[CHECK] on the standing hypotheses settled above`. Anything else
-is open: a mark alone, one said to be settled elsewhere or in part, one quoted from the proof
+[CHECK] is confirmed: ...`, `[CHECK] on the standing hypotheses settled above`. After that word
+only a place, a date, a ticket or the source may follow, and after a colon the reason with what
+can be looked up (`p. 4`, a quotation); no word there or right after may limit or deny it
+(`confirmed in part`, `checked: false`, `confirmed. But H3 ...`). Anything else is open, in
+doubt too: a mark alone, one said to be settled elsewhere or in part, one quoted from the proof
 that uses the card (write "check mark" there). `cards.py validate` names the open ones.
 
 ## Example (shape only: its recalled details are exactly what `[CHECK]` is for)

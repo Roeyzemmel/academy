@@ -18,6 +18,10 @@ RESOLVED = (
     "[CHECK] resolved.", "The [CHECK] was settled on 2026-11-12 (T-0496).",
     "Both [CHECK]s are resolved: the hypotheses are quoted above.",
     "[CHECK T-1144] has been verified against the source.", "[check] checked: v2, p. 4.",
+    "[CHECK] on p. 67 is confirmed.", "[CHECK] is confirmed on pp. 4-5 of the source.",
+    "The attempt's guess p. 67 [CHECK] is confirmed: printed page = extraction page + 20 (cf. "
+    "card prop-1-34). Quote is extraction text; symbols (tilde) are lost in the extraction.",
+    "[CHECK] on H2 is settled below (T-0496).", "[CHECK] is resolved: the hypotheses are quoted.",
     "no mark here", "the quote is [checked]", "")
 OPEN = (
     "- H2, compactness  [CHECK]", "[CHECK]", "- **[CHECK]** which object is meant",
@@ -33,7 +37,21 @@ OPEN = (
     "[CHECK] on whether it is verified", "[CHECK] on the constant verified in Lemma 3",
     "the genus [CHECK]) and confirmed the quote", "p. 4 [CHECK]. Confirmed: the quote.",
     "p. 4 [CHECK]; the quote is confirmed", "p. 4 [CHECK]\n\nIs confirmed", "The quote is confirmed [CHECK]",
-    "[CHECK the genus: confirmed]", "[CHECK is confirmed")
+    "[CHECK the genus: confirmed]", "[CHECK is confirmed",
+    # the review of 8d48957: what follows the word is read, and in doubt the mark is open
+    "[CHECK] confirmed in part", "[CHECK] is verified in part.", "[CHECK] checked: false",
+    "[CHECK] is checked, and found wrong", "[CHECK] resolved negatively",
+    "[CHECK] is checked by nobody", "[CHECK] verified against nothing",
+    "[CHECK] is confirmed\nbut: the genus is not.", "[CHECK] is confirmed\nBut only for genus 2.",
+    "[CHECK] is confirmed. But H3 fails.", "[CHECK] is confirmed; however, H3 fails",
+    "[CHECK] is confirmed.\n\n- except for H3", "[CHECK] is confirmed from memory",
+    "[CHECK] resolved in the negative", "[CHECK] is confirmed by hearsay",
+    "[CHECK] confirmed: in part", "[CHECK] checked: badly", "[CHECK] verified: p. 4 fails",
+    "[CHECK] is confirmed (in part)", "[CHECK] on H2 wrongly confirmed: p. 4",
+    "None of the [CHECK]s is resolved.", "Not all [CHECK]s are resolved", "Once the [CHECK] is "
+    "confirmed, land it", "[CHECK] is confirmed, or so the attempt says",
+    "[CHECK] is confirmed. This is wrong for H3.", "[CHECK] is confirmed: 3 of 5 cases",
+    "[CHECK] confirmed as false", "[CHECK] is settled against the claim")
 
 
 class OpenChecks(unittest.TestCase):
