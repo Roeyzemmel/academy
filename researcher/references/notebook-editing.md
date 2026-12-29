@@ -34,8 +34,9 @@ knowing beyond the obvious:
   a review pass (or a cited version) of the current statement confirms the item and no newer
   run on it gives the item a weaker word: a reworded item waits for its new pass. Rewording
   only its siblings leaves it standing when the pass has an `items.json` whose hash of the item
-  and `shared` hash (hypotheses, notation: all the items share) are still the current ones
-  (#200). `GEO-140` alone needs the whole record proved.
+  and `shared` hash (hypotheses, notation: all the items share) are still the current ones,
+  and no later run speaks against it, a reword run or a whole verdict without a word on the
+  item included (#200). `GEO-140` alone needs the whole record proved.
   `check` refuses an item its record does not have, and a record without `items`.
   Nothing is set `proved-modulo` an input that is refuted (#203); a record that rests on an
   input refuted since keeps its status, and `check` and `stale` report it.

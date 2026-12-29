@@ -3,6 +3,7 @@ pass on an item still counts if the item's hash and the ``shared`` hash its ``it
 records are both the current ones. The weaker-word rule reads the same hashes, a pass without
 ``items.json`` keeps the whole-statement rule, and every reader agrees."""
 import json
+import shutil
 import unittest
 
 import test_item_input_drift as D
@@ -49,6 +50,37 @@ class PassFixture(D.DriftFixture):
         if status == "proved-modulo":
             text = text.replace("lifecycle:", "modulo:\n  - lem:bar\nlifecycle:")
         write(self.bi / "claims" / "paper" / "lem__two.md", text)
+        registry.clear_cache()
+
+
+    def reword_run(self, name, verdict, items="", items_json=True):
+        """A reword pass on the statement as it stands: its one run R says ``verdict``."""
+        d = self.run_record("lem:two", name, "R", self.hash_of("lem:two"), verdict,
+                            extra="mode: reword\nbase_pass: 2026-12-01-T-1\nbase_hash: %s\n"
+                                  "reword_scope: equivalent\n%s" % ("0" * 16, items))
+        write(d / "decision.md", "# decision\n\n- outcome: `reword-gap`\n")
+        if items_json:
+            write(d / "items.json", json.dumps(recorded(self.store(), "lem:two", name)))
+        return d
+
+    def negatives(self):
+        """``(what, write)`` of a later pass that is negative on C1 or on the whole."""
+        name = "2026-12-02-T-2"
+        for ij in (True, False):
+            for verdict in ("GAP", "DISPROVED", "PLAUSIBLE"):
+                run = (verdict, "")
+                yield "A and B %s, no items line, %s" % (verdict, ij), \
+                    lambda r=run, j=ij: self.noted(name, items_json=j, a=r, b=r)
+                yield "R %s, no items line, %s" % (verdict, ij), \
+                    lambda v=verdict, j=ij: self.reword_run(name, v, items_json=j)
+            only2, whole = ("GAP", "items: C2 GAP\n"), ("GAP", BOTH)
+            yield "no word on C1, %s" % ij, lambda j=ij: self.noted(name, items_json=j, a=only2, b=only2)
+            yield "a doubt no item carries, %s" % ij, \
+                lambda j=ij: self.noted(name, items_json=j, a=whole, b=whole)
+            yield "R, C1 GAP, %s" % ij, lambda j=ij: self.reword_run(name, "GAP", C1_GAP, j)
+
+    def forget(self, name):
+        shutil.rmtree(str(stale.subject_dir(self.lib / "reviews", "paper:lem:two") / name))
         registry.clear_cache()
 
 
@@ -153,7 +185,59 @@ class ItemPasses(PassFixture):
         self.edit("the second, repaired again.", "the second.")
         self.assertTrue(self.reads()[0])                    # the whole statement, as today
 
+    def test_a_later_negative_pass_of_any_form_stops_what_counts_by_its_hashes(self):
+        """The review of 8d48957: reword runs were skipped, and a run that gives the item no
+        word of its own was read as saying nothing."""
+        self.noted("2026-12-01-T-1")
+        self.edit("the second.", "the second, repaired.")
+        self.assertTrue(self.reads()[0])
+        for what, later in self.negatives():
+            with self.subTest(what):
+                later()
+                ok, why = self.reads()
+                self.assertFalse(ok)
+                self.assertIn("2026-12-02-T-2", why)
+                self.forget("2026-12-02-T-2")
+        self.noted("2026-12-02-T-2")                        # C2 a gap, C1 confirmed again
+        self.assertTrue(self.reads()[0])
+        self.reword_run("2026-12-03-T-3", "GAP", self.GAP_C2)       # so does R
+        self.assertTrue(self.reads()[0])
+
+    def test_a_later_negative_pass_on_another_wording_of_the_item(self):
+        self.noted("2026-12-01-T-1")
+        self.edit("the first.", "the first, stronger.")
+        self.noted("2026-12-02-T-2", a=("DISPROVED", ""), b=("DISPROVED", ""))
+        self.reword_run("2026-12-03-T-3", "GAP")
+        self.edit("the first, stronger.", "the first.")
+        self.edit("the second.", "the second, repaired.")
+        self.assertTrue(self.reads()[0])
+
+    def test_a_whole_word_beside_the_statement_s_own_pass_is_read_as_today(self):
+        self.noted("2026-12-01-T-1")
+        self.noted("2026-12-02-T-2", a=("GAP", ""), b=("GAP", ""))
+        self.assertTrue(self.reads()[0])
+
     # -- the staleness reader, and an item of a proved record -------------------------------
+    def test_a_record_whose_newest_pass_is_negative_stays_listed(self):
+        """Every item stood by its own hashes, so the record left the list (8d48957)."""
+        self.record("proved")
+        self.noted("2026-12-01-T-1")
+        self.edit("the first.", "the first, stronger.")
+        self.edit("the second.", "the second, repaired.")
+        self.noted("2026-12-02-T-2", a=("GAP", C1_GAP), b=("GAP", C1_GAP))
+        self.edit("the first, stronger.", "the first.")
+        self.assertEqual(self.found() + self.unreviewed(), [])
+        bad = ("DISPROVED", "")
+        for later in (lambda n: self.noted(n, a=bad, b=bad),
+                      lambda n: self.noted(n, items_json=False, a=bad, b=bad),
+                      lambda n: self.noted(n, a=("GAP", BOTH), b=("GAP", BOTH)),
+                      lambda n: self.reword_run(n, "GAP", "items: C1 GAP; C2 GAP\n"),
+                      lambda n: self.reword_run(n, "GAP")):
+            later("2026-12-03-T-3")
+            registry.clear_cache()
+            self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:lem:two"])
+            self.forget("2026-12-03-T-3")
+
     def test_an_item_of_a_proved_record_whose_sibling_is_reworded(self):
         self.record("proved")
         self.noted("2026-12-01-T-1", a=("CONFIRMED", BOTH), b=("CONFIRMED", BOTH))
@@ -272,6 +356,19 @@ class Keeper(PassFixture):
         ok, why = self.ask()
         self.assertFalse(ok)
         self.assertIn("2026-12-02-T-2", why)
+
+    def test_a_later_negative_pass_of_any_form(self):
+        """The keeper reads them as :func:`itemread.unconfirmed` does."""
+        self.noted("2026-12-01-T-1")
+        self.edit("the second.", "the second, repaired.")
+        self.assertTrue(self.ask()[0], self.ask())
+        for what, later in self.negatives():
+            with self.subTest(what):
+                later()
+                ok, why = self.ask()
+                self.assertEqual((ok, self.reads()[0]), (False, False))
+                self.assertIn("2026-12-02-T-2", why)
+                self.forget("2026-12-02-T-2")
 
     def test_the_table_gives_the_item_hash_on_the_same_hashes(self):
         """What the keeper asks for is what ``decision_table.py`` prints."""

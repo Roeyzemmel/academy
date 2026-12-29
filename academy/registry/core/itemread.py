@@ -150,21 +150,33 @@ def _wordings(d, forms, now, qid, key):
     return (known if same else forms), known, same
 
 
-def _weaker(dt, recs, key, hashes=None, but=()):
-    """Whether a blind run of ``recs``, on one of ``hashes`` (None: on any but ``but``), calls
-    item ``key`` weaker than CONFIRMED, its steps counted."""
-    return any((r.get("statement_hash") in hashes if hashes is not None
-                else r.get("statement_hash") not in but)
+def _weaker(dt, recs, key, hashes):
+    """Whether a blind run of ``recs`` on one of ``hashes`` calls item ``key`` weaker than
+    CONFIRMED, its steps counted."""
+    return any(r.get("statement_hash") in hashes
                and _word(dt, p, r, key) not in (None, "CONFIRMED")
                for p, r in recs.values() if not dt.is_reword(r))
+
+
+def _negative(dt, recs, key, on, known):
+    """Whether a run of ``recs`` speaks against item ``key`` as it stands, for what counts by
+    the hashes of an ``items.json`` alone. Every run is read, the reword run R too, on a hash of
+    ``on`` or on one whose wording of the item is not ``known``; a run that gives the item no
+    word of its own by its whole verdict, and so one whose whole verdict names a doubt that
+    none of its items carries (``decision_table._whole_weaker``, #190)."""
+    def word(p, r):
+        got = _word(dt, p, r, key)
+        return r.get("verdict") if got is None or got == "CONFIRMED" and dt._whole_weaker(r) else got
+    return any((r.get("statement_hash") in on or r.get("statement_hash") not in known)
+               and word(p, r) != "CONFIRMED" for p, r in recs.values())
 
 
 def pass_problem(st, rec, key, status, grounds, resolve):
     """Why the pass of ``grounds`` for item ``key`` (whose ``item_hash`` is the current one)
     does not count on the item as it stands, None when it does (#200): its ``items.json``
-    records another wording of what the items share, or, for a proved status, a later pass that
-    read the item as it stands calls it weaker than CONFIRMED, as :func:`unconfirmed` reads
-    both. A pass without that file is taken on its ``item_hash``, as before."""
+    records another wording of what the items share, or, for a proved status, a later pass
+    speaks against the item as it stands, as :func:`unconfirmed` reads both. A pass without
+    that file is taken on its ``item_hash``, as before."""
     dt = stale.decision_table()
     paths = [Path(p) for p in (resolve(str(r.get("ref") or "").strip())
                                for r in grounds.get("verdicts") or ()) if p and Path(p).is_file()]
@@ -193,9 +205,9 @@ def pass_problem(st, rec, key, status, grounds, resolve):
         if v is not None and on & set(v["hashes"]):
             continue
         if _weaker(dt, last, key, on) or r.get("statement_hash") not in forms and \
-                _weaker(dt, last, key, but=known):
-            return ("the later pass %s calls item %s weaker than CONFIRMED on the wording that "
-                    "stands: repair it, or a new pass" % (q.name, key))
+                _negative(dt, last, key, on, known):
+            return ("the later pass %s does not confirm item %s on the wording that stands (or "
+                    "does not say which wording it read): repair it, or a new pass" % (q.name, key))
     return None
 
 
@@ -227,30 +239,32 @@ def unconfirmed(st, rec, key, root, recorded=False):
 
     A run that read the item as it stands and calls it weaker than CONFIRMED (its steps
     counted; the pass open or closed, not abandoned) stops everything older than its pass from
-    counting. A weaker word in a pass that does not say which wording it read stops the older
-    ones that count by their ``items.json`` alone."""
+    counting. The older passes that count by their ``items.json`` alone are stopped by any
+    later run that speaks against the item (:func:`_negative`): a reword run, a whole verdict
+    of a run that gives the item no word, a run that does not say which wording it read."""
     forms, now = set(st.statement_hash_forms(rec.id)), st.structure(rec.id)
     dt = stale.decision_table()
     if dt is None:
         return stale.decision_table_problem()
     weak = None                 # the newest pass on this text with a weaker word on it
-    unsaid = None               # the newest one whose wording of the item is not known
+    against = None              # the newest pass that speaks against what counts by hashes alone
     for d in reversed(stale.passes(root, rec.qid)):
         if not d.is_dir() or (d / "abandoned.md").is_file():
             continue
         recs = stale.latest_records(d)
         on, known, same = _wordings(d, forms, now, rec.qid, key)
         hashes = {r.get("statement_hash") for _p, r in recs.values()}
+        newer, by_hashes = against, recorded or not forms & hashes
+        if against is None and _negative(dt, recs, key, on, known):
+            against = d
         if not on & hashes:
-            if unsaid is None and _weaker(dt, recs, key, but=known):
-                unsaid = d
             continue
         v = stale.positive(d)
         whole = v is not None and bool(on & set(v["hashes"]))
         if not whole and _weaker(dt, recs, key, on):
             weak, text = d, "the current statement" if forms & hashes else "this wording of it"
             break
-        if recorded and not same or unsaid is not None and not forms & hashes:
+        if recorded and not same or by_hashes and newer is not None:
             continue
         if whole or _confirms(dt, st, rec, key, d, recs, on):
             return None
@@ -260,7 +274,7 @@ def unconfirmed(st, rec, key, root, recorded=False):
         return None
     if weak is not None:
         return "the pass %s on %s does not confirm it" % (weak.name, text)
-    if unsaid is not None:
-        return ("the pass %s does not confirm it, and records no item hashes that would show it "
-                "read another wording" % unsaid.name)
+    if against is not None:
+        return ("the pass %s does not confirm it, and nothing shows that it read another wording"
+                % against.name)
     return "no review pass confirms it on the current statement"
