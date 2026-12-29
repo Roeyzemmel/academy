@@ -142,7 +142,7 @@ _RE_GOVERNED = re.compile(
 #: said of the mark itself: ``[CHECK] is confirmed``, ``[CHECK] resolved``, ``[CHECK] on the
 #: standing hypotheses settled above``
 _RE_SETTLED = re.compile(
-    r"(?i)[\s*`]*(?:(?:(?:is|are|was|were|has\s+been|have\s+been)\s+(?:now\s+)?)?%s|"
+    r"(?i)\s*(?:(?:(?:is|are|was|were|has\s+been|have\s+been)\s+(?:now\s+)?)?%s|"
     r"(?:on|of|about)\s+(?P<what>[^:,()\[\]]{1,80}?)\s+(?:(?:is|are|was|were)\s+%s|"
     r"%s(?=\s+(?:above|below|here)\b|\s*[:,)]|\s*$)))"
     % (("(?:confirmed|settled|resolved|verified|checked)\\b",) * 3))
