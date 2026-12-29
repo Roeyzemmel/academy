@@ -115,8 +115,10 @@ class RefutedInput(K.KeeperFixture):
         self.reworded("GEO-3")                  # the correction is refuted, not the statement
         self.assertIsNone(self.why("s1:GEO-1"))
         self.note("GEO-2", "conjectured", lifecycle="superseded", supersedes="GEO-1")
-        self.reworded("GEO-2")                  # and no statement is reached through another
+        self.reworded("GEO-2")                  # a wording taken back: the statement is refuted
         self.note("GEO-3", "refuted", supersedes="GEO-2")
+        self.assertIn("now s1:GEO-3, is refuted", self.why("s1:GEO-1") or "accepted")
+        (self.nb / "objects" / "claim" / "GEO-2.md").unlink()           # a chain with a gap ends
         self.assertIsNone(self.why("s1:GEO-1"))
 
     def test_a_chain_that_closes_on_itself(self):

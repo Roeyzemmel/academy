@@ -342,8 +342,8 @@ def refuted_input(item, own_ns, repo, store=None):
     It is when the record it names is ``refuted`` / ``refuted-as-stated`` (a v1 notebook's
     ``Disproved``); one item of a structured record by that item's own status, so an item stands
     although a sibling is refuted; a superseded or dropped record when it was refuted before
-    (:func:`_refuted`), or when a record that replaced it with the same statement is, at any step
-    of the chain, itself replaced since or not (its item, for an item). A record that was merely
+    (:func:`_refuted`), or when a record with the same statement is, at any step of the chain
+    that replaced it, itself replaced since or not (its item, for an item). A record that was merely
     superseded, a citation, free text and an id that does not resolve are not.
     ``store``: the caller's own store of its namespace, read instead of the cached one."""
     s = ac.unquoted(item)
@@ -369,17 +369,17 @@ def refuted_input(item, own_ns, repo, store=None):
             return word if word.startswith("refuted") else None
         return (r.fields.get("status") or r.status) \
             if (_false(r) if _live(r) else _refuted(r)) else None
-    first, todo, seen = rec, [rec], {rec.qid}
+    first, todo, seen = rec, [(rec.qid, rec, True)], {rec.qid}
     while todo:                 # a retired record: what replaced it with the same statement
-        rec = todo.pop(0)
-        status = said(rec)
+        qid, rec, same = todo.pop(0)
+        status = said(rec) if same and rec is not None else None
         if status:
             break
-        for q in () if _live(rec) else sorted(_superseders(rec.qid, rec, repo) - seen):
-            seen.add(q)
-            new = find(q)
-            if new is not None and same_statement(rec.qid, q, own_ns, repo):
-                todo.append(new)
+        for q in () if rec is not None and _live(rec) else \
+                sorted(_superseders(qid, rec, repo) - seen):
+            seen.add(q)             # a later record may have the first statement again
+            todo.append((q, find(q), same and same_statement(qid, q, own_ns, repo) or
+                         same_statement(first.qid, q, own_ns, repo)))
     else:
         return None
     items = structure.parse_items(rec.fields)[0] or {}
