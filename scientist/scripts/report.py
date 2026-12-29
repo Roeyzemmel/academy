@@ -40,9 +40,13 @@ reproduced.
 Usage (from anywhere; the lab comes from --home, the cwd, or workspace.json)::
 
     py report.py check  SCRIPT [--result JSON] [--draft MD] [--type T] [--env PROFILE] [--home DIR]
-    py report.py render SCRIPT [same] [--job ID] [--out FILE] [--json]
-    py report.py file   SCRIPT [same] [--job ID] [--ticket T-NNNN] [--to researcher@x] [--ask-prefix TEXT]
+    py report.py render SCRIPT [same] [--job ID|local] [--out FILE] [--json]
+    py report.py file   SCRIPT [same] [--job ID|local] [--ticket T-NNNN] [--to researcher@x] [--ask-prefix TEXT]
                         [--by SPEAKER] [--board DIR] [--workspace FILE] [--dry-run]
+
+Where the run was: the profile of ``--env``, or the policy's for a queue job (``--job ID``).
+A run made in the session itself takes ``--job local`` (#173): the report says so and names
+no profile. With neither, the policy's profile is named as an assumption.
 
 ``check`` prints ``ok`` or the refusals. ``render`` prints the packet body (or, with
 ``--json``, the packet's frontmatter fields and body). ``file`` renders, then writes
@@ -108,6 +112,10 @@ class Refused(ac.AcademyError):
     def __init__(self, problems):
         self.problems = list(problems)
         ac.AcademyError.__init__(self, "; ".join(self.problems))
+
+
+#: ``--job`` words for a run that was not on the queue (a cloud session's own run)
+NO_JOB = ("local", "none")
 
 
 # ----------------------------------------------------------------------------
@@ -399,12 +407,21 @@ def gather(script, lab, result=None, draft=None, rtype=None, env=None, job=None)
     # environment
     envs = sci.get("envs") or {}
     policy = sci.get("policy") or {}
-    profile = env or policy.get("probe" if etype == "probe" else "run")
-    if not profile:
+    if str(job or "").strip().lower() in NO_JOB:
+        job, session = None, not env        # #173: not on the queue, so not where it runs
+    else:
+        session = False
+    profile = None if session else env or policy.get("probe" if etype == "probe" else "run")
+    if session:
+        where = "in this session (no queue job)"
+    elif not profile:
         probs.append("no environment profile: pass --env (the home has no policy yet)")
     elif envs and profile not in envs:
         probs.append("env profile %r is not in scientist.envs (%s)"
                      % (profile, ", ".join(sorted(envs))))
+    if not session:
+        where = "on profile `%s`%s" % (profile, "" if env or job else
+                                       " (the policy's; neither --env nor --job was given)")
     gitp = prov.get("git") if isinstance(prov.get("git"), dict) else {}
     commit = gitp.get("commit") or prov.get("commit")
     dirty = gitp.get("dirty")
@@ -452,7 +469,7 @@ def gather(script, lab, result=None, draft=None, rtype=None, env=None, job=None)
         "draft": dsec, "draft_path": dpath, "establishes": est, "not_established": notest,
         "word": word, "proposed_claim": pclaim or (claims[0] if claims else ""),
         "proposed_status": pstatus, "next_step": nxt, "cannot": cannot,
-        "profile": profile, "profile_def": _profile_def(profile, envs.get(profile), home),
+        "profile": profile, "where": where, "profile_def": _profile_def(profile, envs.get(profile), home),
         "commit": commit,
         "dirty": dirty, "reproduced": reproduced, "vsource": vsource, "job": job,
         "notes": notes,
@@ -512,9 +529,9 @@ def build_fields(ctx):
     f["established"] = ctx["draft"].get("Established vs assumed") or "\n".join([
         "- **Established:** (computation, not yet reviewed; proposed %s for %s) %s"
         % (pst, ctx["proposed_claim"], ctx["establishes"]),
-        "- **Assumed:** the run on profile `%s` at commit `%s` executed the script as "
+        "- **Assumed:** the run %s at commit `%s` executed the script as "
         "written, and the validation case certifies the pipeline on this class."
-        % (ctx["profile"], ctx["commit"] or "unknown"),
+        % (ctx["where"], ctx["commit"] or "unknown"),
         "- **Not established:** %s" % ctx["not_established"]])
     ev = []
     if ctx["result_path"]:
@@ -563,7 +580,8 @@ def build_fields(ctx):
         _extra(ctx, "Method")
     pd = ctx["profile_def"]
     prov = ctx["provenance"]
-    env_lines = ["- Profile: `%s`%s" % (ctx["profile"], (" (kind %s%s)" % (
+    env_lines = ["- Profile: this session (no queue job)" if not ctx["profile"] else
+                 "- Profile: `%s`%s" % (ctx["profile"], (" (kind %s%s)" % (
         pd.get("kind"), (", host " + pd["host"]) if pd.get("host") else "")) if pd else "")]
     env_lines.append("- Commit: `%s`%s" % (ctx["commit"] or "unknown",
                                            " (dirty tree)" if ctx["dirty"] else ""))

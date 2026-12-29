@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -64,6 +65,38 @@ class TestTicketForm(unittest.TestCase):
         rc, text = self.run_cli("check", "--out", out)
         self.assertEqual(rc, 1)
         self.assertIn("differs: .github/ISSUE_TEMPLATE/ticket.yml", text)
+
+    def test_the_board_sync_copy_is_rendered_and_checked(self):
+        """#162: the workflow's own copy of the ticket rules (.github/academy/) drifted and
+        flagged every cowork ticket: render writes it, check names what differs."""
+        out = os.path.join(self.tmp, "repo")
+        lib = os.path.join(out, ".github", "academy", "lib")
+        os.makedirs(lib)
+        with open(os.path.join(lib, "academy_common.py"), "w", encoding="utf-8") as fh:
+            fh.write("TICKET_KEY_ORDER = ()\n")                 # the one-file copy of before
+        self.assertIn("academy/lib/academy_common.py", bt.copy_drift(out))
+        self.run_cli("render", "--out", out)
+        self.assertFalse(os.path.exists(os.path.join(lib, "academy_common.py")))
+        self.assertEqual((bt.copy_drift(out), self.run_cli("check", "--out", out)[0]), ([], 0))
+        # the copy runs by itself and knows the fields of today
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import board_sync, academy_common as ac; "
+                "print(ac.__file__, 'cowork' in ac.TICKET_KEY_ORDER)")
+        p = subprocess.run([sys.executable, "-c", code, os.path.join(out, ".github", "academy", "scripts")],
+                           capture_output=True, text=True, cwd=self.tmp)
+        self.assertEqual(p.stdout.split()[1:], ["True"], p.stderr)
+        self.assertTrue(p.stdout.startswith(out), p.stdout)
+        tickets = os.path.join(lib, "academy_common", "_tickets.py")
+        with open(tickets, "a", encoding="utf-8") as fh:
+            fh.write("# older\n")
+        with open(os.path.join(lib, "academy_common", "_gone.py"), "w", encoding="utf-8") as fh:
+            fh.write("")
+        os.remove(os.path.join(out, ".github", "academy", "scripts", "board_codec.py"))
+        rc, text = self.run_cli("check", "--out", out)
+        self.assertEqual(rc, 1)
+        for f in ("lib/academy_common/_tickets.py", "lib/academy_common/_gone.py", "scripts/board_codec.py"):
+            self.assertIn("differs: .github/academy/" + f, text)
+        self.run_cli("render", "--out", out)
+        self.assertEqual(bt.copy_drift(out), [])
 
     def test_missing_placeholder_is_an_error(self):
         with self.assertRaises(ValueError):

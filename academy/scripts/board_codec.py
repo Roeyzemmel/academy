@@ -146,13 +146,9 @@ def _dump_meta(fields):
 
 
 def _split_thread(body):
-    """``(pre, entries)``: the body before ``## Thread`` and the thread entries."""
-    lines = body.replace("\r\n", "\n").split("\n")
-    if ac.THREAD_HEADING not in lines:
-        return body, []
-    i = lines.index(ac.THREAD_HEADING)
-    pre = "\n".join(lines[:i]) + "\n"
-    return pre, ac.thread_lines(body)
+    """``(pre, entries)``: the body before the ticket's own ``## Thread`` and its entries (a
+    ``## Thread`` inside the ask stays in the issue body, and never becomes a comment)."""
+    return ac.before_thread(body), ac.thread_lines(body)
 
 
 # ----------------------------------------------------------------------------

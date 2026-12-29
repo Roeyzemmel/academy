@@ -40,6 +40,8 @@ ticket ids (at most three).
    - An `apply` ticket is never sent to research (its edit is decided), and a self-ticket
      whose refs or waiting_on name a delivered `research`/`prove` ticket, or whose child
      (a ticket with `parent` this one) is one, lands it: the return leg (#92).
+     So does one that asks to land a complete proof attempt it names (`routes.named_attempt`,
+     #183); the `research` route says which words it read and what it found missing.
    - A `question` or `other` ticket goes to `math-writer`, which answers it from the paper,
      the registry and the library (an edit it settles is made; an argument is asked as
      below; a choice only the human can make is a `decision` ticket to the human with the

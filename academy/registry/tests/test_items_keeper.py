@@ -16,7 +16,7 @@ from _util import notebook_config, write
 
 import registry
 from registry import cli
-from registry.core import discharge, federation, grounds, itemedit, schema, stale
+from registry.core import discharge, federation, grounds, itemedit, itemread, schema, stale
 from registry.profiles import fsl, s1kb
 
 LAB = """---
@@ -66,6 +66,7 @@ history:
 """
 
 REVIEW = ("---\nsubject: lab:{id}\nrun: {run}\nrun_id: rv-{run}-{id}\nverdict: CONFIRMED\n"
+          "model: claude-opus-5-5\n"
           "statement_hash: {h}\nagent: expert:rigor-reviewer\n---\nreview\n")
 
 
@@ -326,7 +327,6 @@ class ItemWordsOfTheRuns(KeeperFixture):
     C1 CONFIRMED; C2 CONFIRMED modulo ..; C3 GAP`; run B CONFIRMED on every item. The keeper
     refused C1 and C2, which the decision table had proposed."""
 
-    MODEL = "claude-opus-5-5"
     A_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
     B_ITEMS = "C1 CONFIRMED; C2 CONFIRMED modulo lab:in-b"
     #: run A's items where the GAP of its record is on the item not asked about
@@ -344,8 +344,6 @@ class ItemWordsOfTheRuns(KeeperFixture):
                                                       "verdict: " + word)
             if items is not None:
                 t = t.replace("agent:", "items: %s\nagent:" % items)
-            if getattr(self, "MODEL", None):
-                t = t.replace("agent:", "model: %s\nagent:" % self.MODEL)
             p.write_text(t, encoding="utf-8")
         g.update(over)
         return g
@@ -550,6 +548,26 @@ class ItemWordsOfTheRuns(KeeperFixture):
                                            "part-a"),
                          ("CONFIRMED", ["x (a; b)", "y"], None))
         self.assertEqual(grounds.item_word("none", "C1"), (None, [], None))
+
+    def test_the_reader_is_the_decision_tables(self):
+        """#195: one reader, so the table never proposes what the keeper then refuses."""
+        dt = stale.decision_table()
+        for line in ("C1 CONFIRMED (on fable)", "C1 CONFIRMED but see", "C1 CONFIRMED, modulo x",
+                     "C1 CONFIRMED modulo [lab:x, lab:y]", "C1 CONFIRMED", "C1: gap; C2 CONFIRMED",
+                     "C1 CONFIRMED; C1 CONFIRMED"):
+            with self.subTest(line=line):
+                word, mod, bad = grounds.item_word(line, "C1")
+                got, probs = dt.parse_items(line)
+                self.assertEqual(bool(bad), bool(probs))
+                if not bad:
+                    self.assertEqual(got["C1"], {"verdict": word, "modulo": mod})
+
+    def test_an_unreadable_line_of_another_item_stops_the_table(self):
+        g = self.runs(("CONFIRMED", "C1 CONFIRMED; C2 GAP, maybe"), ("CONFIRMED", self.B_ITEMS))
+        st = self.store()
+        runs = itemread.Runs(st, st.records["s"], "C1", "proved", [])
+        paths = [self.lab / v["ref"] for v in g["verdicts"]]
+        self.assertIn("on the whole statement", runs.proposal_problem(paths))
 
     def test_a_wrapped_items_line_is_read_whole(self):
         text = ("---\nverdict: GAP\nitems: C1 CONFIRMED modulo lab:x,\n  lab:y; C2 GAP\n"

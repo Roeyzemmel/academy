@@ -30,7 +30,15 @@ The decision table (run B only after a positive run A; neither run sees the othe
     SOUND with SOUND MODULO                    unresolved        (disagreement is not averaged)
     different commits, or different outcomes   unresolved
 
-``decide --json`` also says where it looked (``home``, ``instance``), the ids of every landed
+The commit is the hash a run's ``Commit:`` line opens with (#192): a short hash stands for a
+longer one it begins, and what follows it is a remark, never another commit. The remarks are
+reported with the outcome (``commit_remarks``) and kept in the grounds' note. Only a remark
+accepted as harmless (``RE_COMMIT_HARMLESS``: "unchecked", "clean", "no uncommitted changes")
+leaves the pair as it is: any other, and one that names a different hash, leaves it unresolved
+with the reason said. Which commit the script was read at is then a question for a reader. A run that names no hash gives a grounds problem, never a status.
+
+``decide --json`` also says where it looked (``home``, ``instance``; ``listed_home``: the home
+workspace.json lists for that instance, when this is another checkout of it), the ids of every landed
 run of the subject in any Researcher home (``landed``) and of the reports kept unparsed
 (``kept``), the landed runs outside this home (``elsewhere``: path, ticket, and ``move_to``,
 the folder where it would count), and the landed runs of the current round the table does
@@ -48,6 +56,7 @@ Exit codes: 0 success, 1 nothing found (list / decide with no runs is still 0), 
 import argparse
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +70,8 @@ def audits_dir(home):
     home, cfg, _ = rs.researcher_home(home) if home else (None, None, None)
     if not home:
         raise ac.AcademyError("not in a Researcher home (give --home)")
+    if not rs.home_there(home):
+        raise ac.AcademyError("the Researcher home %s is not there or is empty (a submodule not initialised?)" % home)
     return rs.notebook_paths(home, cfg)["audits"]
 
 
@@ -126,34 +137,42 @@ def _slashes(path):
     return os.path.abspath(path).replace("\\", "/")
 
 
+def _places(home=None, ws=None):
+    """``[(home, instance, audits)]``: every folder a review can have landed in: the homes of
+    ``rs.review_homes``, then the kept folder (instance None: each run there names its own)."""
+    kept = rs.kept_reviews(ws)
+    return [(h, i, rs.notebook_paths(h, cfg)["audits"]) for h, cfg, i in rs.review_homes(home, ws)] + [(kept, None, kept)]
+
+
 def landed_anywhere(subject, home=None, ws=None):
     """``[(home, instance, run)]``: the landed runs of ``subject`` in ``home`` and in every
     other home a review can have landed in (``rs.review_homes``). The land_review hook lands in
     the ticket's home, but in the session's cwd when it cannot read the ticket, so a run can
-    land elsewhere than where the pass decides. A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
+    land elsewhere than where the pass decides; or in the kept folder (#193). A run two homes hold (two checkouts of one notebook) is named once, ``home`` first."""
     out, seen = [], set()
-    for found, cfg, instance in rs.review_homes(home, ws):
-        for r in load_runs(rs.notebook_paths(found, cfg)["audits"], subject):
+    for found, instance, audits in _places(home, ws):
+        for r in load_runs(audits, subject):
             if r.get("run_id") and r["run_id"] in seen:
                 continue
             seen.add(r.get("run_id"))
-            out.append((_slashes(found), instance, r))
+            out.append((_slashes(found), instance or r.get("instance"), r))
     return out
 
 
 def kept_unparsed(subject, home=None, ws=None):
     """``[(home, instance, id, path, problems, subject)]``: the reports of ``subject`` (or of no
     subject the hook could read) kept under ``_unparsed/`` in any of those homes."""
-    out = []
-    for found, cfg, instance in rs.review_homes(home, ws):
-        folder = os.path.join(rs.notebook_paths(found, cfg)["audits"], "_unparsed")
+    out, seen = [], set()
+    for found, instance, audits in _places(home, ws):
+        folder = os.path.join(audits, "_unparsed")
         for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
             path = os.path.join(folder, name)
             try:
                 meta, _ = ac.read_frontmatter(rs.read_text(path) or "")
             except ac.AcademyError:
                 continue
-            if name.endswith(".md") and meta.get("subject") in (None, "", subject):
+            if name.endswith(".md") and meta.get("subject") in (None, "", subject) and not (instance is None and name in seen):
+                seen.add(name)
                 out.append((_slashes(found), instance, name[:-3], _slashes(path), meta.get("problems") or [],
                             meta.get("subject") or ""))
     return out
@@ -161,7 +180,7 @@ def kept_unparsed(subject, home=None, ws=None):
 
 def _ticket(r):
     """The ticket a landed run names, or '' (none, or no ticket id)."""
-    return r["ticket"] if ac.RE_TICKET_ID.match(str(r.get("ticket") or "")) else ""
+    return rs.ticket_id(r.get("ticket"))
 
 
 def _inside(path, folder):
@@ -189,7 +208,19 @@ def resolve_home(ticket=None, instance=None, ws=None):
     inst = (ws.get("instances") or {}).get(instance) or {}
     if inst.get("role") != "researcher" or not inst.get("home"):
         raise ac.AcademyError("%s is no Researcher instance of workspace.json with a home" % instance)
+    if not rs.home_there(inst["home"]):
+        raise ac.AcademyError("the home of %s is not there or is empty (%s; a submodule not initialised?)"
+                              % (instance, _slashes(inst["home"])))
     return {"home": _slashes(inst["home"]), "instance": instance, "why": why}
+
+
+def listed_home(home, instance, ws=None):
+    """The home workspace.json lists for ``instance`` when ``home`` is another checkout of it
+    ('' otherwise): the runs of a ticket land there, not in ``home`` (#193)."""
+    listed = rs.listed_homes(ws if ws is not None else rs.workspace_or_none()).get(instance)
+    if not listed or not rs.home_there(listed) or os.path.realpath(listed) == os.path.realpath(home):
+        return ""
+    return _slashes(listed)
 
 
 def _v(run):
@@ -204,12 +235,95 @@ def _ref(path):
     return "%s:%s" % (os.path.basename(home.rstrip("/")), rel) if rel else path
 
 
+#: a commit hash opening a run's ``Commit:`` line, and one named inside its remark (six
+#: characters or more, as the opening one; the English words spelled with a-f are none)
+RE_COMMIT = re.compile(r"^[\s`'\"(\[]*([0-9a-f]{6,40})(?![0-9A-Za-z])", re.I)
+RE_NAMED_COMMIT = re.compile(r"(?<![0-9A-Za-z])(?!(?:decade|facade|accede|acceded|deface|defaced|"
+                             r"efface|effaced)(?![0-9A-Za-z]))[0-9a-f]{6,40}(?![0-9A-Za-z])", re.I)
+#: the remarks accepted as harmless, clause by clause (the clauses of a remark are separated
+#: by ``,`` ``;`` ``:``): the match was not checked, or there was nothing to find. The human
+#: has not ruled on any other, so it leaves the pair unresolved, as before #192: a list of
+#: doubtful words let "working tree not clean" or "script updated since" through
+_READ = r"(?:the )?(?:files?|scripts?|code|working[- ](?:copy|tree))(?: (?:i )?(?:read|reviewed))?"
+RE_COMMIT_HARMLESS = re.compile(
+    r"(?:the match |identity )?(?:unchecked|unverified|not (?:checked|verified|matched|compared|diffed))"
+    r"(?: (?:to|against|with) " + _READ + r")?"
+    r"|(?:a )?clean(?: (?:working )?tree| checkout)?(?: at (?:the )?run(?: start| time)?)?"
+    r"|(?:with )?no (?:uncommitted |local |unstaged )?(?:changes?|edits?|diff)"
+    r"|(?:(?:the )?(?:script|file|code) )?(?:is )?unchanged(?: since(?: (?:then|the run|{hash}))?)?"
+    r"|no (?:shell|git|(?:queue |job |queue job |run )?(?:job|record|log))"
+    r"|from the (?:result|result's|run's|job's) (?:provenance|stamp|json|record)(?: only)?"
+    r"|(?:as )?committed|(?:checked|verified|matched|read) at (?:{hash}|this commit|that commit)"
+    .replace("{hash}", "[0-9a-f]{6,40}"), re.I)
+
+
+def commit_of(run):
+    """``(hash, remark)`` of a run's ``commit``: the hash it opens with, lower case ('' when
+    it opens with none), and the rest."""
+    text = str(run.get("commit") or "").strip()
+    m = RE_COMMIT.match(text)
+    if not m:
+        return "", "" if text.lower() in ("", "none") else text
+    rest = text[m.end():].strip(" \t`'\".,;:")
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1]
+    return m.group(1).lower(), rest.strip()
+
+
+def _unaccepted(remark):
+    """The first clause of a commit's ``remark`` that is no accepted harmless one ('' when
+    every clause is)."""
+    for clause in re.split(r"[,;:]", " ".join(remark.split())):
+        c = clause.strip(" .()[]`'\"")
+        if c and not RE_COMMIT_HARMLESS.fullmatch(c):
+            return c
+    return ""
+
+
+def _same_commit(x, y):
+    """Whether two hashes name one commit: one begins the other."""
+    return x.startswith(y) or y.startswith(x)
+
+
+def compare_commits(a, b):
+    """``(commit, reasons, problems, remarks)`` of a pair: the one commit both runs reviewed
+    (the longer spelling; '' when they do not agree on one), why they do not, the runs
+    naming none, and every run's remark."""
+    reasons, problems, remarks, hashes = [], [], [], []
+    for x in (a, b):
+        h, remark = commit_of(x)
+        hashes.append(h)
+        name = "run %s" % (x.get("run") or "?")
+        if remark:
+            remarks.append("%s's commit %s: %s" % (name, h or "(none)", remark))
+        if not h:
+            problems.append("no commit hash in %s's review record%s"
+                            % (name, " (%s)" % remark if remark else ""))
+            continue
+        doubt = _unaccepted(remark)
+        if doubt:
+            reasons.append("%s's remark on commit %s is none of those accepted as harmless "
+                           "(%r), so the script may not be that commit's: settle which script "
+                           "the run and the review used" % (name, h, doubt))
+        other = [o.lower() for o in RE_NAMED_COMMIT.findall(remark)
+                 if not _same_commit(o.lower(), h)]
+        if other:
+            reasons.append("%s names a second commit beside %s (%s): read which one the script "
+                           "was reviewed at" % (name, h, ", ".join(other)))
+    ha, hb = hashes
+    if ha and hb and not _same_commit(ha, hb):
+        reasons.insert(0, "the runs reviewed different commits (%s, %s)" % (ha, hb))
+    agreed = "" if reasons or problems else max(hashes, key=len)
+    return agreed, reasons, problems, remarks
+
+
 def decide(runs):
     """Apply the decision table to the landed runs of one subject."""
     a, b = current_pair(runs)
     out = {"state": None, "next": "", "a": a and a["path"], "b": b and b["path"],
            "verdicts": [x and _v(x) for x in (a, b) if x], "proposed_status": None,
-           "assumptions": [], "grounds": None, "grounds_problems": [], "reasons": []}
+           "assumptions": [], "grounds": None, "grounds_problems": [], "reasons": [],
+           "commit_remarks": []}
     if a is None:
         out.update(state="need-A", next="launch experiment-reviewer run A")
         return out
@@ -232,9 +346,9 @@ def decide(runs):
     reasons = []
     if va != vb:
         reasons.append("the runs disagree: A %s, B %s" % (va, vb))
-    ca, cb = str(a.get("commit") or ""), str(b.get("commit") or "")
-    if ca and cb and ca != cb:
-        reasons.append("the runs reviewed different commits (%s, %s)" % (ca, cb))
+    commit, differ, gp, remarks = compare_commits(a, b)
+    out["commit_remarks"] = remarks
+    reasons.extend(differ)
     oa, ob = a.get("outcome"), b.get("outcome")
     if oa != ob:
         reasons.append("the runs read the outcome differently (%s, %s)" % (oa, ob))
@@ -247,9 +361,6 @@ def decide(runs):
     if modulo:
         out["assumptions"] = [x.get("assumption") for x in (a, b) if x.get("assumption")]
     out["proposed_status"] = {"supports": "supported", "refutes": "refuted"}.get(oa)
-    gp = []
-    if not ca:
-        gp.append("no commit hash in the review record")
     if not (a.get("validation") == "passed" and b.get("validation") == "passed"):
         gp.append("the validation case is not recorded as passed by both runs")
     if out["proposed_status"] is None:
@@ -261,13 +372,13 @@ def decide(runs):
         # what they graded is an experiment, the Scientist experimenter's work
         "producer_role": "experimenter",
         "verdicts": [{"verdict": _v(x), "run_id": str(x.get("run_id") or x["path"]),
-                      "commit": str(x.get("commit") or ""),
+                      "commit": commit or commit_of(x)[0],
                       "grader_role": "experiment-reviewer", "ref": _ref(x["path"])}
                      for x in (a, b)],
-        "commit": ca,
+        "commit": commit,
         "validation_passed": not any("validation" in p for p in gp),
         "outcome": oa,
-        "note": "experiment review pair: %s; %s" % (a["path"], b["path"]),
+        "note": "; ".join(["experiment review pair: %s; %s" % (a["path"], b["path"])] + remarks),
     }
     if modulo:
         out["grounds"]["modulo"] = out["assumptions"]
@@ -343,6 +454,7 @@ def main(argv=None):
             return 0
         audits = audits_dir(args.home or os.getcwd())
         home, _, instance = rs.researcher_home(args.home or os.getcwd())
+        listed = listed_home(home, instance)
         # the home as it was given, so a caller can compare it with the one it asked for
         home = _slashes(args.home or home)
         # where a run that landed elsewhere would have to be, to count here
@@ -383,7 +495,7 @@ def main(argv=None):
             return 0 if rows else 1
         d = decide(runs)
         everywhere = landed_anywhere(args.subject, args.home or home)
-        d.update(home=home, instance=instance, uncounted=uncounted(runs),
+        d.update(home=home, instance=instance, listed_home=listed, uncounted=uncounted(runs),
                  landed=[run_id(r) for _, _, r in everywhere],
                  kept=[k for _, _, k, _, _, _ in kept_unparsed(args.subject, args.home or home)],
                  elsewhere=[{"run": r["run"], "path": r["path"], "home": h, "instance": i, "move_to": move_to,
@@ -394,6 +506,8 @@ def main(argv=None):
         else:
             print("%s: %s -- next: %s" % (args.subject, d["state"], d["next"]))
             for r in d["reasons"] + d["grounds_problems"]:
+                print("  - %s" % r)
+            for r in d["commit_remarks"]:
                 print("  - %s" % r)
             for r in d["uncounted"]:
                 print("  - landed, not counted: %s" % r)

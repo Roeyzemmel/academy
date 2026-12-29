@@ -42,7 +42,9 @@ async function workflow(ref, a) {
   calls.push({ label: 'workflow ' + name, args: a })
   const q = plan['workflow ' + name]
   if (!Array.isArray(q) || !q.length) throw new Error('unplanned workflow ' + name)
-  return q.shift()
+  const v = q.shift()
+  if (v && v.__throw) throw new Error(v.__throw)
+  return v
 }
 const body = new Function('args', 'agent', 'phase', 'log', 'workflow', 'return (async () => {' + src + '})()')
 body(plan.__args, agent, () => {}, () => {}, workflow).then(
@@ -104,7 +106,44 @@ class InboxWorkflowTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         out = json.loads(p.stdout.strip().splitlines()[-1])
         self.assertNotIn("error", out, out.get("error"))
+        # a route that throws no longer ends the run (#198): a call the plan lacks still fails here
+        self.assertEqual([n for n in out["result"].get("notes") or [] if "unplanned" in n], [])
         return out["result"], [c["label"] for c in out["calls"]], out["calls"]
+
+    def test_a_prove_tickets_item_and_the_refs_before_its_claim(self):
+        """#198: s1:GEO-143#C2 threw in prove.js and ended the run; file: was taken as the claim."""
+        for refs, want in ((["s1:GEO-143#C2"], ("s1:GEO-143", "C2")),
+                           (["file:e@t/r/A.md", "arxiv:2101.1", "paper:lem:x#it:flat"], ("paper:lem:x", "flat")),
+                           (["T-0009", "GEO-3"], ("GEO-3", None))):
+            r = row("T-1", how="skill", target="researcher:prove", kind="prove", to="researcher@u", refs=refs)
+            _, _, calls = self.run_wf({"list": [{"instances": [inst("researcher@u", [r])]}],
+                                       "workflow prove.js": [{"outcome": "x"}], "check T-1": [DONE]})
+            a = next(c for c in calls if c["label"] == "workflow prove.js")["args"]
+            self.assertEqual((a["claim"], a.get("item")), want)
+
+    def test_a_route_that_throws_is_not_the_runs_end(self):
+        rows = [row("T-1", how="skill", target="researcher:prove", kind="prove", to="researcher@u", refs=["s1:X-1"]),
+                row("T-2", how="reject", target=None, kind="prove", to="researcher@u")]
+        res, labels, _ = self.run_wf({
+            "list": [{"instances": [inst("researcher@u", rows)]}],
+            "workflow prove.js": [{"__throw": "args.claim must be a registry id"}],
+            "check T-1": [{"exit": 3, "status": "in-progress", "detail": ""}],
+            "T-2 reject": [OK], "check T-2": [DONE]})
+        self.assertIn("T-2 reject", labels)
+        self.assertIn("route threw: args.claim", res["taken"][0]["detail"])
+        self.assertTrue(any("ANOMALY: T-1: its route threw" in n for n in res["notes"]))
+
+    def test_the_lead_registers_the_new_claim_of_a_new_ref(self):
+        """#198: "the claim is in refs" pointed it at an input of the new claim."""
+        for refs, new in ((["new:s1", "s1:GEO-143"], True), (["s1:GEO-143"], False)):
+            r = row("T-1", target="lead-researcher", kind="prove", to="researcher@u", refs=refs)
+            _, _, calls = self.run_wf({"list": [{"instances": [inst("researcher@u", [r])]}], "T-1 start": [OK],
+                                       "lead-researcher T-1": [LEAD_DONE], "check T-1": [DONE]})
+            p = next(c for c in calls if c["label"] == "lead-researcher T-1")["prompt"]
+            self.assertEqual("the claim is in refs" in p, not new)
+            self.assertEqual("wants a NEW claim of s1, and every other ref is an input" in p, new)
+            self.assertEqual("write its id on the ticket's thread" in p, new)
+            self.assertIn("does not wait for a falsifier", p)
 
     def test_snapshot_before_each_ticket_that_launches_an_agent(self):
         # #101 part 1: the run's claim is recorded before the ticket; a clerk-only route has none
@@ -153,6 +192,27 @@ class InboxWorkflowTests(unittest.TestCase):
             "inbox-all-20261127T101500-ab12", "inbox-mine"))], "snapshot T-1": [snap],
             "lease release": [OK]}), snapshot=True, leases=True, run_id="mine")
         self.assertIn("lease take --run inbox-mine ", next(c["prompt"] for c in calls if c["label"] == "lease take"))
+
+    def test_a_lease_taken_twice_by_the_clerk_skips_nothing_of_its_own(self):
+        """#167: the clerk ran the take again (no exit code was printed), and the second call
+        found the homes leased by the first: only the first call's lines count."""
+        first = ("run inbox-all-20261213T093842-1b3a\nleased author@t: paper\n"
+                 "skipped expert@t: library is leased by run inbox-expert@t-x (pid 7 on h)\n")
+        second = ("run inbox-all-20261213T093843-21f5\n"
+                  "skipped author@t: paper is leased by run inbox-all-20261213T093842-1b3a (pid 9 on h)\n"
+                  "skipped expert@t: library is leased by run inbox-expert@t-x (pid 7 on h)\n")
+        listed = {"instances": [inst("author@t", [row("T-1")]), inst("expert@t", [row("T-2", to="expert@t")])]}
+        for text in (first + second, first + "\nexit 0\n$ again\n" + second, first):
+            plan = {"list": [listed], "lease take": [{"exit": 0, "output": text}],
+                    "sweep plan author@t": [SWEEP_WORK], "sweep author@t": ["0 notes"], "T-1 start": [OK],
+                    "math-writer T-1": ["done"], "check T-1": [DONE], "close author@t": [OK],
+                    "lease release": [{"exit": 0, "output": "released"}]}
+            res, labels, calls = self.run_wf(plan, leases=True)
+            self.assertEqual(res["leases"], {"run": "inbox-all-20261213T093842-1b3a", "skipped": ["expert@t"]})
+            self.assertEqual([t["id"] for t in res["taken"]], ["T-1"])
+            self.assertIn("--run inbox-all-20261213T093842-1b3a",
+                          next(c["prompt"] for c in calls if c["label"] == "lease release"))
+        self.assertIn("never run it a second time", next(c["prompt"] for c in calls if c["label"] == "lease take"))
 
     def test_leases_are_released_on_an_early_stop_and_a_failed_take_runs_unleased(self):
         listed = {"instances": [inst("author@t", [row("T-1")])]}
@@ -312,6 +372,35 @@ class InboxWorkflowTests(unittest.TestCase):
         self.assertEqual(labels, ["list", "T-7 start", "lit-request T-7", "T-7 deliver",
                                   "check T-7", "T-9 return leg", "check T-9"])
         self.assertEqual(res["taken"][1]["outcome"], "delivered (return leg)")
+
+    def test_a_released_relay_with_its_child_back_is_concluded(self):
+        """#178: T-2624, released to accepted after T-2627 was delivered."""
+        r = dict(row("T-2624", target="paper-liaison", kind="apply", ret=True, frm="researcher@f",
+                     to="expert@t", final_to="author"), status="accepted", children=["T-2627"])
+        res, labels, calls = self.run_wf({"list": [{"instances": [inst("expert@t", [r])]}],
+                                          "T-2624 return leg": [OK], "check T-2624": [DONE]})
+        self.assertEqual(labels, ["list", "T-2624 return leg", "check T-2624"])
+        p = calls[1]["prompt"]
+        self.assertIn("its child is T-2627", p)
+        self.assertNotIn("the id in waiting_on", p)
+        self.assertIn("accepted -> in-progress -> delivered", p)
+        self.assertEqual(res["taken"][0]["outcome"], "delivered (return leg)")
+
+    def test_a_relay_that_finds_its_child_back_is_concluded_never_blocked_on_it(self):
+        r = row("T-7", target="paper-liaison", kind="note", frm="researcher@f", to="expert@t",
+                final_to="author")
+        fwd = {"decision": "forward", "result": "x", "result_detail": "", "child": "T-8", "notes": []}
+        ch = child("T-8", "T-7", "expert@t", "author@t", "note", "author")
+        for st, back in (("delivered", True), ("partial", True), ("open", False), ("closed", False)):
+            last = "T-7 return leg" if back else "T-7 block-on"
+            res, labels, calls = self.run_wf({
+                "list": [{"instances": [inst("expert@t", [r])]}], "T-7 start": [OK],
+                "paper-liaison T-7": [fwd], "get T-8": [dict(ch, status=st)],
+                last: [OK], "check T-7": [DONE]})
+            self.assertEqual(labels[-2:], [last, "check T-7"], st)
+            if back:
+                self.assertIn("its child is T-8", calls[-2]["prompt"])
+                self.assertEqual(res["taken"][0]["outcome"], "delivered (return leg)")
 
     def test_for_main_stops_in_order(self):
         rows = [row("T-1", how="skill", target="researcher:settle", kind="review-experiment", to="expert@t"),
@@ -600,6 +689,18 @@ class InboxWorkflowTests(unittest.TestCase):
         res, labels, calls = one("Verify s1:GEO-3 (reword)", ["T-0003"])
         self.assertEqual(next(c for c in calls if c["label"] == "workflow verify.js")["args"]["claim"], "s1:GEO-3")
         self.assertIn("read from the title", " ".join(res["notes"]))
+
+    def test_the_claim_a_verify_title_cites_as_the_user_of_its_input_is_not_the_claim(self):
+        """#172: T-2749 and T-2759 went back to the main session, which ended the run."""
+        for title, refs in (
+                ("Verify paper:lem:open (modulo input of s1:GEO-135)", ["paper:lem:open", "s1:GEO-135", "T-2746"]),
+                ("Verify paper:lem:open at its current hash (modulo input of s1:GEO-139)", ["s1:GEO-139", "paper:lem:open"]),
+                ("Verify paper:lem:open (an input of s1:GEO-139 (item 1))", ["paper:lem:open", "s1:GEO-139"])):
+            r = dict(row("T-1", how="skill", target="expert:verify", kind="verify", to="expert@t", refs=refs), title=title)
+            res, labels, calls = self.run_wf({"list": [{"instances": [inst("expert@t", [r])]}],
+                                              "workflow verify.js": [{"outcome": "x"}], "check T-1": [DONE]})
+            self.assertIn("workflow verify.js", labels, title)
+            self.assertEqual(next(c for c in calls if c["label"] == "workflow verify.js")["args"]["claim"], "paper:lem:open")
 
     def test_a_reword_verify_ticket_runs_verify_in_reword_mode(self):
         """#85: prove.js files a repair's reword verify titled "Verify <claim> (reword of

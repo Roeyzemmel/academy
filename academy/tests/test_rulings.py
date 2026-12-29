@@ -27,10 +27,11 @@ import academy_common as ac  # noqa: E402
 import board as bd  # noqa: E402
 import decisions as dc  # noqa: E402
 import rulings as rl  # noqa: E402
-_spec = importlib.util.spec_from_file_location(   # scripts/registry.py shadows the package
-    "_grounds_under_test", os.path.join(PLUGIN, "registry", "core", "grounds.py"))
-_grounds = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_grounds)
+_core = os.path.join(PLUGIN, "registry", "core")   # scripts/registry.py shadows the package
+_spec = importlib.util.spec_from_file_location(
+    "_core_under_test", os.path.join(_core, "__init__.py"), submodule_search_locations=[_core])
+sys.modules[_spec.name] = importlib.util.module_from_spec(_spec)
+_grounds = importlib.import_module("_core_under_test.grounds")
 check_grounds = _grounds.check_grounds
 from test_decisions import DecisionsCase, DATE  # noqa: E402
 

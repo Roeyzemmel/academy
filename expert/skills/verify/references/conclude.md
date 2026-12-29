@@ -23,6 +23,12 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   in-progress` (receiver transitions). The review costs two reviewer runs plus you;
   that cost is the route's, counted by the run that launched you (`budget.md` rule 7).
   The ticket's own `budget` field gates nothing: never block a ticket to ask for budget.
+- **Resolve the id.** `py $E/reviews.py resolve <id>` prints the registry id a name stands
+  for: itself, or the record whose old label (in a paper, a second `\label` on the same
+  environment) it is. Use the printed id everywhere below; the brief's `subject` decides
+  where a run lands, so an old label there strands it beside the pass (#166, T-2316).
+  `hash`, `new-pass`, `snapshot` and `steps-json` refuse an old label, naming the id. A
+  re-hash that prints no hash says nothing of the statement: never read it as "moved".
 - **Pin the statement.** `claims_show {id}` gives the statement and where it lives. For
   a statement of a tex file, `py <academy repo>/author/scripts/statement.py <label>
   --where --home <the Author home>` prints its file and the line ranges of the statement
@@ -85,7 +91,8 @@ opinion of the mathematics never breaks a tie (`academy/references/roster-rules.
   For a proof in the step form, the step skeleton that `reviews.py steps-json` printed
   goes before the ids line, with the ask for the `steps:` line (section 1-steps).
 
-- Write nothing in the pass folder (but the `steps.json` of `reviews.py steps-json`
+- Write nothing in the pass folder (but the `items.json` that `reviews.py new-pass` writes
+  for a structured record, #200, and the `steps.json` of `reviews.py steps-json`
   and the `attempt.json` of `reviews.py snapshot`, written before run A), the registry or the board about this review while
   a run is in flight. A reviewer that could read a verdict mid-flight is no longer
   blind (the `review_blind_guard` hook enforces the reviews/ side of this).
@@ -141,9 +148,18 @@ its items' inputs; so A alone is `awaiting-amendment`, never `awaiting-b`. An A 
 whole verdict says CONFIRMED over a weaker item is tabled on that weaker word alone, its
 suggestion ignored (an anomaly), and launches no B. A run without `items:` on a structured record:
 the table decides on the whole statement and says so (`items_note`). There, in a reword run
-and in a reword's base, a run is read no stronger than its weakest item: CONFIRMED over a GAP
-item reads as GAP, with an anomaly (`it says CONFIRMED but item C2 is GAP`), and the pair
-gives no status. An item weaker than CONFIRMED that only one run names is not dropped either.
+and in a reword's base, a run is read no stronger than its weakest item and modulo its items'
+inputs too: CONFIRMED over a GAP item reads as GAP, with an anomaly (`it says CONFIRMED but
+item C2 is GAP`), and the pair gives no status. An item weaker than CONFIRMED that only one
+run names is not dropped either. An `items:` line that is not in its shape
+(`KEY VERDICT [modulo ids]` entries separated by `;`, #195: the landing hook asks the reviewer
+once) gives no item a status: the run is read on the whole statement, no stronger than any
+verdict word in the line, and one still CONFIRMED is `incomplete` (relaunch it). The other way round (#190), a run whose whole verdict is
+weaker than every item it gives (all items CONFIRMED, the whole GAP) names a doubt no item
+carries: the whole verdict decides, with an anomaly and `items_note`, no item gets a status,
+and B is not launched after such an A. An input of a run's `modulo` line that none of its
+items lists is read on every item it CONFIRMED, with an anomaly. Such an anomaly means the
+run's block contradicts itself: say so in `decision.md`; nobody edits the landed run.
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
 hash now; absent, with an anomaly, when the statement moved since the runs: re-verify).
@@ -177,6 +193,10 @@ the consistency checks of the human's decision D5 (B), each an `anomaly` line:
   it, the steps its `BY` lines reach) is weaker: the item is read at the weaker word, so
   a GAP step holds exactly the items whose closure contains it and is routed as their
   GAP. A CONFIRMED item lacking the modulo of its steps is read modulo it too.
+- A step outside every item's closure (a QED, a step no item's proof reaches; #202): an
+  input it is CONFIRMED modulo, that no item and not the run's `modulo` names, is read on
+  every CONFIRMED item (the record's status is derived from the items'); a weaker word
+  holds no item and is said in `steps_note`: put it in `decision.md`.
 - A sub-step word stronger than its parent's, a step name that is not in the tree, a
   `blocking` that names no step or a step the run does not call GAP.
 - The closure check (decision D8 (b)): each item's closure proposes its modulo (its
@@ -247,19 +267,20 @@ The human's design (2026-11-20). A reviewer whose only objection is an input the
 relies on but does not list says CONFIRMED with `add_dependency: <ids or
 bib:key#pinpoint>` (a missing argument is still GAP). On run A alone the table then gives
 `awaiting-amendment` (no `launch_b`), with an `add-dependency` item routed as a `prove`
-ticket in mode `repair`. A counterexample already on record (section 1a) spends no
+ticket in mode `repair` (for a paper statement, an `apply` ticket to its Author, #179). A counterexample already on record (section 1a) spends no
 amendment; no falsifier is waited for. Each suggested dependency must be an existing result (a registry id
-`ns:id` the registry knows, or `bib:key[#pinpoint]`, the pinpoint with its items where
+`ns:id` the registry knows or one item of it, `ns:id#C1`, or `bib:key[#pinpoint]`, the pinpoint with its items where
 it names some: `#Prop1.40(a)-(c)`, however it is spaced, #168); anything else (a lemma still to be
 proved, a statement in words) makes the run GAP for this route, with an anomaly, and no
 amendment is asked for.
 
 - **The amendment** (stage *amendment*): launch no B. File one repair: `tickets_create`
-  kind `prove` to the Researcher that owns the claim's namespace (a `paper:` or `lab:`
-  claim: the Researcher of the claim's domain, as in section 4.3; a `lab:` claim with
-  `final_to: scientist`), `parent` and `refs` the verify ticket and the claim, asking (mode
+  kind `prove` to the Researcher that owns the claim's namespace (a `lab:` claim: the
+  Researcher of the claim's domain, as in section 4.3, with `final_to: scientist`; a
+  statement whose proof is a paper's tex: the next item), `parent` and `refs` the verify ticket and the claim, asking (mode
   repair) to add **exactly** those dependencies to the proof and to the claim's
-  `depends_on` (a `bib:` key to its `cites`, cited at its pinpoint), and nothing else, as a
+  `depends_on` (a `bib:` key to its `cites`, cited at its pinpoint; an item by its record, since
+  `depends_on` names records only, #180), and nothing else, as a
   new attempt. It names the dependencies only, never A's verdict or report. Its ask ends
   with the marker `amendment for verify <T> pass <pass>` and says `run A reviewed
   <attempt>`: the Researcher's prove workflow then files **no verify ticket** (this pass's
@@ -277,8 +298,14 @@ amendment is asked for.
   block note name, and on the rerun its `changed` says whether the tex proof was amended.
   The snapshot is rewritten on a rerun until a run lands, then kept; only an open pass
   takes one. A `paper:` claim whose prepare stage returns no snapshot stops before run A
-  (an anomaly). The repair asks for the tex proof amended (the Author lands it), not a new
-  attempt file; a repair delivered before the tex proof is amended leaves the human to wait
+  (an anomaly). Its repair, the amendment and the declaration repair of a settled pass alike,
+  is kind `apply` to the Author instance that owns the namespace (#179), with the same marker
+  and the same `run A reviewed` line: only that Author edits the tex, its inbox rejects a
+  `prove` ticket, and citing an existing input argues nothing new. It asks for the tex proof
+  amended and the record's `depends_on`, and for a word instead of a citation where the
+  argument does not use an input (the dependency is then missing, and the human decides). A
+  gap found in a paper's proof is still the Researcher's (section 4.3). A repair delivered
+  before the tex proof is amended leaves the human to wait
   for the Author to land it and rerun (the pass resumes), or another repair, or a fresh pass.
   A statement with no proof environment (a definition whose check lives in its text, #164)
   has no proof to amend: citing the inputs in it rewords the statement, and declaring them in
@@ -321,7 +348,10 @@ amendment is asked for.
   A suggested nothing) that is CONFIRMED with its own `add_dependency` is
   `new-pass-after-amendment`: no status, and no item's status either when A was GAP on some
   items and CONFIRMED on others (A's repair is filed too); file the `add-dependency` item to the producer as
-  a repair (no marker: it files its own verify ticket), and say that run B, not A,
+  a repair (no marker: it files its own verify ticket; an `apply` ticket to an Author files
+  none, so file the new pass's one `verify` ticket to this Expert instance yourself, after the
+  repairs, and block it `waiting_on` **every** repair of the pass, A's `prove` for a gap as
+  well as the `apply`, #179), and say that run B, not A,
   suggested it and that a new pass is needed after the repair. The added dependencies enter
   `depends_on`, so an unestablished one is a pending input (section 2).
 - **A blind B landed after A's suggestion** (a pass opened before #182, resumed). Nothing
@@ -329,12 +359,15 @@ amendment is asked for.
   repair of this pass for A's suggestion that is still out is named, not filed again. Else
   it depends on what the table gives:
   - `invalid-amend` (B CONFIRMED or GAP): file the table's `add-dependency` item (A's
-    suggestion) to the producer as a repair without the marker; a refused `tickets_create`
+    suggestion) to the producer as a repair without the marker (to an Author, with the new
+    pass's `verify` ticket blocked on every repair of the pass, as above: the `prove` for B's
+    gap, the `apply`, and a repair of A's suggestion already out); a refused `tickets_create`
     puts the suggestion in the packet's `## Decisions needed` for the human. A new pass is
     needed after the repair.
   - `disproved` (B DISPROVED): the counterexample goes to the human at once (section 4.3).
     The table files no `add-dependency` item: name A's suggestion in `## Decisions needed`;
-    what becomes of the claim is the human's call.
+    what becomes of the claim is the human's call. File no new `verify` ticket, whatever
+    repair is still out: no repair answers a counterexample.
   - `degraded` (a PLAUSIBLE run, or CONFIRMED off a primary): no `add-dependency` item
     either: name A's suggestion in `## Decisions needed`. Do not relaunch B blind; a new
     pass follows the repair.
@@ -356,7 +389,11 @@ a reword's base chain or an amend suggestion name that is established **now** (a
 `proved` record on its current statement, a `match` card, a notation-only definition:
 the discharge's rule) counts as if you had listed it, and is reported in
 `established_inputs`. `--established` adds what the registry cannot show; never pass
-`--no-registry` in a conclude.
+`--no-registry` in a conclude. A citation you add so (its card is filed under a longer
+pinpoint, `bib:LMW16#§2.1` for "NEW pinpoint, §2.1 ...") goes into the grounds'
+`established`; the claim-keeper counts it only when a card of that key names the pinpoint
+first in its pinpoint field with verdict `match` (a card of its proof, or of a remark after
+it, is not one). For any other, file the `cite` ticket.
 
 **The definition rule** (the human's ruling of 2026-11-20 on #103, replacing T-0148): a
 definition in a CONFIRMED run's modulo list **is an input**, giving `proved-modulo`,
@@ -404,11 +441,12 @@ The settler's record is the fenced `json` block of its report (format:
    twice is a `disagreement` with an anomaly.
 3. `confirmed-settled`: stage *settle-file* files one declaration repair for the
    `declarations` (section 1b's repair: kind `prove` to the Researcher `reviews.py
-   researcher-for` names, marked `amendment for verify T-NNNN pass P`, so it files no
-   verify ticket), carrying the `routine` notes (and, outside a paper, the `remark`
+   researcher-for` names, or `apply` to the Author for a paper's tex proof, #179; marked
+   `amendment for verify T-NNNN pass P`, so it files no verify ticket), carrying the `routine` notes (and, outside a paper, the `remark`
    ones); a `cite` ticket per `cite` entry; for a `paper:` claim with a remark (case 3), a
    `write` ticket to the Author. **Nothing waits on them**: the verify ticket is not
-   blocked and nothing is parked on the human. The concluder proposes apply's
+   blocked and nothing is parked on the human. One that `tickets_create` refuses is handled
+   as section 4.3, "A refusal", says, and reported with the others. The concluder proposes apply's
    `proposed_status` (`proved-modulo` its `modulo`, or `proved`) with apply's `grounds`
    to the keeper (section 4.2), as for `confirmed-modulo`, files the `verify-input` items
    of the unestablished modulo inputs (a kept definition, in the table's
@@ -466,12 +504,18 @@ LF, Markdown, written by you:
      included): kind `prove`, to the Researcher of the claim's domain, with the
      falsifier the run gave. **Never an Author `apply` or `write` ticket**: the
      Researcher proves, the Author only lands what comes back;
+   - an `add-dependency` item (section 1b): as routed, `prove` in mode repair, or `apply` to
+     the Author when the proof is a paper's tex (#179: an input that exists, no argument);
    - a `wording` finding alone: kind `question`, to the statement's owner (the
      Author for a `paper:` claim). A pinned statement (`author/scripts/pinned.py`)
      is not edited for wording: the ticket says it waits for the human's batch;
    - a `lab:` claim: to the Researcher with `final_to: scientist`, since the
      Scientist is not a neighbour of the Expert;
-   - an input that is itself a proof to review: kind `verify`, back to the Expert;
+   - an input that is itself a proof to review: kind `verify`, back to the Expert; an input
+     that is a library card (`bib:`) has no proof to review: kind `cite` (#172). Both carry
+     the route's `title`, which names the input alone (the inbox reads the claim to verify
+     from the title), and its `ask`, which names the citing claim; put the input first in
+     `refs`;
    - a kept definition (`definition-input`, the definition rule, #103): a `decision`
      ticket to the human with the route's `title` and `ask` (tag it notation-only, or
      keep it as an input), **at most once per definition id** (`route.once`): first
@@ -491,8 +535,19 @@ LF, Markdown, written by you:
      options when its ask names them, #125: name each option's action plainly, e.g.
      "re-run", "wait until X is proved"), and files the keeper's
      `decision` ticket (or the re-run's `verify` ticket) itself (#121 item 4). Do not
-     file the keeper ticket for a ruling yourself;
+     file the keeper ticket for a ruling yourself: its grounds name the ruling (`ruling`),
+     and without a ruling on the board the claim-keeper sets nothing on such a pass, the
+     union included;
    - a missing card: kind `cite`.
+
+   **A claim's repair names the claim first in `refs`** (every `prove` ticket: a blind GAP's,
+   blind B's, a `new-pass-after-amendment`'s, an amendment's), the ticket and the pass record
+   after it, and its title opens with it ("Repair <id>: ..."). Its ask's first line is your own
+   sentence on what is to be repaired; a run's words go below it (`ask_detail`).
+   **A refusal** (`tickets_create` reads the ticket as asking for a new claim, or cannot tell its
+   subject, #189): the refusal says what it read. Put the claim first in `refs`, reword that, and
+   file once more (#201). One still refused is reported: `refusals` of the stage's result, the
+   record's process note, and the packet's Decisions needed.
 
    Each ticket says where the defect lives, what exactly is missing, the repair both
    runs propose, and whether a citation must come first.

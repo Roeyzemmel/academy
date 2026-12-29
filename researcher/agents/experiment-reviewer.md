@@ -57,7 +57,7 @@ Read, Grep or Glob into a notebook's `audits/` folder, where the runs are landed
    The commit comes from the result's provenance (`env.save_result`) and `queue_log`;
    you have no shell, so never Read or Grep `.git` (a submodule's `.git` is a file or
    a folder elsewhere, and its logs are not evidence). A commit you cannot match that
-   way is named in the report as unchecked.
+   way is named in the report as unchecked, and after the hash in the record.
 5. The checklist: `${CLAUDE_PLUGIN_ROOT}/skills/review-experiment/checklist.md`, and the
    domain's API traps it points to (`domain_get` on `computation/api/INDEX.md`, then
    the files it routes to). Check each item against this script.
@@ -109,7 +109,7 @@ Never report confidence in place of evidence. "Looks right" is not a verdict.
 - Run: <A|B>
 - Verdict: <SOUND | SOUND MODULO <assumption> | GAP | BROKEN>
 - Result: <result file or stem>
-- Commit: <the commit hash you checked, or none>
+- Commit: <the commit hash you checked, first on the line, a remark on it in brackets after it; or none>
 - Validation: <passed | failed | not run | unknown>
 - Outcome: <supports | refutes | inconclusive>   (what the result shows about the claim)
 - Model: <the exact model id you run on, e.g. claude-opus-5-6>

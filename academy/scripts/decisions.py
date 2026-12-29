@@ -850,7 +850,7 @@ def _is_proceed(choice):
 
 
 def _record_ticket(board, tid, choice, comment, date, workspace=None, action=None,
-                   force=False):
+                   force=False, lead=None):
     ticket = boardlib.get_ticket(board, tid)
     path, meta, body = ticket
     if meta.get("status") == ac.PARTIAL and meta.get("from") == ac.HUMAN:
@@ -860,8 +860,10 @@ def _record_ticket(board, tid, choice, comment, date, workspace=None, action=Non
         r = rulinglib.find_ruling(board, tid, workspace, ticket=ticket)
     if r:
         # a ruling on a pass's inputs: its follow-up is filed in this same step (#121)
-        return rulinglib.record(board, r, choice, comment, workspace=workspace, date=date,
-                                ticket=ticket, action=action, force=force)
+        # and its lead stands before the answer line: part of the answer, no later note on it
+        out = rulinglib.record(board, r, choice, comment, workspace=workspace, date=date,
+                               ticket=ticket, action=action, force=force, lead=lead)
+        return dict(out, lead=tid) if lead else out
     own = rulinglib.own_options(meta)            # the ask line, as the listing reads it
     alts = {} if own else rulinglib.alternatives(meta.get("ask"))
     c = str(choice or "").strip().lower().strip("()")
@@ -1044,8 +1046,8 @@ def record(board, item_id, choice, comment="", workspace=None, date=None, action
         return record(board, "%s/D%d" % (item_id, pending[0]), choice, comment, workspace, date,
                       lead=lead)
     if ac.RE_TICKET_ID.match(str(item_id)):
-        out = _record_ticket(board, item_id, choice, comment, date, workspace, action, force)
-        if lead:
+        out = _record_ticket(board, item_id, choice, comment, date, workspace, action, force, lead)
+        if lead and "lead" not in out:
             lead_line(board, item_id, lead, date)
             out["lead"] = item_id
         return out
@@ -1144,6 +1146,26 @@ def read_phrased(out_dir):
     return out
 
 
+def _recorded_entries(out_path):
+    """``[[entry, result]]`` of what the earlier runs of an answers file recorded, from its
+    results file ([] when there is none). One that cannot be read is an error: nothing says
+    then which answers are new."""
+    if not os.path.exists(out_path):
+        return []
+    try:
+        with open(out_path, encoding="utf-8") as fh:
+            return [[e, r] for e, r in json.load(fh).get("recorded") or []]
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise ac.AcademyError("%s cannot be read (%s), so which answers were recorded before is not "
+                              "known: see the tickets, and record what is missing on its own"
+                              % (out_path, exc))
+
+
+def _write_results(out_path, results, recorded):
+    ac.atomic_write(out_path, json.dumps({"results": results, "recorded": recorded},
+                                         ensure_ascii=False, indent=1) + "\n")
+
+
 def record_batch(board, path, workspace=None, date=None):
     """Record a file of answers in one call (#86: bulk ``record`` under one permission
     rule, run in the background while the next batch is asked). ``path`` holds a JSON list;
@@ -1151,14 +1173,30 @@ def record_batch(board, path, workspace=None, date=None):
     ``record``), ``{"id", "lead"}`` alone (a lead, nothing decided) or ``{"ticked": [...],
     "unticked": [...]}`` (a ``select``). An entry that fails is reported and the rest go
     on. The results are written to ``<path>.results.json`` (``answers-1.json`` ->
-    ``answers-1.results.json``), which the skill reads back."""
+    ``answers-1.results.json``), which the skill reads back.
+
+    A file run again is no new answer of the human's (#203): an entry a file of this name has
+    recorded already gives its earlier result, marked ``repeated`` (with an ``error``, as before, unless
+    it is a ruling's or a lead), and writes nothing (an
+    answer given again would clear what the human wrote after it), whatever else in the file
+    changed. A renewed answer is another entry (its comment, say) or a ``record`` of its own."""
     date = date or ac.today()
     with open(path, encoding="utf-8") as fh:
         entries = json.load(fh)
     if not isinstance(entries, list):
         raise ac.AcademyError("%s: a JSON list of answers" % path)
-    results = []
+    stem = path[:-5] if path.endswith(".json") else path
+    out_path = stem + ".results.json"
+    results, recorded = [], _recorded_entries(out_path)
     for e in entries:
+        done = next((r for x, r in recorded if x == e), None)
+        if done is not None:
+            r = dict(done, repeated=True)
+            if "follow_up" not in done and set(done) - {"id", "ref", "lead"}:
+                r["error"] = ("this file's answer to %s is recorded already; if the human answered "
+                              "it anew, record that answer directly" % (done.get("id") or "a batch"))
+            results.append(r)
+            continue
         try:
             if not isinstance(e, dict):
                 raise ac.AcademyError("an answer is an object, not %r" % (e,))
@@ -1177,11 +1215,10 @@ def record_batch(board, path, workspace=None, date=None):
                  "error": str(exc)}
         r.pop("path", None)
         results.append(r)
-    stem = path[:-5] if path.endswith(".json") else path
-    out_path = stem + ".results.json"
-    with open(out_path, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump({"results": results}, fh, ensure_ascii=False, indent=1)
-        fh.write("\n")
+        if "error" not in r:
+            recorded.append([e, r])
+            _write_results(out_path, results, recorded)     # an interrupted run keeps it
+    _write_results(out_path, results, recorded)
     return {"results": results, "path": out_path}
 
 

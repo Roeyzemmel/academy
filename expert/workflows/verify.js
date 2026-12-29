@@ -122,6 +122,9 @@ const launchOnce = (prompt, opts) => {
 if (!A.claim || !/^[a-z][a-z0-9]*:\S+$/.test(A.claim)) {
   throw new Error('args.claim must be a namespaced registry id (paper:lem:x, flat:GEO-3), got ' + JSON.stringify(A.claim))
 }
+if (/^bib:/.test(A.claim)) {   // #172: a card has no proof to review
+  throw new Error(`args.claim ${A.claim} is a library card, not a registry claim: run expert:cite on it`)
+}
 const MODE = A.mode === 'reword' ? 'reword' : 'blind'
 const QUESTION = A.question || 'may it be raised to proved?'
 const CHAIR = 'expert:review-chair'
@@ -144,6 +147,7 @@ const PREP = {
     ok: { type: 'boolean', description: 'false when the pass must not start (an open pass, a refused reword base)' },
     stop_reason: { type: 'string' },
     pass: { type: 'string' },
+    claim: { type: 'string', description: 'the registry id `reviews.py resolve <claim>` printed (the claim itself, or the record it is another name of, #166); empty when it refused' },
     pass_dir: { type: 'string', description: 'absolute path of the pass folder' },
     statement_hash: { type: 'string' },
     location: { type: 'string', description: 'where the statement and proof live: for a statement of a tex file, the line of `statement.py <label> --where` (file, the statement\'s lines, the proof\'s lines); else the object and its proofs/ attempt' },
@@ -175,7 +179,7 @@ const PREP = {
     snapshot: { type: 'string', description: 'blind mode: the whole output of `reviews.py snapshot <claim> <pass>`, verbatim (a JSON object: tex, written, kept, has_proof, reviewed, reviewed_hash, current, current_hash, changed, reason; #176)' },
     steps: { type: 'string', description: 'the whole output of `reviews.py steps-json <claim> <pass>`, verbatim (a JSON object: written, kept, level1, skeleton, reason)' },
   },
-  required: ['ok', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
+  required: ['ok', 'claim', 'pass', 'pass_dir', 'statement_hash', 'location', 'bundle', 'ticket', 'landed'],     // stop_reason: asked, defaulted (#124)
 }
 const AMEND_OUT = {
   type: 'object',
@@ -237,7 +241,7 @@ const SETTLE_FILED = {
     cite: { type: 'array', items: { type: 'string' }, description: 'the cite tickets filed' },
     author: { type: 'string', description: 'the Author ticket filed for a remark, or empty' },
     blocked: { type: 'boolean', description: 'the verify ticket was blocked (it never should be)' },
-    refusals: { type: 'array', items: { type: 'string' }, description: 'refused tickets_create calls, verbatim' },
+    refusals: { type: 'array', items: { type: 'string' }, description: 'follow-ups that stayed refused after one rewording: what each was to ask, and the refusal verbatim' },
   },
   required: [],
 }
@@ -265,10 +269,11 @@ const DONE = {
     record: { type: 'string', description: 'path of decision.md' },
     packet: { type: 'string', description: 'the packet id, or none' },
     tickets: { type: 'array', items: { type: 'string' }, description: 'tickets filed or updated' },
+    refusals: { type: 'array', items: { type: 'string' }, description: 'follow-up tickets that stayed refused after one rewording: what each was to ask, and the refusal verbatim' },
     run_files: { type: 'array', items: { type: 'string' }, description: 'the run files in the pass folder after concluding (ls)' },
     report: { type: 'string', description: 'the report of conclude.md section 6' },
   },
-  required: ['outcome', 'proposed_status', 'record', 'packet', 'tickets', 'run_files', 'report'],
+  required: ['outcome', 'proposed_status', 'record', 'packet', 'tickets', 'run_files', 'report'],   // refusals: asked; absent means none (#198)
 }
 
 const STAGE = (name, body) =>
@@ -348,8 +353,18 @@ async function launchModel(name, s) {   // s: {agentType (a clerk with a shell),
   LAUNCH_MODELS[name] = m
   return m
 }
-async function lostCause(opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
-  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${AR}/academy/scripts/lost_run.py --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType}\` once` +
+// lost_run.py is called in the main checkout, also by a pinned run (#187): it reads the session's records,
+// not the pinned code, and a workspace's permission rule names that one path
+const LOST_RUN_PY = `${AR.replace(/[\\/]\.worktrees[\\/]run-[0-9a-f]{12}$/, '')}/academy/scripts/lost_run.py`
+let lostAsked = 0
+function lostToken(prompt, label) {   // names this question on its command line: this run's args and prompt, hashed (a workflow has no random number)
+  const t = JSON.stringify([A, prompt, label, ++lostAsked])
+  let a = 0x811c9dc5, b = 0x1000193
+  for (let i = 0; i < t.length; i++) { a = Math.imul(a ^ t.charCodeAt(i), 0x01000193) >>> 0; b = Math.imul(b ^ a ^ i, 0x5bd1e995) >>> 0 }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
+}
+async function lostCause(prompt, opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
+  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${LOST_RUN_PY} --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType} --token ${lostToken(prompt, opts.label)}\` once` +
     ' (python3 where there is no py' + (ROOT ? '' : '; <academy repo> is academy.root of the MCP tool workspace_get') +
     '). Fix nothing, whatever it prints: return its whole output verbatim.', { label: 'cause of ' + opts.label, phase: s.phase, agentType: s.agentType, schema: MODEL_OUT, effort: 'low' })
   const w = String(r ? r.output : '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
@@ -362,7 +377,7 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
   const model = await launchModel(opts.agentType, s)
   const r = await launch(prompt, model ? Object.assign({}, opts, { exactModel: model }) : opts)
   if (r !== null || (model && model !== RETRY_FROM)) return r
-  const c = await lostCause(opts, s)   // model null: the agent file's, which only the record names
+  const c = await lostCause(prompt, opts, s)   // model null: the agent file's, which only the record names
   if (c.verdict !== 'usage-limit' || c.model !== RETRY_FROM) {
     s.notes.push(`${opts.label}: the ${c.model || model || 'max-tier'} run returned nothing (${c.verdict}: ${c.cause || 'no cause given'}); not relaunched`)
     return null
@@ -376,12 +391,14 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
 const fallbackLine = () => MODEL_FALLBACKS.length ? `; model fallback: ${MODEL_FALLBACKS.join(', ')}` : ''
 
 // ---- 1. Prepare -------------------------------------------------------------
+let GIVEN = ''            // the name the claim was passed by, when it is not its registry id (#166)
 phase('Prepare')
 const prep = await launch(STAGE('prepare', [
   `claim: ${A.claim}`, `ticket: ${A.ticket || 'none'}`, `mode: ${MODE}`,
   MODE === 'reword' ? `base_pass: ${A.base_pass || '(find it: reviews.py list; the last confirmed pass, blind or reword, #127)'}` : '',
   A.base_subject ? `base_subject: ${A.base_subject}` : '',
   A.findings ? `findings for the bundle: ${A.findings}` : '',
+  `First run \`reviews.py resolve ${A.claim}\` once (#166) and return the id it prints as claim. When it prints another id, ${A.claim} is an old label of that record: use the printed id in place of ${A.claim} in every command and search below. When it refuses, open no pass: ok false, its words as stop_reason.`,
   `Once the pass is open (a resumed pass too), run \`reviews.py steps-json ${A.claim} <pass>\` once (#127: it writes the attempt's steps.json into the pass folder when the proof is in the step form, keeps one already there, and writes nothing otherwise) and return its whole output verbatim as steps; fix nothing, whatever it prints.`,
   MODE === 'reword' ? '' : `Then run \`reviews.py snapshot ${A.claim} <pass>\` once (#176: for a paper statement, whose proof is the tex and no attempt file, it records the statement and proof run A reviews as the pass's attempt.json, keeps one already there and says whether the proof changed since; it writes nothing otherwise) and return its whole output verbatim as snapshot; fix nothing, whatever it prints.`,
   '',
@@ -400,6 +417,19 @@ const prep = await launch(STAGE('prepare', [
 if (!prep || !prep.ok) {
   log('pass not started: ' + (prep ? prep.stop_reason || 'no reason given' : 'the prepare stage returned nothing'))
   return { claim: A.claim, outcome: 'not-started', reason: prep ? prep.stop_reason || 'no reason given' : 'prepare lost' }
+}
+{ // #166: from here on the claim is the registry id the pass is filed under
+  const id = String(prep.claim || '').trim() || A.claim
+  const folder = String(prep.pass_dir || '').replace(/\\/g, '/').replace(/\/+$/, '').split('/')
+  const ns = x => String(x).split(':')[0]
+  if (ns(id) !== ns(A.claim) || !/^[a-z][a-z0-9]*:\S+$/.test(id) || slugId(folder[folder.length - 2]) !== slugId(id.slice(ns(id).length + 1))) {
+    const why = `the pass folder ${prep.pass_dir} is not the folder of ${id}${id === A.claim ? '' : ` (${A.claim} as given)`}: the runs would land beside the pass (#166). ` +
+      `Run reviews.py resolve ${A.claim} and rerun with the id it prints`
+    log('pass not started: ' + why)
+    return { claim: A.claim, outcome: 'not-started', pass: prep.pass, reason: why }
+  }
+  if (id !== A.claim) GIVEN = A.claim
+  A.claim = id
 }
 if (!RE_PASS.test(prep.pass) || !RE_HASH.test(prep.statement_hash)) {
   throw new Error(`prepare returned a malformed pass ${JSON.stringify(prep.pass)} or hash ${JSON.stringify(prep.statement_hash)}`)
@@ -425,6 +455,7 @@ if (stale.length) {
 // #127 phase 3c: the pass's steps.json (written by the prepare stage's `reviews.py steps-json`,
 // read beside the runs by decision_table.py) and the step skeleton the blind briefs carry
 const notes = []
+if (GIVEN) notes.push(`${GIVEN} is another name of ${A.claim}: the pass is under the registry id (#166)`)
 const STEPS = (() => {
   const t = String(prep.steps || '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
   if (!t) { notes.push('the prepare stage returned no steps-json output: no step skeleton in the briefs'); return null }
@@ -498,7 +529,7 @@ let suggestedByA = []
 const pairIs = () => !amending ? 'the blind pair'
   : landed.has('B') ? 'run A suggested a dependency; run B landed earlier, and its own mode: line says whether it is an amend run'
     : 'an amend run, mode amend'
-const table = (run) => launch(STAGE('table', [
+const tableStage = (run, label) => launch(STAGE('table', [
   `pass_dir: ${prep.pass_dir}`, `run: ${run}`, `claim: ${A.claim}`,
   `Check that ${run}.md landed in the pass folder; run ` +
   (run === 'B'
@@ -506,7 +537,25 @@ const table = (run) => launch(STAGE('table', [
     : `\`decision_table.py "<pass_dir>/${run}.md" --json\` (no B argument)`) +
   ` and report its outcome, launch_b, add_dependency (the table's own field, never the run file's; empty when it has none), for a GAP verdict the blocking step the run names (blocking_step), and the statement_hash and mode of the run file's own frontmatter (run_hash, run_mode); re-hash the statement as it stands now ` +
   `exactly as the prepare stage hashed it, through the registry engine (\`reviews.py hash --claim ${A.claim}\`; never \`hash\` on a copied extract). Write nothing.`,
-].join('\n')), { label: `table ${run}`, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
+].join('\n')), { label, phase: 'Review', agentType: CHAIR, schema: TABLE, effort: 'low' })
+// #166: a re-hash that gives no hash says nothing of the statement: asked once more, then the
+// run is marked (no_hash), and nothing that needs an unmoved statement goes on
+async function table(run) {
+  const t = await tableStage(run, `table ${run}`)
+  if (t && t.landed && !RE_HASH.test(String(t.hash_now || '').trim())) {
+    const again = await tableStage(run, `table ${run} (hash again)`)     // its hash only
+    if (again) t.hash_now = again.hash_now
+    if (!RE_HASH.test(String(t.hash_now || '').trim())) {
+      t.no_hash = true
+      notes.push(`run ${run}: hashing the statement as it stands gave no hash twice (${JSON.stringify(String(t.hash_now || '').slice(0, 80))}): whether it changed since the pass opened is not known`)
+    }
+  }
+  if (t && !t.no_hash) t.hash_now = String(t.hash_now || '').trim()
+  return t
+}
+const unhashed = (what) => ({ claim: A.claim, outcome: 'table-anomaly', pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
+  reason: `\`reviews.py hash --claim ${A.claim}\` gave no hash, so it is not known whether the statement is still the one reviewed: ${what}; the pass ${prep.pass} stays open: run the command, then rerun the ticket (the landed runs are kept). If the statement did change, close the pass first: reviews.py abandon ${A.claim} ${prep.pass} --reason "statement changed"`,
+  launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS })
 
 async function review(run) {
   if (landed.has(run)) {          // a resumed pass (#89): conclude what landed, never relaunch it
@@ -659,12 +708,27 @@ function depKey(x) {
   return i < 0 ? t : t.slice(0, i) + '#' + t.slice(i + 1).trim().replace(PIN_GLUE, '$1')
     .replace(PIN_ITEMS, (_m, items) => items.replace(/\s+/g, '').replace(/[-–—]+/g, '-'))
 }
+// depends_on holds records only (#180): an item suggested as s1:GEO-140#C1 is declared by its record.
+// A card's pinpoint (bib:) is no item: it is declared as suggested
+const itemRecord = d => /^bib:/.test(d) ? '' : depKey(d).split('#')[0]
 const REPAIR_DONE = /^(delivered|closed)$/
+// #179: the proof of a paper statement is its tex, which a Researcher cannot edit and whose Author
+// takes no prove ticket: its repair, citing inputs that exist and arguing nothing new, is an apply
+// ticket to that Author. The amendment is recognised as before (amendmentIn)
+const repairTo = researcher => TEX
+  ? `kind apply, to the Author instance that owns the namespace of ${A.claim} (workspace_get; the proof is that paper's tex, #179)`
+  : `kind prove, to ${researcher}`
+const repairMode = () => TEX ? 'an edit already decided, no new argument' : 'mode repair, researcher prove.js'
+const repairDeps = () => TEX ? 'to the depends_on of the claim\'s registry record' : 'to the claim\'s depends_on'
+const repairProof = reviewed => TEX
+  ? `the proof is the paper's (${SNAP.current || reviewed}): amend that tex proof; if the argument does not use one of them, say so instead of citing it. `
+  : 'write the amended proof as a new attempt. '
+const repairResult = () => TEX ? 'the amended tex proof' : 'the amended proof attempt'
 const NO_ATTEMPT = /^\(?\s*(none|no attempt( reported)?|unknown|n\/a)\s*\)?$/i
 function amendmentIn(deps) {
   const am = prep.amendment || {}
   const have = new Set((prep.inputs || []).map(depKey))
-  const missing = deps.filter(d => !have.has(depKey(d)))
+  const missing = deps.filter(d => !have.has(depKey(d)) && !have.has(itemRecord(d)))
   const status = am.request_status || ''
   const open = !!am.request && !DONE_TICKET.test(status)
   const why = []
@@ -719,13 +783,13 @@ async function requestAmendment(deps, st) {
                 : (st.texUnchanged ? `wait for the Author to land the amended proof, then rerun ${T} (the pass resumes); ` : '') +
                   `another repair${TEX ? ' (the amendment counts once the tex proof cites them)' : ''}, or a fresh pass`) + ')".'
             : 'There is no verify ticket to block.')]
-      : [`File one repair with tickets_create: kind prove, to the Researcher instance that owns the namespace of ${A.claim} ` +
-         `(for a claim of another namespace, paper: or lab:, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist), ` +
+      : [`File one repair with tickets_create: ` + repairTo(`the Researcher instance that owns the namespace of ${A.claim} ` +
+           `(for a claim of another namespace, the Researcher of the claim's domain, as a prove follow-up is routed, conclude.md section 4.3; a lab: claim with final_to scientist)`) + ', ' +
          `refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; title "Repair: add dependencies to ${A.claim}"; ` +
-         `ask (mode repair, researcher prove.js): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited in the proof at its pinpoint): ${list}; change nothing else, not the statement; ` +
-         (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+         `ask (${repairMode()}): add exactly these dependencies to the proof of ${A.claim} (cite and use them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited in the proof at its pinpoint; an item ns:id#C1 as its record ns:id, cited in the proof as that item): ${list}; change nothing else, not the statement; ` +
+         repairProof(reviewed) +
          (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}" and its detail says "run A reviewed ${reviewed}": this repair files no verify ticket (run B of ${T}'s pass, on the amended proof, is the second verdict) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
-         `deliverable: the amended proof attempt and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
+         `deliverable: ${repairResult()} and the record's depends_on. The ask names the dependencies only: never run A's verdict, report or findings.`,
          T ? `Then block ${T}: tickets_update status blocked, waiting_on [<the repair's id>], note "amendment requested: <id> (add ${list}); run A reviewed ${reviewed}; the pass ${prep.pass} stays open and resumes when it is back". ` +
              `If tickets_create refuses, block ${T} waiting_on [human] with the refusal as the reason, and return the refusal.`
            : 'There is no verify ticket: block nothing.']
@@ -766,6 +830,8 @@ if (MODE === 'reword') {
     // nothing to add
   } else if (!a.launch_b && !amending) {
     notes.push(`run B skipped by design: the table on A says ${a.outcome} (launch_b false)`)
+  } else if (a.no_hash) {
+    return unhashed('B not launched')
   } else if (a.hash_now !== prep.statement_hash) {
     notes.push(`statement moved under the review (hash ${prep.statement_hash} -> ${a.hash_now}): B not launched, nothing to conclude on the old wording`)
   } else {
@@ -924,9 +990,11 @@ async function settleDependencies(b) {
 }
 
 // confirmed-settled: one declaration repair (the dependency amendment's marker and machinery:
-// researcher-for, for_verify, so prove.js files no verify ticket), carrying the routine and
+// researcher-for, for_verify, so prove.js files no verify ticket; to the Author for a paper
+// statement, as the amendment, #179), carrying the routine and
 // remark notes; a cite ticket per missing source; an Author ticket for a remark in paper text.
 // Nothing blocks the verify ticket and nothing is parked on the human.
+const refusalNote = x => `ANOMALY: a follow-up ticket was refused and is not filed (${String(x).replace(/\s+/g, ' ').slice(0, 300)})`
 async function fileSettled(st) {
   const T = ticket === 'none' ? '' : ticket
   const decl = st.declarations.map(d => String(d.dependency || '')).filter(Boolean)
@@ -937,20 +1005,20 @@ async function fileSettled(st) {
   const noteText = n => n.kind === 'routine'
     ? `the step resting on ${n.dependency} is routine: name every source (${strs(n.sources).join(', ')}) in the proof, ${n.dependency} the one kept`
     : `a remark naming the other sources (${strs(n.sources).filter(x => x !== n.dependency).join(', ')}) for ${n.dependency}: ${n.text || ''}`
-  const to = researcherTo()
+  const to = TEX ? { instance: `the Author owning ${A.claim}`, why: '' } : researcherTo()
   const asks = []
   if (decl.length || repairNotes.length) {
     if (!to.instance) notes.push(`no declaration repair filed${decl.length ? ' for ' + decl.join(', ') : ''}: no Researcher to ask (${to.why}); the record and the packet name it as an open item`)
     else {
       const reviewed = TEX ? TEX_REC : String((prep.amendment || {}).attempt || '').trim()
-      asks.push(`One declaration repair with tickets_create: kind prove, to ${to.instance} (${to.why}; reviews.py researcher-for), refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
-        `title "Repair: declare dependencies of ${A.claim}"; ask (mode repair, researcher prove.js): ` +
-        (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and to the claim's depends_on (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
+      asks.push(`One declaration repair with tickets_create: ${repairTo(`${to.instance} (${to.why}; reviews.py researcher-for)`)}, refs [${A.claim}${T ? ', ' + T : ''}]${T ? ', parent ' + T : ''}; ` +
+        `title "Repair: declare dependencies of ${A.claim}"; ask (${repairMode()}): ` +
+        (decl.length ? `add exactly these dependencies to the proof of ${A.claim} (cite them where the argument relies on them) and ${repairDeps()} (a bib: key to its cites, cited at its pinpoint): ${decl.join(', ')}; ` : '') +
         (repairNotes.length ? `and in the proof: ${repairNotes.map(noteText).join('; ')}; ` : '') +
         'change nothing else, not the statement; ' +
-        (TEX ? `the proof is the paper's (${SNAP.current || reviewed}): the amendment is that tex proof amended (the Author lands it), not a new attempt file elsewhere. ` : 'write the amended proof as a new attempt. ') +
+        repairProof(reviewed) +
         (T ? `The ask's first line ends with the marker "amendment for verify ${T} pass ${prep.pass}"${reviewed ? ` and its detail says "run A reviewed ${reviewed}"` : ''}: this repair files no verify ticket (both runs of ${T}'s pass reviewed the proof with these inputs in view) and delivers with ${TEX ? 'the amended tex proof landed' : 'the new attempt\'s path'}. ` : '') +
-        'deliverable: the amended proof attempt and the record\'s depends_on. The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
+        `deliverable: ${repairResult()} and the record's depends_on. ` + 'The ask names the dependencies and notes only: never a run\'s verdict, report or findings. Return its id as repair.')
     }
   }
   for (const c of st.cite) {
@@ -966,19 +1034,20 @@ async function fileSettled(st) {
     `claim: ${A.claim}`, `ticket: ${ticket}`, `pass: ${prep.pass}`,
     'conclude.md section 2, "Differing inputs": the settled record\'s follow-ups. File exactly these, each once:',
     ...asks.map((a, i) => `${i + 1}. ${a}`),
-    `None blocks anything: never block ${T || 'any ticket'} or wait on them; the conclude stage proposes the status at once. A refused tickets_create: return the refusal verbatim in refusals. ` +
+    `None blocks anything: never block ${T || 'any ticket'} or wait on them; the conclude stage proposes the status at once. A ticket that tickets_create refuses: conclude.md section 4.3, "A refusal" (the claim first in refs, reworded, filed again once); one still refused goes into refusals (what it was to ask, and the refusal verbatim), never unsaid. ` +
       'Write nothing in the pass folder and no claims_propose_status.',
   ].join('\n')), { label: 'settle-file', phase: 'Review', agentType: CHAIR, schema: SETTLE_FILED, effort: 'low' })
   const id = x => /^T-\d{4,}$/.test(String(x || '').trim()) ? String(x).trim() : ''
-  const res = { repair: r ? id(r.repair) : '', cite: r ? strs(r.cite).map(id).filter(Boolean) : [], author: r ? id(r.author) : '', refusals: r ? strs(r.refusals) : [] }
+  const res = { repair: r ? id(r.repair) : '', cite: r ? strs(r.cite).map(id).filter(Boolean) : [], author: r ? id(r.author) : '', refusals: r ? strs(r.refusals).map(x => x.trim()).filter(Boolean) : [] }
   if (!r) notes.push('the settle-file stage returned nothing: no follow-up is known to be filed')
   if (r && r.blocked) notes.push(`ANOMALY: ${ticket} was blocked on a settled pass's follow-ups (nothing waits on them)`)
-  for (const x of res.refusals) notes.push(`a settled pass's follow-up was refused (${x})`)
+  for (const x of res.refusals) notes.push(refusalNote(x))
   if (res.repair) notes.push(`declaration repair ${res.repair} to ${to.instance}${decl.length ? ': declare ' + decl.join(', ') : ''} (settled, #121); it blocks nothing`)
   if (res.cite.length) notes.push(`cite tickets ${res.cite.join(', ')} for the missing sources (settled, #121)`)
   if (res.author) notes.push(`Author ticket ${res.author} for the remark (case 3)`)
   return res
 }
+if (settleRun && settleRun.no_hash) return unhashed('the differing inputs are not settled')
 const settled = settleRun ? await settleDependencies(settleRun) : null
 const settleFiled = settled && settled.outcome === 'confirmed-settled' ? await fileSettled(settled) : null
 log(runs.map(r => `${r.run}: ${r.lost ? 'lost' : r.verdict + ' -> ' + r.outcome}`).join('; '))
@@ -1013,7 +1082,12 @@ const done = await launch(STAGE('conclude', [
               : blindOutcome === 'degraded' ? 'Do not relaunch B blind, whatever the table says of re-running a run: a blind B is no second verdict here. ' : '') +
             (blindRepair ? `A's suggestion is already out as the repair ${blindRepair}: do not file it again, name it. `
               : blindOutcome !== 'invalid-amend' ? `The table files no add-dependency item with ${blindOutcome}: name A's suggestion in the packet's Decisions needed for the human, and file no repair for it yourself. `
-              : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: it files its own verify ticket); when tickets_create refuses it, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+              : 'File the table\'s add-dependency item as it is routed (a repair without the amendment marker: ' +
+                (TEX ? 'an apply ticket to the Author, who files no verify ticket' : 'it files its own verify ticket') + '); when tickets_create still refuses it after the rewording of conclude.md section 4.3, name the suggestion and the refusal in the packet\'s Decisions needed for the human. ') +
+            (blindOutcome === 'disproved' ? 'File no new verify ticket either: no repair answers a counterexample. ' : '') +
+            (TEX && blindOutcome !== 'disproved' && (blindRepair || blindOutcome === 'invalid-amend')
+              ? 'File the new pass\'s one verify ticket to this Expert instance too, after the repairs, and block it at once, waiting_on [<the id of every repair of this pass>]: ' +
+                `the prove ticket for a gap of B as well as the apply ticket${blindRepair ? `, ${blindRepair} included` : ''}, so that it never reviews a proof only half repaired. ` : '') +
             'Say in the record, the packet and the ticket result that B was blind and that ' +
             (blindOutcome === 'disproved' ? 'what becomes of the claim is the human\'s call. Then: ' : 'a new pass is needed after the repair. Then: ')
           : amending && runs.some(r => r.run === 'B' && !r.lost)
@@ -1026,12 +1100,16 @@ const done = await launch(STAGE('conclude', [
             (settleFiled && (settleFiled.repair || settleFiled.cite.length || settleFiled.author)
               ? `The workflow filed ${[settleFiled.repair && 'the declaration repair ' + settleFiled.repair, settleFiled.cite.length && 'the cite tickets ' + settleFiled.cite.join(', '), settleFiled.author && 'the Author ticket ' + settleFiled.author].filter(Boolean).join(', ')}: do not file them again; name them in the record, the packet and the ticket result. `
               : '') +
+            (settleFiled && settleFiled.refusals.length
+              ? `Refused twice and not filed: ${JSON.stringify(settleFiled.refusals)}: name each in the packet's Decisions needed and do not file it again (the workflow reports it: leave it out of your refusals). `
+              : '') +
             'Return outcome confirmed-settled; settle_deps.py\'s proposed_status and grounds stand where sections 2-6 say the script\'s (the table alone stops at settle-dependencies). Then: '
           : settled
             ? `The table on B says settle-dependencies, and the differing inputs were not settled (${settled.summary}${settled.stops.length ? '; the settler\'s stops: ' + JSON.stringify(settled.stops) : ''}${settled.problems.length ? '; the record\'s problems: ' + settled.problems.join('; ') : ''}). ` +
               'Conclude it as a disagreement (no status, never claims_propose_status): the decision ticket to the human (section 4.3) with the union and intersection of the two lists as options, and the settler\'s classification attached for the human (S.md and S.json in the pass folder when written, the stops and their evidence above). Return outcome disagreement. Then: '
             : '') +
         'conclude.md sections 2-6: the input-by-input status, the final decision_table.py over the landed runs with --established (it also reads the registry for inputs established now, #133: a carried input already proved is dropped, so a reword never proposes proved-modulo on a proved input), the record decision.md, evidence rows, the proposal (only the script\'s proposed_status), follow-up tickets exactly as the script routes them, the packet, the ticket result and delivery, the blast radius, the report.',
+  'A follow-up ticket that tickets_create refuses: section 4.3, "A refusal" (the claim first in refs, reworded, filed again once); one still refused goes into refusals, never unsaid.',
   'Then list the run files in the pass folder (run_files).',
 ].filter(s => s !== '').join('\n')), { label: 'conclude', phase: 'Conclude', agentType: CHAIR, schema: DONE })
 
@@ -1055,7 +1133,11 @@ if (settled && settled.outcome !== 'confirmed-settled' && done.proposed_status &
   notes.push(`ANOMALY: the concluder proposed ${done.proposed_status} on unsettled differing inputs (a disagreement: no status may change)`)
 }
 if (counterexample && done.outcome !== 'falsifier-counterexample') notes.push(`the concluder returned outcome ${done.outcome}: the pass is falsifier-counterexample`)
-const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, notes,
+const early = settleFiled ? settleFiled.refusals : []       // noted when the stage returned
+const late = (Array.isArray(done.refusals) ? done.refusals : []).map(x => String(x || '').trim()).filter(x => x && !early.includes(x))
+for (const x of late) notes.push(refusalNote(x))
+const refusals = early.concat(late)
+const res = { claim: A.claim, pass: prep.pass, pass_dir: prep.pass_dir, runs, notes, refusals,
          outcome: counterexample ? 'falsifier-counterexample' : done.outcome, proposed_status: done.proposed_status, record: done.record,
          packet: done.packet, tickets: done.tickets, report: done.report, anomalies: extra, falsifier_request: falsifierRequest,
          settle: settled ? { outcome: settled.outcome, proposed_status: settled.proposed_status || null, modulo: settled.modulo, stops: settled.stops,

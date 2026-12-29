@@ -95,11 +95,19 @@ counts **against** the record's verdict only when all of this holds:
   whole ``modulo`` of a run that gives no word on the item are each in the grounds'
   ``modulo`` or established now.
 
+Two CONFIRMED records are not the end of it (#194): for ``proved`` and ``proved-modulo`` the
+callers also ask the decision table about the same runs (:mod:`core.tabled`), so an open
+input a run names is never left out of the grounds' ``modulo``, and a run on a model that is
+not a primary confirms nothing.
+
 An ``items:`` line that mentions the item in any form but one ``KEY VERDICT [modulo a,
-b]`` entry is refused, whatever the record's verdict.
+b]`` entry is refused, whatever the record's verdict (``academy_common._verdicts``, the
+reader the decision table and the landing hook use too, #195).
 """
 
 import re
+
+from .common import ac
 
 CLAIM_STATUSES = ("open", "conjectured", "sketch", "supported", "proved-modulo",
                   "proved", "refuted", "refuted-as-stated", "superseded", "dropped")
@@ -489,106 +497,10 @@ def record_fields(text):
     return {}
 
 
-#: the brackets inside which a ``;`` or ``,`` separates nothing (``x (a; b), y``)
-_OPEN, _CLOSE = "([{", ")]}"
-_NO_ITEMS = ("", "none", "-", "n/a", "[]", "null")
-_RE_ITEM_MODULO = re.compile(r"(?i)^modulo\b\s*")
-
-
-def _split_top(s, seps):
-    """``s`` split at the characters ``seps`` outside brackets, blanks dropped."""
-    out, depth, cur = [], 0, []
-    for ch in str(s):
-        if ch in seps and depth == 0:
-            out.append("".join(cur))
-            cur = []
-            continue
-        depth += (ch in _OPEN) - (ch in _CLOSE and depth > 0)
-        cur.append(ch)
-    out.append("".join(cur))
-    return [x.strip() for x in out if x.strip()]
-
-
-#: a line that starts another field of a review record (their names are lower case)
-_RE_FIELD = re.compile(r"^[a-z][a-z0-9_]*\s*:")
-
-
-def items_line(text):
-    """The ``items:`` value of a review record's leading frontmatter; '' when there is
-    none. Everything up to the next field belongs to it, however it is laid out (wrapped,
-    a YAML list or map), and a second ``items:`` line is joined on: :func:`item_word`
-    refuses what is not an entry, so nothing said of an item is passed over here."""
-    lines = str(text or "").replace("\r\n", "\n").split("\n")
-    if not lines or lines[0].strip() != "---":
-        return ""
-    vals, inside = [], False
-    for ln in lines[1:]:
-        if ln.strip() == "---":
-            break
-        if re.match(r"^items\s*:", ln):
-            vals.append([ln.split(":", 1)[1].strip()])
-            inside = True
-        elif _RE_FIELD.match(ln):
-            inside = False
-        elif inside:
-            vals[-1].append(ln.strip())
-    out = []
-    for v in vals:
-        s = " ".join(v).strip()
-        out.append(s[1:-1] if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"" else s)
-    return "; ".join(x for x in out if x)
-
-
+#: a run's ``items:`` line is read by the academy's one strict reader (#195), the one the
+#: decision table and the landing hook use
+item_word, items_line = ac.item_word, ac.items_line
 _RE_WORD = re.compile(r"\b(?:%s)\b" % "|".join(PROOF_VERDICTS))
-#: ``C1-C3``, ``C1 to C3``: a range of numbered items
-_RE_RANGE = re.compile(r"(?i)(?<![\w#])([a-z]+)(\d+)\W*?(?:[-\u2013\u2014]|\.\.+|\bto\b)"
-                       r"\W*?([a-z]*)(\d+)(?!\w)")
-
-
-def _mentions(s, key):
-    """Whether ``s`` speaks of item ``key``: the key as a word (in any case or decoration,
-    not as the pointer of an input, ``x#C1``), or a range of items that contains it."""
-    if re.search(r"(?i)(?<![\w#-])%s(?!\w|-(?!(?:%s)\b)\w)"
-                 % (re.escape(key), "|".join(PROOF_VERDICTS)), s):
-        return True
-    m = re.match(r"^([A-Za-z]+)(\d+)$", key)
-    return bool(m) and any(
-        r.group(1).lower() == m.group(1).lower() == (r.group(3) or r.group(1)).lower()
-        and int(r.group(2)) <= int(m.group(2)) <= int(r.group(4))
-        for r in _RE_RANGE.finditer(s))
-
-
-def item_word(line, key):
-    """``(verdict, modulo, problem)``: a run's word on item ``key`` in its ``items:`` line
-    (entries ``KEY VERDICT [modulo a, b]`` separated by ``;``, the grammar of the Expert's
-    ``decision_table.parse_items``; ``KEY:`` and an ``it:`` prefix are read past).
-    ``(None, [], None)`` when the line does not speak of it; ``problem`` when it does in
-    any other form: an entry that cannot be read, two entries, a list, a range, a
-    decorated or differently written key, an entry run into another one's modulo."""
-    if str(line or "").strip().lower() in _NO_ITEMS:
-        return None, [], None
-    hits = []
-    for part in _split_top(line, ";"):
-        toks = part.split(None, 2)
-        k = toks[0].rstrip(":")
-        word = norm_verdict(toks[1]) if len(toks) > 1 else ""
-        rest = toks[2].strip() if len(toks) > 2 else ""
-        good = word in PROOF_VERDICTS and (not rest or bool(_RE_ITEM_MODULO.match(rest)))
-        own = (k[3:] if k.startswith("it:") else k) == key
-        # a second entry inside this one's modulo ("C1 GAP modulo x, C2 GAP")
-        run_in = good and _RE_WORD.search(rest) and (own or _mentions(rest, key))
-        if run_in or (not good if own else _mentions(toks[0] if good else part, key)):
-            return None, [], ("its items entry %r is not `KEY VERDICT [modulo ids]`, and it "
-                              "speaks of item %s" % (part, key))
-        if own:
-            hits.append((word, rest))
-    if not hits:
-        return None, [], None
-    if len(hits) > 1:
-        return None, [], "its items line gives item %s twice" % key
-    word, rest = hits[0]
-    mod = _split_top(_RE_ITEM_MODULO.sub("", rest, count=1), ",")
-    return word, [m for m in mod if m.lower() not in _NO_ITEMS], None
 
 
 def _override_problem(said, read):
@@ -857,4 +769,6 @@ def summary(grounds, human="the human"):
     if not rows:
         return str(grounds.get("note") or "").strip()
     runs = ", ".join("%s %s" % (norm_verdict(r.get("verdict")), r.get("run_id")) for r in rows)
-    return "%s review (%s)" % (b, runs)
+    ruling = str(grounds.get("ruling") or "").strip()       # read back by core.stale.ruled
+    return "%s review (%s)%s" % (
+        b, runs, " on ruling " + ruling if re.match(r"^T-\d{4,}$", ruling) else "")

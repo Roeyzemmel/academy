@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import sys
 import unittest
 
 from _fixtures import Workspace, write
@@ -258,6 +259,136 @@ class LandReviewTests(Workspace):
         self.assertEqual(action, "nohome")
         self.assertIn("is not there", why)
 
+    # ---- #193: a home that cannot be written, a Ticket line not as asked, the brief's ticket ----
+
+    def unwritable(self, home):
+        write(os.path.join(home, "audits"), "a file where the folder should be\n")
+
+    def test_a_home_that_cannot_be_written_loses_no_review(self):
+        self.put_ticket("T-0003", "researcher@t")
+        self.unwritable(self.R)
+        for text, extra, want in ((report(), {}, "landed"), (report(verdict="?"), {"stop_hook_active": True}, "unparsed")):
+            action, path = land_review.land(self.event(text, cwd=self.O, **extra))
+            self.assertEqual(action, want)
+            meta = self.landed_under(path, self.O)
+            self.assertIn("could not be written", meta["home_note"])
+            self.assertIn("researcher@t", meta["home_note"])
+        out = self.run_hook("land_review.py", self.event(report(), cwd=self.O))[1]["systemMessage"]
+        self.assertIn("could not be written", out)
+        # nowhere else to go: the kept folder, and the message names it
+        out = self.run_hook("land_review.py", self.event(report(), agent_id="ag-9"))[1]["systemMessage"]
+        self.assertIn(self.KEPT + "/ew-check/", out.replace("\\", "/"))
+        d = json.loads(self.run_script("reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A", "--json")[1])
+        self.assertIn(self.KEPT, [f["home"] for f in d["found"]])
+        self.assertEqual({f["instance"] for f in d["found"] if f["home"] == self.KEPT}, {"researcher@t"})
+        # not even that one: said, never silent
+        os.environ["ACADEMY_KEPT_REVIEWS"] = os.path.join(self.R, "audits", "x")
+        out = self.run_hook("land_review.py", self.event(report()))[1]["systemMessage"]
+        self.assertIn("NOT landed", out)
+        self.assertIn("could not be written", out)
+
+    def test_the_kept_folder_is_the_workspaces_own(self):
+        """Review F5: two workspaces on one machine never read each other's kept reviews."""
+        other = os.path.join(self.tmp, "elsewhere", "workspace.json")
+        with open(self.ws_path, encoding="utf-8") as fh:
+            write(other, fh.read())
+        one, two = rs.kept_reviews(), rs.kept_reviews(ac.load_workspace(other))
+        self.assertEqual((one, one != two), (self.KEPT, True))
+        self.assertEqual(os.path.dirname(one), os.path.dirname(two))
+        self.assertEqual(rs.kept_reviews(ac.load_workspace(self.no_board())), one)     # the same folder's
+        self.unwritable(self.R)
+        path = land_review.land(self.event(report()))[1]
+        self.assertTrue(path.startswith(one + "/"), path)
+        found = lambda ws: [h for h, _i, _r in reviews.landed_anywhere("lab:ew-check", ws=ac.load_workspace(ws))]
+        self.assertEqual((found(self.ws_path), found(other)), ([one], []))
+
+    def test_an_error_of_the_hook_is_said_to_the_session(self):
+        from unittest import mock
+        for agent, said in (("researcher:experiment-reviewer", 1), ("general-purpose", 0)):
+            with mock.patch.object(land_review, "land", side_effect=KeyError("subject")), \
+                    mock.patch.object(ac, "read_event", return_value=self.event(report(), agent=agent)), \
+                    mock.patch.object(ac, "emit") as emit, mock.patch.object(sys, "stderr"):
+                self.assertEqual(land_review.main(), 0)
+            self.assertEqual(["NOT landed" in str(c) for c in emit.call_args_list], [True] * said)
+
+    def test_a_ticket_line_with_more_than_the_id_is_followed(self):
+        self.put_ticket("T-0003", "researcher@t")
+        for line in ("T-0003 (review)", "**T-0003**", "`T-0003`.", "[T-0003](x), relayed from T-0002", "the review ticket T-0003"):
+            with self.subTest(line=line):
+                text = report().replace("Ticket: T-0003", "Ticket: " + line)
+                meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.R)
+                self.assertEqual((meta["ticket"], meta.get("home_note")), ("T-0003", None))
+                self.assertEqual(reviews._ticket({"ticket": line}), "T-0003")
+        for line in ("T-0003-draft", "either T-0003 or T-0004", "the review", "ticket not given, see T-0003"):
+            with self.subTest(line=line):
+                text = report().replace("Ticket: T-0003", "Ticket: " + line)
+                meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
+                self.assertIn("names no one ticket", meta["home_note"])
+        for line in ("none", "none (T-0003 is another's)", "n/a", "-", "not given",
+                     "not given (the brief of T-0003 is another's)", "Not stated; T-0003?"):
+            text = report().replace("Ticket: T-0003", "Ticket: " + line)
+            meta = self.landed_under(land_review.land(self.event(text, cwd=self.O))[1], self.O)
+            self.assertNotIn("home_note", meta)
+
+    def briefed(self, brief):
+        rows = [{"type": "user", "message": {"role": "user", "content": brief}},
+                {"type": "assistant", "message": {"model": "claude-fable-5-1", "content": [{"type": "text", "text": "x"}]}},
+                {"type": "user", "message": {"role": "user", "content": "Ticket: T-0004."}}]
+        return write(os.path.join(self.tmp, "agent.jsonl"), "".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_the_ticket_of_the_brief_wins_over_the_reports(self):
+        """A run that copied another ticket's id landed in that Researcher's home, unsaid, and
+        the pass launched it again."""
+        self.put_ticket("T-0003", "researcher@old")
+        self.put_ticket("T-0005", "researcher@t")
+        for brief in (reviews.brief("lab:ew-check", "A", "r.json", "T-0005", None),
+                      [{"type": "text", "text": reviews.brief("lab:ew-check", "A", None, "T-0005", None)}]):
+            meta = self.landed_under(land_review.land(self.event(report(), cwd=self.O,
+                                                                 agent_transcript_path=self.briefed(brief)))[1], self.R)
+            self.assertEqual(meta["ticket"], "T-0005")
+            self.assertIn("names T-0003", meta["home_note"])
+        # the same ticket, or a brief with none: as before
+        for t in ("T-0003", None):
+            tp = self.briefed(reviews.brief("lab:ew-check", "A", None, t, None))
+            meta = self.landed_under(land_review.land(self.event(report(), agent_transcript_path=tp))[1], self.O)
+            self.assertNotIn("home_note", meta)
+        # the session's own transcript is not the run's brief
+        tp = self.briefed(reviews.brief("lab:ew-check", "A", None, "T-0005", None))
+        self.landed_under(land_review.land(self.event(report(), transcript_path=tp))[1], self.O)
+
+    def test_an_empty_folder_is_no_home(self):
+        """An uninitialised submodule: the folder is there and holds nothing."""
+        self.put_ticket("T-0003", "researcher@old")
+        os.remove(os.path.join(self.O, "README.md"))
+        meta = self.landed_under(land_review.land(self.event(report()))[1], self.R)
+        self.assertIn("is not there or is empty", meta["home_note"])
+        self.assertEqual(os.listdir(self.O), [])
+        for args in (["home", "--ticket", "T-0003"], ["--home", self.O, "decide", "lab:ew-check", "--json"]):
+            rc, out, err = self.run_script("reviews.py", *args)
+            self.assertEqual((rc, out), (2, ""), args)
+            self.assertIn("is not there or is empty", err)
+
+    def test_a_run_landed_in_an_unlisted_checkout_is_also_kept_where_any_clerk_looks(self):
+        self.put_ticket("T-0003", "researcher@t")
+        second = self.checkout()
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        self.landed_under(land_review.land(self.event(report(), cwd=second))[1], second)
+        os.environ["ACADEMY_WORKSPACE"] = self.ws_path
+        look = lambda cwd: [f["home"] for f in json.loads(self.run_script(
+            "reviews.py", "--home", self.R, "landed", "lab:ew-check", "--run", "A", "--json", cwd=cwd)[1])["found"]]
+        self.assertEqual((look(self.L), look(second)), ([self.KEPT], [second]))      # one run, named once
+        # a listed home is looked in anyway: nothing more is kept
+        shutil.rmtree(self.KEPT)
+        os.environ["ACADEMY_WORKSPACE"] = self.no_board()
+        self.landed_under(land_review.land(self.event(report(), cwd=self.O))[1], self.O)
+        self.assertFalse(os.path.exists(self.KEPT))
+
+    def test_decide_names_the_listed_home_of_an_unlisted_checkout(self):
+        second = self.checkout()
+        for home, want in ((self.R, ""), (second, self.R), (self.O, "")):
+            d = json.loads(self.run_script("reviews.py", "--home", home, "decide", "lab:ew-check", "--json")[1])
+            self.assertEqual(d["listed_home"], want)
+
     def test_legacy_researcher_home_lands_under_default_audits(self):
         action, path = land_review.land(self.event(report(), cwd=self.O))
         self.assertEqual(action, "landed")
@@ -355,6 +486,105 @@ class PairDecisionTests(Workspace):
         d = self.decide()
         self.assertEqual(d["state"], "unresolved")
         self.assertTrue(any("commits" in r for r in d["reasons"]))
+
+    def pair(self, ca, cb, date="2026-09-28"):
+        self.land(run="A", commit=ca, date=date)
+        self.land(run="B", commit=cb, date=date)
+        return self.decide()
+
+    def test_a_remark_after_the_commit_is_no_other_commit(self):
+        """#192, canonical-covering-defn-test: the same hash, a remark after one of them,
+        read as two commits."""
+        remark = "(from the result's provenance; unchecked against the working copy, no job record)"
+        for i, (ca, cb) in enumerate((("d4b7f1a", "d4b7f1a " + remark),
+                                      ("D4B7F1A " + remark, "`d4b7f1a`"),
+                                      ("d4b7f1a; " + remark, "d4b7f1a90c2e"),
+                                      ("d4b7f1a", "d4b7f1a (script unchanged since d4b7f1a90c)"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual((d["state"], d["proposed_status"], d["grounds_problems"]),
+                                 ("cleared", "supported", []), d["reasons"])
+                g = d["grounds"]
+                want = "d4b7f1a90c2e" if "d4b7f1a90c2e" in cb else "d4b7f1a"
+                self.assertEqual([v["commit"] for v in g["verdicts"]] + [g["commit"]], [want] * 3)
+                # the remark is never lost: with the outcome, and on the grounds
+                self.assertEqual(len(d["commit_remarks"]), 1)
+                words = "unchanged" if "unchanged" in cb else "unchecked"
+                self.assertIn(words, d["commit_remarks"][0])
+                self.assertIn(words, g["note"])
+
+    def test_a_remark_naming_another_commit_holds_the_pair(self):
+        """open22: which commit the script was read at is then a question for a reader."""
+        for i, (ca, cb) in enumerate((
+                ("270083a (dirty; script untracked, read as committed at 99fc6f1)", "99fc6f1"),
+                ("a14a6b9 (result stamps 220ed41, dirty)", "a14a6b9"),
+                ("a14a6b9", "a14a6b9 (read at HEAD b3fce8a, not diffed)"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual((d["state"], d["proposed_status"], d["grounds"]),
+                                 ("unresolved", None, None))
+                self.assertTrue(any("commit" in r for r in d["reasons"]), d["reasons"])
+
+    def test_a_remark_that_doubts_the_script_holds_the_pair(self):
+        """Review of 47242d4: not ruled on by the human, so unresolved as before #192, and
+        the reason says why; "unchecked" alone is reported only."""
+        for i, (cb, held) in enumerate((
+                ("d4b7f1a (script edited after the run)", True),
+                ("d4b7f1a (unchecked: no shell, no queue job, script edited after the run)", True),
+                ("d4b7f1a-dirty", True), ("d4b7f1a+", True), ("d4b7f1a (dirty)", True),
+                ("d4b7f1a (script untracked at run time)", True),
+                ("d4b7f1a (the Result line postdates it)", True),
+                ("d4b7f1a (the working copy differs)", True),
+                ("d4b7f1a (working tree not clean)", True), ("d4b7f1a (script not committed)", True),
+                ("d4b7f1a (script updated since)", True), ("d4b7f1a (script replaced afterwards)", True),
+                ("d4b7f1a (unchecked, but see the note)", True),
+                ("d4b7f1a (unchecked)", False), ("d4b7f1a (clean)", False),
+                ("d4b7f1a (no uncommitted changes)", False),
+                ("d4b7f1a (clean tree; not matched to the file read: no queue job)", False),
+                ("d4b7f1a (script unchanged since)", False))):
+            with self.subTest(b=cb):
+                d = self.pair("d4b7f1a", cb, date="2026-10-%02d" % (i + 1))
+                self.assertEqual(d["state"], "unresolved" if held else "cleared", d)
+                self.assertEqual(d["proposed_status"], None if held else "supported")
+                self.assertEqual(len(d["commit_remarks"]), 1)
+                self.assertEqual(any("may not be that commit's" in r for r in d["reasons"]), held)
+
+    def test_two_runs_with_the_same_harmless_remark_clear(self):
+        for i, (remark, state) in enumerate((("(unchecked)", "cleared"), ("(clean)", "cleared"),
+                                             ("(dirty)", "unresolved"))):
+            d = self.pair("d4b7f1a " + remark, "d4b7f1a " + remark, date="2026-11-%02d" % (i + 1))
+            self.assertEqual(d["state"], state, d)
+
+    def test_a_second_hash_of_six_characters_or_of_letters_only_is_caught(self):
+        for i, (cb, held) in enumerate((("d4b7f1a (read at b3fce8)", True),
+                                        ("d4b7f1a (read at abcdef)", True),
+                                        ("d4b7f1a (read at bacedfa)", True),
+                                        ("d4b7f1a (read at d4b7f1)", False),
+                                        ("d4b7f1a (a facade of the module, one decade)", False))):
+            with self.subTest(b=cb):
+                d = self.pair("d4b7f1a", cb, date="2026-10-%02d" % (i + 1))
+                # words that are no hash are still a remark nobody accepted
+                self.assertEqual(d["state"], "unresolved" if held or "facade" in cb else "cleared", d)
+                self.assertEqual(any("second commit" in r for r in d["reasons"]), held)
+
+    def test_a_short_hash_stands_for_the_longer_one_it_begins(self):
+        self.assertEqual(self.pair("abc1234", "abc1234def0")["state"], "cleared")
+        self.assertEqual(self.pair("abc1234", "abc1235def0", date="2026-10-01")["state"],
+                         "unresolved")
+
+    def test_a_run_naming_no_commit_gives_no_status(self):
+        for i, (ca, cb) in enumerate((("abc1234", "none"), ("none", "abc1234"),
+                                      ("none", "none"), ("abc1234", "the working copy"))):
+            with self.subTest(a=ca, b=cb):
+                d = self.pair(ca, cb, date="2026-10-%02d" % (i + 1))
+                self.assertTrue(any("commit hash" in p for p in d["grounds_problems"]), d)
+                self.assertTrue(d["next"].startswith("report"), d["next"])
+
+    def test_the_text_output_shows_the_remarks(self):
+        self.pair("d4b7f1a", "d4b7f1a (unchecked: no shell)")
+        rc, out, _ = self.run_script("reviews.py", "decide", "lab:ew-check")
+        self.assertEqual(rc, 0)
+        self.assertIn("run B's commit d4b7f1a: unchecked: no shell", out)
 
     def test_b_negative_and_new_round(self):
         self.land(run="A")

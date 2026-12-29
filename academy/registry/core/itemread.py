@@ -4,38 +4,24 @@ Expert's own decision table (#180 and its review).
 Nothing here is a second reading of the runs: the ``steps:`` words against the pass's
 ``steps.json``, the primary models, the pair's outcome per item are the table's
 (``decision_table.read_record``, ``check_steps``, ``is_primary``, ``decide``; loaded by
-``core.stale.decision_table``). Only the ``items:`` line has its own reader
-(``core.grounds.item_word``), stricter than the table's: it refuses what the table skips.
+``core.stale.decision_table``). The ``items:`` line has one reader, the table's own
+(``academy_common._verdicts``, #195), which ``core.grounds.item_word`` asks about one item.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 from . import discharge as _dis
-from . import stale
+from . import stale, tabled
 
-PROVED = ("proved", "proved-modulo")
+PROVED = tabled.PROVED
 CONFIRMED = ("confirmed", "confirmed-modulo")
 
 
-def _items_of(st, rid):
-    """``decision_table.registry_items`` of the record as this store reads it (the home
-    being edited, which may be a worktree of the registered one)."""
-    sv = st.structure(rid)
-    if not sv:
-        return None
-    return {"hash": st.statement_hash(rid), "hashes": st.statement_hash_forms(rid),
-            "items": {k: {"hash": sv["hashes"].get(k), "status": v[0], "modulo": list(v[1])}
-                      for k, v in sv["items"].items()}}
-
-
 def decide_item(dt, st, rid, path_a, path_b, key, established_of=None):
-    """``(item result or None, outcome)`` of the table on one blind pair, as its command
-    line decides it (the pass's ``steps.json`` included)."""
-    res = dt.decide(dt.read_record(str(path_a)), dt.read_record(str(path_b)),
-                    exists=dt.registry_exists, links_of=dt.registry_links,
-                    items_of=lambda _q: _items_of(st, rid), established_of=established_of,
-                    steps=dt.steps_beside(str(path_a)))
+    """``(item result or None, outcome)`` of the table on one blind pair
+    (``tabled.decide_pair``)."""
+    res = tabled.decide_pair(dt, st, rid, path_a, path_b, established_of)
     return (res.get("items") or {}).get(key), str(res.get("outcome") or "")
 
 
@@ -43,9 +29,10 @@ class Runs:
     """What ``grounds.check_verdict_refs`` asks about the runs of item ``key`` of ``rec``
     for a change to ``status`` with the grounds' ``modulo``."""
 
-    def __init__(self, st, rec, key, status, modulo):
+    def __init__(self, st, rec, key, status, modulo, established=(), ruled_out=()):
         self.st, self.rec, self.key, self.status = st, rec, key, status
-        self.modulo = list(modulo)
+        self.modulo, self.established = list(modulo), list(established)
+        self.ruled_out = [_dis.input_key(x, rec.ns, st.home) for x in ruled_out]
         self.dt = stale.decision_table()
         self.keys = list(st.structure(rec.id)["items"])
 
@@ -106,17 +93,18 @@ class Runs:
 
     def lost(self, x):
         """Why input ``x``, which a run names for the item, is lost by the grounds: None
-        when their modulo names it (in any spelling) or it is established now."""
+        when it is not (``tabled.lost``), or when the human's ruling leaves it out."""
         ns, home = self.rec.ns, self.st.home
-        k = _dis.input_key(x, ns, home)
-        if any(_dis.input_key(m, ns, home) == k for m in self.modulo):
+        if _dis.input_key(x, ns, home) in self.ruled_out:
             return None
-        a = _dis.established_now(x, ns, home)
-        return None if a["established"] else (a["why"] or "%s is not established" % x)
+        return tabled.lost(x, ns, home, self.modulo, self.established)
 
 
 def _word(dt, path, rec, key):
-    """The run's word on item ``key`` with its steps counted, or None."""
+    """The run's word on item ``key`` with its steps counted, or None; "unreadable" when its
+    ``items:`` line has a problem (#195: what it meant to say of the item is not known)."""
+    if rec.get("item_problems"):
+        return "unreadable"
     data = dt.steps_beside(str(path))
     read = dt.check_steps(rec, None, data)[0] if data else rec
     return ((read.get("items") or {}).get(key) or {}).get("verdict")

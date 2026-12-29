@@ -155,6 +155,23 @@ class LandVerdictTests(unittest.TestCase):
         # a block without the line lands without the key (test_lands_the_record)
         self.assertNotIn("steps", dt.parse_verdict_block(REPORT))
 
+    def test_an_items_line_out_of_shape_blocks_once_then_lands(self):
+        """#195: caught when the verdict lands, by the reader the table and the keeper use."""
+        text = REPORT.replace("blocking: none",
+                              "blocking: none\nitems: C1 CONFIRMED (on fable); C2 CONFIRMED")
+        code, out, err = fixtures.run_script("land_verdict.py",
+                                             stop_event("expert:rigor-reviewer", text))
+        self.assertEqual(out.get("decision"), "block", out)
+        self.assertIn("items line is not in its shape", out["reason"])
+        self.assertIn("C1 CONFIRMED (on fable)", out["reason"])
+        self.assertFalse(os.path.exists(os.path.join(self.pass_dir(), "A.md")))
+        fixtures.run_script("land_verdict.py", stop_event("expert:rigor-reviewer", text,
+                                                          stop_hook_active=True))
+        import decision_table as dt
+        path = os.path.join(self.pass_dir(), "A.md")
+        self.assertTrue(dt.read_record(path)["item_problems"])
+        self.assertEqual(dt.decide(dt.read_record(path))["outcome"], "incomplete")
+
     def test_a_steps_line_out_of_shape_blocks_once_then_lands(self):
         text = REPORT.replace("blocking: none",
                               "blocking: none\nsteps: step 1 fine, step 2 CONFIRMED")

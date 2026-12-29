@@ -412,6 +412,18 @@ def item_hashes(hyp_texts, item_texts):
     return {k: item_hash(hyp_texts, t) for k, t in item_texts.items() if t is not None}
 
 
+def shared_hash(text, item_texts):
+    """The hash of what the items of a statement share: its text with each item's own text
+    taken out (the hypotheses, and prose no item hash covers: a ``**Notation.**`` paragraph
+    an item is read with). None when an item's text is not found exactly once."""
+    text = str(text or "")
+    for t in item_texts.values():
+        if not t or text.count(t) != 1:
+            return None
+        text = text.replace(t, "\0")
+    return statement_hash_of(text)
+
+
 # --------------------------------------------------------------------------- check
 
 def check(fields, body_hyps, body_items, *, paper=False, status_kinds=None, dups=(),

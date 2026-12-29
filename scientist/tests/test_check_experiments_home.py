@@ -110,6 +110,23 @@ class CheckerHomeTest(unittest.TestCase):
         self.assertNotIn("2026-09-30_good.py:1: ERROR", out)
         self.assertIn("over 2 script(s)", out)
 
+    def test_a_relative_path_is_the_labs_when_the_cwd_has_none(self):
+        """#185: from the workspace root, ``--home <lab> exps/x.py`` names the lab's script."""
+        good = os.path.join("exps", "2026-09-30_good.py")
+        rc, out = self.run_checker("--home", self.home, good)
+        self.assertNotIn("no such file", out)
+        self.assertIn("over 1 script(s)", out)
+        self.assertEqual(self.run_checker("--home", self.home, os.path.join(self.home, good)), (rc, out))
+        self.assertEqual(self.run_checker(good, env={"ACADEMY_LAB_HOME": self.home}), (rc, out))
+        rc, out = self.run_checker("--home", self.home, "exps/2026-09-30_gone.py")
+        self.assertEqual(rc, 1)
+        self.assertIn("no such file", out)
+        # one the cwd has stays the cwd's
+        os.makedirs(os.path.join(self.root, "exps"))
+        with open(os.path.join(self.root, good), "w") as fh:
+            fh.write("x = 1\n")
+        self.assertEqual(self.run_checker("--home", self.home, good)[0], 1)
+
     def test_env_var_and_cwd(self):
         rc1, out1 = self.run_checker(env={"ACADEMY_LAB_HOME": self.home})
         rc2, out2 = self.run_checker(cwd=os.path.join(self.home, "exps"))

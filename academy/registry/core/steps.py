@@ -104,6 +104,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import fm
+from .common import ac
 from .model import statement_hash_of
 
 SCHEMA = 1
@@ -472,7 +473,7 @@ class Analysis:
 def _dep_key(ref):
     """The dependency a ``BY`` / ``dependencies:`` entry stands for: a registry id
     without its item fragment, a bib pinpoint with its whitespace collapsed."""
-    r = " ".join(str(ref or "").split()).strip("`'\"")
+    r = ac.unquoted(ref)
     if r.startswith("bib:"):
         return r
     return r.split("#", 1)[0]

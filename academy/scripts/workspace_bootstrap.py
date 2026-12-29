@@ -351,6 +351,31 @@ def board_check(ws_path, which=shutil.which, run=subprocess.run):
     return False
 
 
+def board_copy_check(ws_path, root=None):
+    """On a GitHub board whose board-sync workflow lives in this workspace, warn when its copy
+    of the ticket rules (``.github/academy/``) is not this academy's (#162). True when it is,
+    or there is none here."""
+    root = root or ROOT
+    with open(ws_path, encoding="utf-8") as fh:
+        b = json.load(fh).get("board")
+    if not isinstance(b, dict) or b.get("backend", "files") != "github" \
+            or not os.path.isdir(os.path.join(root, ".github", "academy")):
+        return True
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import board_templates
+    drift = board_templates.copy_drift(root)
+    if not drift:
+        return True
+    say("WARNING: the board-sync workflow's copy in .github/academy differs from this academy's in "
+        "%d file(s) (%s): tickets are checked against older rules. Run `py %s render --out %s` and "
+        "commit .github/" % (len(drift), ", ".join(d.rsplit("/", 1)[-1] for d in drift[:4])
+                             + (", ..." if len(drift) > 4 else ""),
+                             posix(os.path.join(here, "board_templates.py")), posix(root)))
+    return False
+
+
 def env_name(instance):
     """``author@p`` -> ``ACADEMY_HOME_AUTHOR_P``."""
     return "ACADEMY_HOME_" + re.sub(r"[^A-Za-z0-9]+", "_", instance).strip("_").upper()
@@ -916,6 +941,7 @@ def main(argv):
         ws_path = workspace()
         settings_local(ws_path)
         board_check(ws_path)
+        board_copy_check(ws_path)
         if os.name != "nt":
             py_shim()
         if "--no-plugins" not in argv:

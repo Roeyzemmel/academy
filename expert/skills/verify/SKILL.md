@@ -72,7 +72,8 @@ report says the pass ran by hand.
   as without it. Name it in your report.
 - **`awaiting-amendment`**: A was CONFIRMED and suggested a dependency (`add_dependency`,
   an existing result the proof relies on but does not list; `references/conclude.md`
-  section 1b). The chair filed a `prove` repair to the producer (marked `amendment for
+  section 1b). The chair filed a repair to the producer (`prove` to the
+  Researcher; `apply` to the Author for a paper's tex proof, #179; marked `amendment for
   verify <T> pass <pass>`, so it files no verify ticket of its own) and blocked the verify
   ticket on it; the pass stays open. On the rerun B runs in **amend mode** on the amended
   proof, told the suggestion only, and A + B are the two verdicts (proved-modulo the added

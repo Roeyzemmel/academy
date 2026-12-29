@@ -449,8 +449,10 @@ def cards_for(workspace, key, pinpoint=None, excerpt=False):
         for p in sorted(glob.glob(os.path.join(h.path, "**", "cards", key, "*.md"),
                                   recursive=True)):
             pin = os.path.splitext(os.path.basename(p))[0]
-            if pinpoint and pin != pinpoint:
-                continue
+            if pinpoint:
+                m = re.search(r"^pinpoint:[ \t]*(.*)$", _read(p, MAX_TEXT) or "", re.M)
+                if not ac.card_at(pinpoint, pin, m.group(1) if m else ""):
+                    continue
             out.append({"key": key, "pinpoint": pin, "path": p.replace("\\", "/"),
                         "text": _read(p, MAX_TEXT)})
         idx = _read(os.path.join(h.path, "index.md")) or ""
@@ -590,7 +592,8 @@ def _add_graph(bundle, index, rid, depth):
         else:
             bundle["statements"].append({"id": nid, "title": nid, "status": None,
                                          "role": "dependency", "depth": d})
-            bundle["notes"].append("%s is named in a %s list but has no record" % (nid, via))
+            if not nid.startswith("bib:"):      # an input that is a card: mark_inputs reads it
+                bundle["notes"].append("%s is named in a %s list but has no record" % (nid, via))
         seen.add(nid)
     for nid, field in reverse_links(index, rid):
         if nid in seen:
@@ -706,6 +709,7 @@ def gather(subject, workspace, board=None, kind=None, depth=6, use_cli=False, in
         bundle["macros"] = macros
     _for_the_page(bundle, index, workspace, rec)
     mark_stale(bundle, index, stale or _run_stale)
+    mark_inputs(bundle, index, workspace)
     for s in bundle["statements"]:
         if "source" in s and s["source"] not in bundle["sources"]:
             bundle["sources"].append(s["source"])
@@ -846,6 +850,101 @@ def mark_stale(bundle, index, run=_run_stale):
             if isinstance(s.get("items"), dict):
                 s["items"] = {k: v + " (stale)" if v in POSITIVE else v
                               for k, v in s["items"].items()}
+
+
+def _ask_registry(ref, ns, home, workspace):
+    """``discharge.established_now`` of one input read from the record's home: the rule every
+    status change uses (an item needs a pass on its current statement, a ``bib:`` pinpoint a
+    ``match`` card). None when the registry engine cannot be asked."""
+    was = os.environ.get("ACADEMY_WORKSPACE")
+    try:
+        if workspace.get("_path"):
+            os.environ["ACADEMY_WORKSPACE"] = str(workspace["_path"])
+        if PLUGIN not in sys.path[:1]:          # before scripts/registry.py, the launcher
+            sys.path.insert(0, PLUGIN)
+        from registry.core import discharge
+        return discharge.established_now(ref, ns, home)
+    except Exception:            # noqa: BLE001 -- said in the notes by the caller
+        return None
+    finally:
+        if was is None:
+            os.environ.pop("ACADEMY_WORKSPACE", None)
+        else:
+            os.environ["ACADEMY_WORKSPACE"] = was
+
+
+def mark_inputs(bundle, index, workspace, ask=_ask_registry):
+    """The state of every item and ``bib:`` input as the registry counts it now (#197), never
+    the record's raw word:
+
+    - a ``proved`` item of a record that is not ``proved`` itself, whose current statement no
+      review confirms, is ``proved (stale)``, as a reworded statement is;
+    - ``bundle["inputs"]``: ``{ref: {"status", "why"}}`` of the ``bib:`` inputs (by their card,
+      ``deep_dive_page.cite_status``, and never ``match`` where the registry counts none), and
+      of an item whose record is not on the page;
+    - ``items_used`` of a statement: its items some ``modulo`` list on the page names."""
+    import deep_dive_page as ddp
+    stmts = bundle["statements"] + [bundle["object"]]
+    inputs, answers, unread = {}, {}, set()
+
+    def now(ref, rec):
+        if ref not in answers:
+            answers[ref] = ask(ref, rec["ns"], rec["home"].path, workspace) \
+                if rec["home"].path else None
+            if answers[ref] is None:
+                unread.add(ref)
+        return answers[ref]
+
+    done = set()
+    for s in stmts:
+        rec = index.get(s.get("id"))
+        if not rec or not isinstance(s.get("items"), dict) or id(s) in done:
+            continue
+        done.add(id(s))
+        for k, st in list(s["items"].items()):
+            if st != "proved" or s.get("status") == "proved":
+                continue                        # a proved record: mark_stale compared it
+            ref = "%s#%s" % (s["id"], k)
+            got = now(ref, rec)
+            if got is not None and not got.get("established"):
+                s["items"][k] = "proved (stale)"
+                bundle["notes"].append("%s: %s" % (ref, got.get("why") or "not established now"))
+    shown = {s.get("id"): s for s in reversed(stmts) if s.get("id")}
+    for s in stmts:
+        rec = index.get(s.get("id"))
+        for ref in dict.fromkeys(str(m) for m in (s.get("modulo") or []) + (s.get("open_inputs") or [])
+                                 if rec):
+            if ref in inputs:
+                continue
+            if ref.startswith("bib:"):
+                key = ref[len("bib:"):].split("#", 1)[0]
+                st = ddp.cite_status(ref, cards_for(workspace, key))
+                got = now(ref, rec)
+                if ddp.cite_rank(st) == 2 and not (got or {}).get("established"):
+                    st = "cited (card verified, not at the pinpoint as it is written)"
+                inputs[ref] = {"status": st, "why": (got or {}).get("why") or ""}
+                continue
+            head, _, key = ref.partition("#")
+            if not key:
+                continue
+            if head in shown:
+                used = shown[head].setdefault("items_used", [])
+                if key not in used:
+                    used.append(key)
+                continue
+            got = now(ref, rec)
+            if got and got.get("status"):
+                st = str(got["status"])
+                inputs[ref] = {"status": st + " (stale)" if st == "proved" and not got.get("established")
+                               else st, "why": got.get("why") or ""}
+    for s in stmts:
+        if not s.get("status") and s.get("id") in inputs:
+            s["status"] = inputs[s["id"]]["status"]
+    if inputs:
+        bundle["inputs"] = inputs
+    if unread:
+        bundle["notes"].append("whether these inputs count now could not be checked: "
+                               + ", ".join(sorted(unread)))
 
 
 def changed_since(bundle, workspace, ids):

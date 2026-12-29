@@ -370,6 +370,17 @@ class DuplicateTests(unittest.TestCase):
         self.assertEqual((r["bib_key"], r["bib_id"], r["cards"]), (1, 1, 1))
         self.assertEqual(r["problems"], [])
 
+    def test_two_cards_at_one_pinpoint_however_it_is_spelled(self):
+        """#196: read as the discharge reads them; Lemma 21 is another lemma."""
+        self.sb.write("papers/cards/ABC21/lemma-21.md",
+                      fixtures.card_text().replace("Lemma 2.1", "Lemma 21"))
+        r = cards.duplicates(self.home, "ABC21", "Lemma 2.1", bib=self.bib)
+        self.assertEqual((r["cards"], r["problems"]), (1, []))
+        self.sb.write("papers/cards/ABC21/uniform-bound.md",
+                      fixtures.card_text().replace("Lemma 2.1", "LEMMA  2.1."))
+        r = cards.duplicates(self.home, "ABC21", "Lemma 2.1", bib=self.bib)
+        self.assertEqual(r["cards"], 2)
+
     def test_a_second_entry_of_the_key_is_a_duplicate(self):
         self.sb.write("paperhome/references.bib", BIB + "\n@misc{ABC21,\n  title = {again},\n}\n")
         r = cards.duplicates(self.home, "ABC21", "Lemma 2.1", bib=self.bib)

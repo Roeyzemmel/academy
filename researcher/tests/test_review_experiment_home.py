@@ -299,6 +299,28 @@ class PassHomeTests(HomeCase):
         self.assertEqual((labels[-2:], res["outcome"], res["ticket_blocked"]), (["landed A", "block"], "unlanded", True))
         self.assertIn("/x/audits/_unparsed/d.md (missing 'Run:')", res["reason"])
 
+    def test_a_run_in_a_checkout_no_clerk_sits_in_is_not_relaunched(self):
+        """#193 point 5: the board did not answer the hook, and the clerk's shell is elsewhere."""
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
+        shutil.copytree(self.R, second)
+        res, labels, calls = self.run_wf(hook_cwd=second, board=False)
+        self.assertEqual(labels, ["prepare", "run A", "decide", "landed A", "block"], res["notes"])
+        self.assert_blocked(res, calls, self.KEPT + "/ew-check/")
+        # the next pass stops on it too, before a launch, and names the file to move or delete
+        kept = self.KEPT + "/ew-check/" + os.listdir(self.KEPT + "/ew-check")[0]
+        res, labels, calls = self.run_wf()
+        self.assertEqual((res["outcome"], labels), ("landed-elsewhere", ["prepare", "block"]))
+        self.assertIn("landed at " + kept, res["reason"])
+        self.assertIn("delete " + kept, res["reason"])
+
+    def test_a_pass_in_an_unlisted_checkout_launches_nothing(self):
+        """#193 point 6: with a ticket its runs would land in the listed home."""
+        second = os.path.join(self.tmp, "second").replace("\\", "/")
+        shutil.copytree(self.R, second)
+        res, labels, _ = self.run_wf(home=second)
+        self.assertEqual((res["outcome"], labels), ("not-started", ["prepare"]))
+        self.assertIn("land in %s" % self.R, res["reason"])
+
     def test_a_run_another_ticket_landed_meanwhile_is_not_this_ones(self):
         other = {"path": "/x/audits/ew-check/z-A.md", "home": "/x", "instance": "researcher@old", "here": False, "ticket": "T-0009"}
         res, labels, _ = self.run_wf(answers={"landed A": [{"home": self.R, "found": [other], "unparsed": []}] * 2},

@@ -210,6 +210,8 @@ const MOVE = { type: 'object', properties: { ok: { type: 'boolean' }, status: { 
 // #108: the start of a hand-back reads the parked ticket (park_reason: asked, never required, #124)
 const ASK_FH = { type: 'object', properties: Object.assign({}, ASK.properties, { kind: { type: 'string' }, status: { type: 'string' },
   waiting_on: { type: 'array', items: { type: 'string' } },
+  refs: { type: 'array', items: { type: 'string' }, description: 'the ticket\'s refs field, every entry verbatim and in order' },
+  title: { type: 'string', description: 'the ticket\'s title, verbatim' },
   park_reason: { type: 'string', description: 'the reason of its last move to blocked, verbatim' } }),
   required: ASK.required.concat(['kind', 'status', 'waiting_on']) }
 // handback.py record --json, parsed by the code
@@ -262,6 +264,19 @@ async function ship(s) {   // {role, ticket, done, instance, topic, only, agentT
 
 const out = { ticket: T || null, notes: [] }
 
+// the card a verify ticket is about, as the inbox's route decides it (card_subject of academy_common)
+const RE_INPUT_OF = /\s*\((?:[^()]|\([^()]*\))*?\binput\s+of\b(?:[^()]|\([^()]*\))*\)/gi
+function cardSubject(refs, title) {
+  const all = (Array.isArray(refs) ? refs : []).map(x => String(x).trim())
+  const t = String(title || '').replace(RE_INPUT_OF, '')
+  const cards = all.filter(x => x.startsWith('bib:'))
+  // a claim (any other ns:id) the title names is the subject, with or without its namespace
+  const claims = all.filter(x => /^[a-z][a-z0-9]*:/.test(x) && !/^(bib|file|https?|new):/.test(x))
+    .map(x => x.split('#')[0].replace(/^[^:]*:/, ''))
+  if (!cards.length || claims.some(c => t.split(/[\s,;()]+/).some(w => w.replace(/[.:]+$/, '').replace(/#.*$/, '') === c || w.replace(/[.:]+$/, '').replace(/#.*$/, '').endsWith(':' + c)))) return ''
+  return cards.find(c => t.includes(c)) || (cards.includes(all[0]) ? all[0] : '')
+}
+
 // ---- Start ----------------------------------------------------------------------------
 phase('Start')
 let ask = { ok: true, ref: A.ref || '', pinpoint: A.pinpoint || '', relying: A.relying || '', bib: A.bib || '', instance: '' }
@@ -271,7 +286,7 @@ if (T) {
     FH ? 'Read it (tickets_get) and move nothing: a human hands back what they read of its source, and the ticket stays as it is until the card is checked. Return from its ask, ## Ask and refs:'
       : 'Move it to in-progress (open -> accepted -> in-progress, acting as its receiver; leave an in-progress ticket as it is), then return from its ask, ## Ask and refs:',
     'the reference (DOI, arXiv id, bib key or title), the pinpoint wanted, the sentence or claim id that relies on it, the target bibliography (<author instance>:references.bib), and the instance you acted as' +
-    (FH ? ' (its receiver); and its kind, its status, its waiting_on (a list), and the reason of its last move to blocked, verbatim from its thread (park_reason).' : '.')],
+    (FH ? ' (its receiver); and its kind, its status, its waiting_on (a list), its refs and its title (verbatim, as the fields hold them), and the reason of its last move to blocked, verbatim from its thread (park_reason).' : '.')],
     FH ? ASK_FH : ASK, 'start', 'Start')
   if (!a || !a.ok) return Object.assign(out, { outcome: 'not-started', reason: a ? a.detail || 'no reason given' : 'the start stage returned nothing' })
   ask = { ok: true, ref: A.ref || a.ref, pinpoint: A.pinpoint || a.pinpoint, relying: A.relying || a.relying, bib: A.bib || a.bib, instance: a.instance }
@@ -281,7 +296,9 @@ if (T) {
       return Object.assign(out, { outcome: 'not-started', reason: `${T} is ${a.status || 'in no status the clerk read'}` +
         (waits.filter(Boolean).length ? ` (waiting on ${waits.filter(Boolean).join(', ')})` : '') +
         ', not parked on the human: --from-human resumes a cite ticket parked on the human (blocked, waiting_on [human])' })
-    if (a.kind !== 'cite') return Object.assign(out, { outcome: 'not-started', reason: `${T} is a ${a.kind || 'ticket of no kind the clerk read'} ticket: --from-human resumes a cite ticket` })
+    // #172: the inbox sends a verify ticket whose subject is a bib: card here, so it parks here too;
+    // read from the ticket's own refs and title, never from the clerk's ref (its reading of the ask)
+    if (a.kind !== 'cite' && !(a.kind === 'verify' && cardSubject(a.refs, a.title))) return Object.assign(out, { outcome: 'not-started', reason: `${T} is a ${a.kind || 'ticket of no kind the clerk read'} ticket: --from-human resumes a cite ticket` })
     const why = String(a.park_reason || '')
     // the park must be cite's own (the unreachable source), not another wait on the human
     if (!/source unreachable from this session: /.test(why))

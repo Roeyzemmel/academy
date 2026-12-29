@@ -39,15 +39,10 @@ from pathlib import Path
 
 from . import federation, schema, structure, workspace
 from . import grounds as _grounds
+from .common import ac
 
 #: the card verdict that makes a ``bib:`` input established
 CARD_MATCH = "match"
-
-
-def _norm_pin(s):
-    """A pinpoint compared by its letters and digits only: ``Theorem 3.6``,
-    ``theorem-3-6`` and ``Thm. 3.6`` differ, ``Theorem 3.6`` and ``theorem-3-6`` do not."""
-    return re.sub(r"[^0-9a-z]", "", str(s or "").lower())
 
 
 def library_cards(repo):
@@ -88,15 +83,18 @@ def card_state(item, repo):
     d = cards / key
     if not d.is_dir():
         return False, "the library has no card of %s" % key
-    want, found = _norm_pin(pin), []
+    found, doubt = [], []
     for p in sorted(d.glob("*.md")):
         if p.name.startswith("_"):
             continue
         meta = _card_meta(p)
-        if _norm_pin(p.stem) == want or _norm_pin(meta.get("pinpoint")) == want:
+        why = ac.card_doubt(pin, p.stem, meta.get("pinpoint"))
+        if why is None:
             found.append((p, str(meta.get("verdict") or "").strip().lower()))
+        elif why:
+            doubt.append("; %s is not taken: %s" % (p.name, why))
     if not found:
-        return False, "no card of %s at %s" % (key, pin)
+        return False, "no card of %s at %s%s" % (key, pin, "".join(doubt))
     for p, v in found:
         if v == CARD_MATCH:
             return True, "card %s/%s, %s" % (key, p.name, CARD_MATCH)
@@ -135,7 +133,7 @@ def _item_unverified(rec, key, repo):
 
 def resolve_input(item, own_ns, repo):
     """One modulo input: ``{"input", "id", "status", "established", "why"}``."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     out = {"input": str(item), "id": None, "status": None, "established": False, "why": ""}
     if not s:
         out["why"] = "an empty item"
@@ -212,11 +210,11 @@ def _name(i):
 
 def input_key(item, own_ns, repo):
     """What two spellings of one modulo input share: the id it resolves to, a ``bib:``
-    key with its pinpoint compared by letters and digits, else its text."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    key with its pinpoint in one spelling (``ac.pin_key``), else its text."""
+    s = ac.unquoted(item)
     if s.startswith("bib:"):
         key, _, pin = s[len("bib:"):].partition("#")
-        return "bib", key.strip(), _norm_pin(pin)
+        return "bib", key.strip(), ac.pin_key(pin)
     r = resolve_input(s, own_ns, repo)
     return ("id", r["id"], schema.split_item(s)[1]) if r["id"] else ("text", s, "")
 
@@ -249,6 +247,110 @@ def established_now(item, own_ns, repo):
                        "until a reword pass lands" % (out["id"], hit[0].get("pass_hash"),
                                                       hit[0].get("hash")))
     return out
+
+
+def successor(item, own_ns, repo, limit=16):
+    """The id that stands today for the input ``item``, a whole record whose id is gone,
+    superseded or dropped, when the registry records it: the one active record whose
+    ``supersedes`` names it (or its own ``superseded_by``), followed through a chain. None when
+    ``item`` is a live record, one item of a record, a citation or text, and when the registry
+    names no successor, or more than one."""
+    s = ac.unquoted(item)
+    if s.startswith("bib:") or schema.split_item(s)[1]:
+        return None
+    head, _pointer = _head(s)
+    if head is None:
+        return None
+    qid = head if head.split(":", 1)[0] in workspace.namespaces() and ":" in head else \
+        "%s:%s" % (own_ns, head)
+    seen = {qid}
+    for _ in range(limit):
+        rec = federation.resolve(qid, repo)[1]
+        if rec is not None and _live(rec):
+            return qid if len(seen) > 1 else None
+        nxt = _superseders(rec.qid if rec is not None else qid, rec, repo) - seen
+        if len(nxt) != 1:
+            return None
+        qid = nxt.pop()
+        seen.add(qid)
+    return None
+
+
+def _refuted(rec):
+    """Whether ``rec`` is refuted, or was when it was superseded or dropped (its newest history
+    row that names a status and not a lifecycle)."""
+    words = [str(rec.status), str(rec.fields.get("status") or "")]
+    words += [w for w in (schema.history_cells(str(h))[1] for h in rec.fields.get("history") or ())
+              if w and w not in _grounds.LIFECYCLE_TARGETS][:1]
+    return any(w.lower().startswith("refuted") for w in words)
+
+
+def same_statement(item, new, own_ns, repo):
+    """Whether the record ``new`` says what the replaced input ``item`` says, so that a run that
+    relied on the one relied on the other: both statements are on record and have one hash, and
+    ``item`` was not refuted. A correction or an improvement is another statement.
+
+    In the paper the old label often stands on the successor's own environment, whose text is
+    the successor's and says nothing of the old statement: then the hash is the one of the old
+    record's last positive review pass, and without a pass the answer is no."""
+    head = _head(ac.unquoted(item))[0]
+    old = federation.resolve(head if ":" in head else "%s:%s" % (own_ns, head), repo)[1]
+    rec = federation.resolve(new, repo)[1]
+    if old is None or rec is None or _refuted(old):
+        return False
+    was, now = (federation.store_from(r.ns, repo) for r in (old, rec))
+    if "\\label{%s}" % rec.id in str(was.statement_text(old.id) or ""):
+        from . import stale
+        root = stale.reviews_root(repo)
+        last = next((v for v in map(stale.positive, reversed(stale.passes(root, old.qid))) if v),
+                    None) if root is not None else None
+        return bool(last and set(last["hashes"]) & set(now.statement_hash_forms(rec.id)))
+    h = was.statement_hash(old.id)
+    return bool(h) and h == now.statement_hash(rec.id)
+
+
+def _live(rec):
+    return str(rec.fields.get("lifecycle") or "active") not in _grounds.LIFECYCLE_TARGETS and \
+        rec.status not in _grounds.LIFECYCLE_TARGETS
+
+
+def _superseders(qid, rec, repo):
+    """The ids recorded as replacing ``qid``: ``superseded_by`` of its record (schema v1), and
+    every record of the homes beside ``repo`` whose ``supersedes`` names it."""
+    def ids(v, ns):
+        return {x if ":" in x and x.split(":", 1)[0] in spaces else "%s:%s" % (ns, x)
+                for x in (str(i).strip() for i in (v if isinstance(v, list) else [v])) if x}
+    spaces = workspace.namespaces()
+    out = ids(rec.fields.get("superseded_by") or [], rec.ns) if rec is not None else set()
+    for ns, st in federation.reachable(repo).items():
+        out |= {r.qid for r in st.records.values()
+                if qid in ids(r.fields.get("supersedes") or [], ns)}
+    return out
+
+
+def checked_by_hand(item, repo):
+    """``(established, detail)`` of a ``bib:KEY#PIN`` that the grounds' ``established`` names:
+    the concluder read the card and passed the input by ``--established``, because the card is
+    filed under a longer pinpoint. The card is still what decides: one of KEY whose pinpoint
+    field names PIN first (``ac.names_first``) and whose verdict is ``match``."""
+    s = ac.unquoted(item)
+    if not s.startswith("bib:"):
+        return False, "only a citation can be named so; the registry says what a record is"
+    key, _, pin = s[len("bib:"):].partition("#")
+    cards = library_cards(repo)
+    if cards is None or not (cards / key.strip()).is_dir():
+        return False, "the library has no card of %s" % key.strip()
+    said = []
+    for p in sorted((cards / key.strip()).glob("*.md")):
+        meta = {} if p.name.startswith("_") else _card_meta(p)
+        if ac.names_first(pin, meta.get("pinpoint")):
+            said.append((str(meta.get("verdict") or "no verdict").strip().lower(), p.name))
+    if any(v == CARD_MATCH for v, _n in said):
+        return True, "card %s/%s, %s" % (key.strip(), next(n for v, n in said if v == CARD_MATCH),
+                                         CARD_MATCH)
+    return False, "no card of %s names %s first in its pinpoint field with verdict %s%s" % (
+        key.strip(), pin.strip(), CARD_MATCH,
+        " (%s)" % ", ".join("%s: %s" % (n, v) for v, n in said) if said else "")
 
 
 def modulo_of(store, rid):

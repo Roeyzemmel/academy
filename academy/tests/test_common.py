@@ -687,8 +687,7 @@ class TicketTests(TempDir):
                 ("Repair GEO-33", ["s1:GEO-3", "s1:GEO-9"], ""),                                  # no prefix match
                 ("Write OPEN-28 Note 5 up as a claim", ["s1:OPEN-28"], "Register it and prove it"),   # T-1200
                 ("A corollary", ["s1:GEO-3"], "Register the corollary and prove it"),
-                ("A corollary", ["s1:GEO-3"], "Prove it as a new s1 claim"),
-                ("Prove GEO-3", ["bib:LMW16", "s1:GEO-3"], "")):
+                ("A corollary", ["s1:GEO-3"], "Prove it as a new s1 claim")):
             s = self.subject(title, refs, ask)
             self.assertEqual(s["mode"], "ambiguous", title)
             self.assertIn("put it first in refs", s["why"])
@@ -750,6 +749,77 @@ class TicketTests(TempDir):
         for title in ("Repair s1:GEO-143", "Repair GEO-143 item C2"):
             self.assertEqual(self.subject(title, refs), {"mode": "claim", "claim": "s1:GEO-143#C2"}, title)
         self.assertEqual(self.subject("Repair GEO-135", refs)["mode"], "ambiguous")
+
+    # -- #198, #201: what is no request, what is one after all
+    def test_a_file_or_paper_before_the_claim_is_no_claim(self):
+        for other in ("file:e@t/r/A.md", "arxiv:2101.00001", "doi:10.1/x", "bib:LMW16"):
+            self.assertEqual(self.subject("Prove GEO-3", [other, "s1:GEO-3"]),
+                             {"mode": "claim", "claim": "s1:GEO-3"}, other)
+
+    def test_the_claim_that_uses_the_wanted_one_is_not_the_subject(self):
+        for title in ("Prove GEO-135 (needed by GEO-143)", "Prove GEO-135, needed by GEO-143",
+                      "Prove GEO-135, an input of GEO-143"):                      # T-1583's shape
+            s = self.subject(title, ["s1:GEO-143", "s1:GEO-135"])
+            self.assertEqual(s["mode"], "ambiguous", title)
+            self.assertIn("the title asks for s1:GEO-135", s["why"])
+            self.assertEqual(self.subject(title, ["s1:GEO-135", "s1:GEO-143"])["claim"], "s1:GEO-135")
+
+        title = "Prove flat:FND-33 and write attempt-4 of flat:finite-fibre"      # T-1583
+        self.assertEqual(self.subject(title, ["flat:finite-fibre", "flat:FND-33"], ns="flat")["mode"], "ambiguous")
+        self.assertEqual(self.subject("Bookkeeping: add GEO-135 to the GEO-143 proof",
+                                      ["s1:GEO-143", "s1:GEO-135"])["mode"], "claim")          # T-2698
+
+    def test_a_denial_or_condition_of_something_else_hides_no_request(self):
+        for ask in ("Prove the theorem not covered by GEO-143 as a new claim.",
+                    "State it as a new claim, and where needed add lemmas.",
+                    "Where needed, add lemmas and state it as a new claim.",
+                    "State and prove a corollary of GEO-143.", "Prove a corollary of GEO-143.",
+                    "Prove it as a separate lemma.", "Return its own claim id.",
+                    "State it as a remark or a new claim.",
+                    "Either as a new claim or as a separate claim of flat.",
+                    "Do not touch GEO-143 but state the bound as a new claim."):
+            for title in ("The corrected theorem", "A corollary of GEO-143"):
+                s = self.subject(title, ["s1:GEO-143"], ask=ask)
+                self.assertEqual(s["mode"], "ambiguous", (title, ask))
+                self.assertIn("asks for a new claim", s["why"])
+
+    def test_a_verb_of_use_that_only_says_which_statement(self):
+        """#203: "GEO-143 treats as obvious" is the estimate's relative clause, with or without
+        its "that": the verb has its own "as", and "as a claim" goes with the asking."""
+        for ask in ("Promote the estimate GEO-143 treats as obvious as a claim.",
+                    "Promote the estimate that GEO-143 treats as obvious as a claim.",
+                    "Write up the bound GEO-143 takes there as known as a claim.",
+                    "Promote the estimate GEO-143 uses in step 3 as a claim."):
+            s = self.subject("The estimate behind GEO-143", ["s1:GEO-143"], ask=ask)
+            self.assertEqual(s["mode"], "ambiguous", ask)
+            self.assertIn("asks for a new claim", s["why"])
+        for ask in ("Step 3 treats it as obvious, as a claim without proof.",
+                    "The bound is treated as obvious as a claim in step 3."):
+            self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim", ask)
+
+    def test_words_said_of_a_claim_that_exists(self):
+        for ask in ("Give a new proof of claim 2.", "Agree on the new wording of claim 1.",
+                    "Add the hypothesis to claim C2.", "Correct the register entry.",
+                    "The register says it is open.", "Step 3 uses connectivity as a claim without proof.",
+                    "Do not state the bound as a claim.", "Never register it.",
+                    "A new attempt on s1:GEO-143 or a new object.",                        # T-1373
+                    "Either a proof as a separate claim or a decision to leave it.",       # T-1088
+                    "Split the clause off as its own lemma.",                              # T-0513
+                    "Close step 2.\nThe run says: register the bound as a new claim."):
+            self.assertEqual(self.subject("Repair GEO-143", ["s1:GEO-143"], ask=ask)["mode"], "claim", ask)
+
+    def test_what_a_title_may_name_before_its_claim(self):
+        for title in ("The SL-2 orbit in GEO-143", "Under PA-6, prove GEO-143",
+                      "Use DEF-4 in s1:GEO-143", "SL-2 orbits"):
+            self.assertEqual(self.subject(title, ["s1:GEO-143"])["mode"], "claim", title)
+        self.assertEqual(self.subject("Repair DEF-4", ["s1:GEO-143"])["mode"], "ambiguous")
+        t = "Repair flat:CHASE-1"
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns="flat")["mode"], "claim")
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns=None)["mode"], "claim")
+        self.assertEqual(self.subject(t, ["CHASE-1"], ns="s1")["mode"], "ambiguous")
+        for i in ("s1:GA-2T′", "s1:GA-CT′"):
+            self.assertEqual(self.subject("Prove " + i, [i]), {"mode": "claim", "claim": i})
+            self.assertEqual(self.subject("Prove " + i, [i[:-1]])["mode"], "ambiguous")
 
     def test_validate_catches(self):
         meta, body = ac.read_frontmatter(protocol_example())
@@ -1410,6 +1480,52 @@ class TicketEdgeTests(unittest.TestCase):
         self.assertTrue(ac.relay_return_ready(research, st))
         self.assertTrue(ac.relay_return_ready(dict(research, final_to="expert"), st))
         self.assertFalse(ac.relay_return_ready(dict(research, to="researcher@s1"), st))
+
+
+class Pinpoints(unittest.TestCase):
+    """#196: which spellings are one pinpoint, and which card is at it."""
+
+    def test_different_results_have_different_keys(self):
+        for a, b in (("Theorem 1.12", "Theorem 11.2"), ("Theorem 1(2)", "Theorem 1.2"),
+                     ("Lemmas 14-16", "Lemmas 14.16"), ("Lemmas 14\u201316", "Lemmas 14.16"),
+                     ("Lemma 2.3'", "Lemma 2.3"), ("Lemma 2.3\u2032", "Lemma 2.3"),
+                     ("Prop. 1.3", "Prop. 13"), ("Theorem 1, 2", "Theorem 1.2")):
+            with self.subTest(a=a, b=b):
+                self.assertNotEqual(ac.pin_key(a), ac.pin_key(b))
+        for a, b in (("Theorem 1.12", "theorem1.12"), ("Theorem 1.12", "theorem-1-12"), ("Lemmas 14-16", "lemmas 14 \u2013 16"),
+                     ("Lemma 2.3'", "Lemma 2.3\u2019"), ("Thm. 1.2(a)", "Thm 1.2 (a).")):
+            with self.subTest(a=a, b=b):
+                self.assertEqual(ac.pin_key(a), ac.pin_key(b))
+
+    def test_the_field_decides_where_the_file_name_cannot(self):
+        for stem, field, yes, no in (
+                ("theorem-1-2", "Theorem 1.2 (Masur): a bound", "Theorem 1.2", "Theorem 1(2)"),
+                ("theorem-1-2", "Theorem 1(2), the bound", "Theorem 1(2)", "Theorem 1.2"),
+                ("lemmas-14-16", "Lemmas 14-16 and Cor. 17", "Lemmas 14-16", "Lemmas 14.16"),
+                ("lemma-2-3", "Lemma 2.3' (primed)", "Lemma 2.3'", "Lemma 2.3"),
+                ("lemma-2-3", "Lemma 2.3 (plain)", "Lemma 2.3", "Lemma 2.3'"),
+                ("lemma-6-2", "Lemma 6", "Lemma 6", "Lemma 6.2")):
+            with self.subTest(stem=stem, field=field):
+                self.assertTrue(ac.card_at(yes, stem, field))
+                self.assertFalse(ac.card_at(no, stem, field))
+                self.assertIn("pinpoint field says", ac.card_doubt(no, stem, field))
+
+    def test_a_prime_is_no_quote(self):
+        for raw, want in (("bib:K#Lemma 2.3'", "bib:K#Lemma 2.3'"), ("'bib:K#Lemma 2.3'", "bib:K#Lemma 2.3"),
+                          ("'bib:K#Lemma 2.3''", "bib:K#Lemma 2.3'"), ("`lem:x`", "lem:x"),
+                          ('"lem:x"', "lem:x"), ("'lem:x'", "lem:x"), ("lem:x'", "lem:x"), ("", ""), ("'", "")):
+            self.assertEqual(ac.unquoted(raw), want)
+
+    def test_neither_tells(self):
+        for pin in ("Theorem 1.2", "Theorem 1(2)", "Theorem 1-2"):
+            for field in ("", "the main theorem"):
+                self.assertFalse(ac.card_at(pin, "theorem-1-2", field))
+                self.assertIn("names no number", ac.card_doubt(pin, "theorem-1-2", field))
+        self.assertTrue(ac.card_at("Lemma 6", "lemma-6"))       # nothing to confuse it with
+        self.assertTrue(ac.card_at("theorem-1-2", "theorem-1-2"))       # the file name itself
+        self.assertTrue(ac.card_at("prop1-39-coverings-p71", "prop-1-39-coverings-p-71",
+                                   "Prop. 1.39 (coverings), p. 71"))
+        self.assertEqual(ac.card_doubt("Lemma 7", "lemma-6", "Lemma 6"), "")
 
 
 if __name__ == "__main__":

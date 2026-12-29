@@ -90,6 +90,19 @@ class TestReviewHonesty(PageCase):
         self.assertEqual(out["object"]["status"], "open")
 
 
+class TestPinpointsOfCards(unittest.TestCase):
+    """#196: a card at Theorem 11.2 said nothing of Thm1.12, and its status was shown."""
+
+    def test_the_card_of_the_same_number_only(self):
+        import deep_dive_page as page
+        card = {"key": "AB", "pinpoint": "theorem-11-2",
+                "text": "---\npinpoint: Theorem 11.2\nverdict: match\nstatus: verified\n---\n"}
+        for pin, want in (("Thm11.2", "cited (card verified, match)"),
+                          ("Theorem 11.2", "cited (card verified, match)"),
+                          ("Thm1.12", "cited (no card)"), ("Thm11.2(1)", "cited (no card)")):
+            self.assertEqual(page.cite_status("bib:AB#" + pin, [card]), want, pin)
+
+
 class TestReviewSafety(PageCase):
     BAD = '<img src=x onerror=alert(1)>'
 

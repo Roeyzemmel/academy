@@ -151,12 +151,14 @@ const DECIDE = {
     reproduction: { type: 'string', description: 'a reproduction request a landed run made (another profile), or empty' },
     home: { type: 'string', description: 'the home decide --json printed, verbatim: where it looked' },
     instance: { type: 'string', description: 'the instance decide --json printed' },
+    listed_home: { type: 'string', description: 'the listed_home decide --json printed, verbatim (empty when it is)' },
     landed: { type: 'array', items: { type: 'string' }, description: 'the landed run ids decide --json printed, verbatim' },
     kept: { type: 'array', items: { type: 'string' }, description: 'the kept list decide --json printed, verbatim' },
     elsewhere: { type: 'array', description: 'the elsewhere list decide --json printed, verbatim ([] when it is empty)', items: { type: 'object', properties: {
       run: { type: 'string' }, path: { type: 'string' }, home: { type: 'string' }, instance: { type: ['string', 'null'] }, ticket: { type: 'string' }, move_to: { type: 'string' } },
       required: ['run', 'path', 'ticket', 'move_to'] } },
     uncounted: { type: 'array', items: { type: 'string' }, description: 'the uncounted list decide --json printed, verbatim' },
+    commit_remarks: { type: 'array', items: { type: 'string' }, description: 'the commit_remarks list decide --json printed, verbatim' },
     unparsed: { type: 'array', items: { type: 'string' }, description: 'files under the audits folder\'s _unparsed/ landed today whose subject is this subject (a report the hook could not parse), each with its problems; else empty' },
   },
   required: ['state', 'next', 'verdicts', 'proposed_status', 'grounds', 'grounds_problems', 'reasons', 'reproduction', 'home', 'landed', 'kept', 'elsewhere'],
@@ -332,8 +334,18 @@ async function launchModel(name, s) {   // s: {agentType (a clerk with a shell),
   LAUNCH_MODELS[name] = m
   return m
 }
-async function lostCause(opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
-  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${AR}/academy/scripts/lost_run.py --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType}\` once` +
+// lost_run.py is called in the main checkout, also by a pinned run (#187): it reads the session's records,
+// not the pinned code, and a workspace's permission rule names that one path
+const LOST_RUN_PY = `${AR.replace(/[\\/]\.worktrees[\\/]run-[0-9a-f]{12}$/, '')}/academy/scripts/lost_run.py`
+let lostAsked = 0
+function lostToken(prompt, label) {   // names this question on its command line: this run's args and prompt, hashed (a workflow has no random number)
+  const t = JSON.stringify([A, prompt, label, ++lostAsked])
+  let a = 0x811c9dc5, b = 0x1000193
+  for (let i = 0; i < t.length; i++) { a = Math.imul(a ^ t.charCodeAt(i), 0x01000193) >>> 0; b = Math.imul(b ^ a ^ i, 0x5bd1e995) >>> 0 }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
+}
+async function lostCause(prompt, opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
+  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${LOST_RUN_PY} --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType} --token ${lostToken(prompt, opts.label)}\` once` +
     ' (python3 where there is no py' + (ROOT ? '' : '; <academy repo> is academy.root of the MCP tool workspace_get') +
     '). Fix nothing, whatever it prints: return its whole output verbatim.', { label: 'cause of ' + opts.label, phase: s.phase, agentType: s.agentType, schema: MODEL_OUT, effort: 'low' })
   const w = String(r ? r.output : '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
@@ -346,7 +358,7 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
   const model = await launchModel(opts.agentType, s)
   const r = await launch(prompt, model ? Object.assign({}, opts, { exactModel: model }) : opts)
   if (r !== null || (model && model !== RETRY_FROM)) return r
-  const c = await lostCause(opts, s)   // model null: the agent file's, which only the record names
+  const c = await lostCause(prompt, opts, s)   // model null: the agent file's, which only the record names
   if (c.verdict !== 'usage-limit' || c.model !== RETRY_FROM) {
     s.notes.push(`${opts.label}: the ${c.model || model || 'max-tier'} run returned nothing (${c.verdict}: ${c.cause || 'no cause given'}); not relaunched`)
     return null
@@ -448,13 +460,17 @@ async function block(outcome, reason, todo) {
 async function landedElsewhere(run, f) {
   out.runs.push({ run, landed: true, file: f.path })
   return block('landed-elsewhere', `run ${run} landed at ${f.path}, in ${f.home || 'another home'}${f.instance ? ` (${f.instance})` : ''}, not in ${HOME}`,
-    `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the audits folder it is in; ` +
+    `if it counts for this review, move that file into ${f.move_to || `the subject's folder under the audits of ${HOME}`}; if it does not, take it out of the folder it is in, or delete ${f.path} when that is a kept copy; ` +
     'then answer "proceed" for this ticket in /academy:decide, and the pass goes on from where the pair stands. Decline cancels the ticket')
 }
 
 // ---- Review: the table says which run; one relaunch for a run that did not land ----
 phase('Review')
 if (!LATER) {
+  // #193: the runs of a ticket land in the home workspace.json lists, so a pass that decides in
+  // another checkout of it would never see them: said before a run is paid for
+  if (A.ticket && d.listed_home && (d.state === 'need-A' || d.state === 'need-B'))
+    return Object.assign(out, { outcome: 'not-started', reason: `${HOME} is a checkout workspace.json does not list: the runs of ${A.ticket} land in ${d.listed_home}. Give that home, or run the pass without a ticket from this checkout` })
   const tried = {}
   const known = new Set()            // the ids of the runs landed before the one just made
   while (d && (d.state === 'need-A' || d.state === 'need-B')) {
@@ -533,6 +549,9 @@ out.state = d ? d.state : 'unknown'
 out.decide = d
 const uncounted = (d && d.uncounted) || []
 if (uncounted.length) notes.push(`landed runs of this round the table does not count: ${uncounted.join('; ')}`)
+// #192: what a run said of the commit it checked, beside the hash: reported, never compared
+const remarks = (d && d.commit_remarks) || []
+if (remarks.length) notes.push(`the runs' remarks on the commit (read them before relying on the result): ${remarks.join('; ')}`)
 log(`audit ${out.state}`)
 
 // ---- Record --------------------------------------------------------------------
@@ -543,6 +562,7 @@ if (d && !['need-A', 'need-B'].includes(d.state) && !LATER) {
     out.keeper = await launch(
       `Set the status of ${A.subject} to ${d.proposed_status} with claims_set_status, grounds exactly as given ` +
       `(from reviews.py decide; the server re-checks them):\n${JSON.stringify(d.grounds)}\n` +
+      (remarks.length ? `The runs' remarks on the commit, to report with the status: ${JSON.stringify(remarks)}.\n` : '') +
       `Ticket: ${A.ticket || 'none'}. Report what was set, or the refusal verbatim.` + actAs(),
       { label: 'claim-keeper status', phase: 'Record', agentType: KEEPER })
   } else if (out.runs.some(r => r.landed) || (d.verdicts || []).length) {
@@ -643,7 +663,7 @@ const waiting = !decided || out.to_file.length ||
   MODE === 'settle-audit' || MODE === 'settle-review' || !!out.reproduction_ticket   // tickets are out
 if (A.ticket && !waiting) {
   const v = (d && d.verdicts || []).join(', ') || 'none'
-  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${uncounted.length ? '; landed, not counted: ' + uncounted.join(', ') : ''}${fallbackLine()}".`], DONE, 'Record')
+  const res = await clerk('close', [`ticket: ${A.ticket}`, `Deliver it with result: "${out.state}; verdicts ${v}${out.packet ? '; packet ' + out.packet : ''}${uncounted.length ? '; landed, not counted: ' + uncounted.join(', ') : ''}${remarks.length ? '; ' + remarks.join('; ').replace(/"/g, "'") : ''}${fallbackLine()}".`], DONE, 'Record')
   out.ticket_closed = !!(res && res.ok)
 }
 out.outcome = out.state

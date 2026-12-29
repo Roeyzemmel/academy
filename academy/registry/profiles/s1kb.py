@@ -246,6 +246,7 @@ from ..core import projection as _projection  # noqa: E402
 from ..core import schema as _schema  # noqa: E402
 from ..core import workspace as _workspace  # noqa: E402
 from ..core import stale as _stale  # noqa: E402
+from ..core import tabled as _tabled  # noqa: E402
 from ..core import structure as _structure  # noqa: E402
 from ..core import steps as _steps  # noqa: E402
 from ..core.edit import Doc as _Doc  # noqa: E402
@@ -2165,6 +2166,47 @@ def verdict_file_problems(kb, vrel, eid, label, human=False):
     return probs
 
 
+def _landed_pair(kb, folder, eid):
+    """The landed blind records about ``eid`` in ``folder``."""
+    out = []
+    for f in sorted(folder.glob("*.md")):
+        try:
+            m, _ = _meta_of_file(f, f.name)
+        except (OSError, ValueError):
+            continue
+        if m.get("run_id") and m.get("verdict") and eid in _ids(kb, m.get("subject")) \
+                and str(m.get("mode") or "").strip().lower() != "reword":
+            out.append(f)
+    return out
+
+
+def table_problems(kb, vrel, eid, label, modulo=(), ruling=None, established=()):
+    """Why the Expert's decision table does not carry ``eid`` to ``label`` with ``modulo`` on
+    the pass of the landed review record ``vrel`` (#194, ``core.tabled``: the inputs its runs
+    name, the models they ran on); [] when it does, for another target, and for a verdict
+    file that is no landed record."""
+    if label not in ("proved", "proved-modulo"):
+        return []
+    try:
+        meta, _ = _verdict_meta(kb.root, vrel)
+    except OSError as exc:
+        return [f"{vrel}: cannot read ({exc})"]
+    if not (meta.get("verdict") and meta.get("run_id") and meta.get("subject")):
+        return []
+    path = verdict_path(kb.root, vrel)
+    if str(meta.get("mode") or "").strip().lower() == "reword":
+        paths = [path]
+    else:
+        last = _stale.latest_records(path.parent) if _stale.decision_table() else {}
+        paths = [last[k][0] for k in ("A", "B") if k in last]
+        if len(paths) < 2:      # records not named by their run letter: the landed pair
+            paths = _landed_pair(kb, path.parent, eid)
+    from ..core import federation as _fed      # late: it imports the profiles
+    ns = _own_prefixes(kb)[0][:-1]
+    return _tabled.problems(_fed.store(ns, Path(kb.root)), eid, label, modulo, paths,
+                            ruling=ruling, established=established)
+
+
 def _item_input(kb, head, key):
     """``(ref, None)`` for the ``modulo`` input ``head#key``, one item of a structured
     record (#180), as the record keeps it: ``<canonical bare id>#<key>`` for this home's,
@@ -2214,7 +2256,7 @@ def _modulo_items(kb, items):
     return out, why
 
 
-def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None):
+def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None, ruling=None):
     """set-status on a schema-v2 file: the status (or lifecycle) line, the verdict's
     evidence row (when there is a verdict), the status note, and a history row, newest
     first. Line-preserving.
@@ -2253,6 +2295,8 @@ def rewrite_status_v2(p: Path, label, vrow, note, old, human=None, modulo=None):
         if vrow not in items:
             doc.add_item("evidence", vrow, after=after[:after.index("evidence")])
         why = f"verdict {_schema.evidence_cells(vrow)[1]}"
+        if re.match(r"^T-\d{4,}$", str(ruling or "").strip()):
+            why += f" on ruling {str(ruling).strip()}"      # read back by core.stale.ruled
     else:
         why = note or "no verdict"
     if human:
@@ -2353,6 +2397,13 @@ def cmd_set_status(args) -> int:
     if why:
         print("set-status: --modulo refused:\n- " + "\n- ".join(why), file=sys.stderr)
         return 1
+    if e.v2 is not None and vrel is not None and not args.human:
+        # proved-modulo without --modulo keeps the record's own; proved drops it
+        named = (modulo or e.v2.get("modulo") or []) if args.label == "proved-modulo" else []
+        probs = table_problems(kb, vrel, eid, args.label, named, args.ruling, args.established or ())
+        if probs:
+            print("set-status: refused:\n- " + "\n- ".join(probs), file=sys.stderr)
+            return 1
     old = e.meta.get("status", "(none)")
     # superseded (v2): the replacing record carries the one-way `supersedes` link
     new = None
@@ -2380,7 +2431,8 @@ def cmd_set_status(args) -> int:
         old = _schema.state(e.v2) or "(none)"
         rewrite_status_v2(path, args.label,
                           _verdict_row(kb.root, vrel) if vrel else None,
-                          args.note, old, human=args.human, modulo=modulo)
+                          args.note, old, human=args.human, modulo=modulo,
+                          ruling=None if args.human else args.ruling)
     else:
         rewrite_status_file(path, e.path, args.label, vrel, args.note, old)
     # the change stands only if the kb still builds: otherwise the files are put back
@@ -3047,6 +3099,11 @@ def build_parser():
     ss.add_argument("--modulo", metavar="ID", action="append", help="proved-modulo "
                     "(v2): a missing input, repeatable; replaces the record's `modulo` "
                     "(kept when not given; proved drops it)")
+    ss.add_argument("--ruling", metavar="T-NNNN", help="the human's ruling on the modulo "
+                    "lists of the verdict's pass (an Expert's decision ticket, answered)")
+    ss.add_argument("--established", metavar="bib:KEY#PIN", action="append", help="a citation "
+                    "of the runs checked against its card by hand, repeatable: counted when "
+                    "the card names that pinpoint first and its verdict is match")
     ss.set_defaults(func=cmd_set_status)
     r = sub.add_parser("resolve", parents=[common])
     r.add_argument("text", nargs="+")

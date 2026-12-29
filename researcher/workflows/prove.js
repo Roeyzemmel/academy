@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-prove',
   description: 'Take one notebook claim to a reviewable proof: an attack first, the related registry statements in the brief, one prover attempt declaring its dependencies, the outcome read from the attempt file, a verify ticket to the Expert only for a complete attempt (saying whether a falsifier is on record)',
-  whenToUse: '/researcher:prove and every prove ticket (also nested from the inbox). args: {claim: "<ns:id>", ticket?: "T-NNNN", mode?: "repair", for_verify?: "T-NNNN" (a repair a verify pass asked for: no verify ticket; any other repair that changed the record files a reword or blind verify, #85), home: "<the Researcher home>", instance?: "researcher@<x>"}',
+  whenToUse: '/researcher:prove and every prove ticket (also nested from the inbox). args: {claim: "<ns:id>" (or "<ns:id>#<item>"), ticket?: "T-NNNN", mode?: "repair", for_verify?: "T-NNNN" (a repair a verify pass asked for: no verify ticket; any other repair that changed the record files a reword or blind verify, #85), home: "<the Researcher home>", instance?: "researcher@<x>"}',
   phases: [
     { title: 'State', detail: 'status, inputs, earlier attempts, falsifier on record, attack, related statements' },
     { title: 'Attempt', detail: 'an attack-only run if none, then one proof attempt' },
@@ -118,7 +118,12 @@ const launchOnce = (prompt, opts) => {
   return agent(prompt, m ? Object.assign({}, opts, { model: m }) : opts)
 }
 // ---- end Models
-if (!A.claim || !/^([a-z][a-z0-9]*:)?[A-Za-z][\w.:-]*$/.test(A.claim)) throw new Error('args.claim must be a registry id, got ' + JSON.stringify(A.claim))
+// #198: a ticket may name one item (s1:GEO-143#C2, docs/protocol.md "Ref forms"): the claim is its
+// record, the item is what the attempt is asked for
+const ITEM = (/^[^#\s]+#(?:it:)?([\w.-]+)$/.exec(String(A.claim || '')) || [])[1] || String(A.item || '').trim()
+if (ITEM && !/^[\w.-]+$/.test(ITEM)) throw new Error('args.item must be an item key, got ' + JSON.stringify(A.item))
+if (/^[^#\s]+#(it:)?[\w.-]+$/.test(String(A.claim || ''))) A.claim = A.claim.split('#')[0]
+if (!A.claim || !/^([a-z][a-z0-9]*:)?[A-Za-z][\w.:′-]*$/.test(A.claim)) throw new Error('args.claim must be a registry id, got ' + JSON.stringify(A.claim))
 if (!A.home) throw new Error('args.home must be the Researcher home')
 const CLERK = 'researcher:review-clerk'
 const PROVER = 'researcher:prover'
@@ -339,8 +344,18 @@ async function launchModel(name, s) {   // s: {agentType (a clerk with a shell),
   LAUNCH_MODELS[name] = m
   return m
 }
-async function lostCause(opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
-  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${AR}/academy/scripts/lost_run.py --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType}\` once` +
+// lost_run.py is called in the main checkout, also by a pinned run (#187): it reads the session's records,
+// not the pinned code, and a workspace's permission rule names that one path
+const LOST_RUN_PY = `${AR.replace(/[\\/]\.worktrees[\\/]run-[0-9a-f]{12}$/, '')}/academy/scripts/lost_run.py`
+let lostAsked = 0
+function lostToken(prompt, label) {   // names this question on its command line: this run's args and prompt, hashed (a workflow has no random number)
+  const t = JSON.stringify([A, prompt, label, ++lostAsked])
+  let a = 0x811c9dc5, b = 0x1000193
+  for (let i = 0; i < t.length; i++) { a = Math.imul(a ^ t.charCodeAt(i), 0x01000193) >>> 0; b = Math.imul(b ^ a ^ i, 0x5bd1e995) >>> 0 }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0')
+}
+async function lostCause(prompt, opts, s) {   // {verdict: usage-limit | other | unknown, model, cause} of a run that returned nothing
+  const r = await launch(`WORKFLOW STAGE lost-run. Run \`py ${LOST_RUN_PY} --label "${opts.label.replace(/["$\`\\]/g, '')}" --agent ${opts.agentType} --token ${lostToken(prompt, opts.label)}\` once` +
     ' (python3 where there is no py' + (ROOT ? '' : '; <academy repo> is academy.root of the MCP tool workspace_get') +
     '). Fix nothing, whatever it prints: return its whole output verbatim.', { label: 'cause of ' + opts.label, phase: s.phase, agentType: s.agentType, schema: MODEL_OUT, effort: 'low' })
   const w = String(r ? r.output : '').trim().replace(/^```(?:json)?\s*/, '').replace(/\s*```$/, '')
@@ -353,7 +368,7 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
   const model = await launchModel(opts.agentType, s)
   const r = await launch(prompt, model ? Object.assign({}, opts, { exactModel: model }) : opts)
   if (r !== null || (model && model !== RETRY_FROM)) return r
-  const c = await lostCause(opts, s)   // model null: the agent file's, which only the record names
+  const c = await lostCause(prompt, opts, s)   // model null: the agent file's, which only the record names
   if (c.verdict !== 'usage-limit' || c.model !== RETRY_FROM) {
     s.notes.push(`${opts.label}: the ${c.model || model || 'max-tier'} run returned nothing (${c.verdict}: ${c.cause || 'no cause given'}); not relaunched`)
     return null
@@ -366,7 +381,7 @@ async function launchMax(prompt, opts, s) {   // launch(prompt, opts) on the lau
 }
 const fallbackLine = () => MODEL_FALLBACKS.length ? `; model fallback: ${MODEL_FALLBACKS.join(', ')}` : ''
 
-const out = { claim: A.claim, ticket: T || null, notes: [], launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
+const out = { claim: A.claim, item: ITEM || null, ticket: T || null, notes: [], launch_models: LAUNCH_MODELS, model_fallbacks: MODEL_FALLBACKS }
 const MODEL_STAGE = { agentType: CLERK, phase: 'Attempt', notes: out.notes }
 const end = async () => {
   if (!A.nested) out.ship = await ship({ role: 'researcher', ticket: T, done: !!(out.ticket_delivered || out.ticket_partial), instance: A.instance, topic: 'prove-' + A.claim,
@@ -629,6 +644,7 @@ const proved = await launchMax(`Prove ${A.claim} (home ${A.home}) in the attempt
   'the same items as Inputs and their status (an attempt without it is not complete and is not filed for review). ' + relatedBrief +
   (st.attempts.length ? `Earlier attempts: ${st.attempts.join(', ')} (a repair is this new attempt; the old ones stay). ` : '') +
   (attacked ? 'Read proofs/<id>/attack.md first. ' : '') +
+  (ITEM ? `The ticket asks for item ${ITEM} of ${A.claim}: prove that one. The new attempt is still the proof of the whole record: carry over the proofs of the other items as the current attempt has them, unchanged, and name in Gaps what is missing of them. ` : '') +
   (repair ? `This is a repair of a ${st.status} claim${T ? ' (ticket ' + T + ': tickets_get it)' : ''}: ${st.repair_ask || 'what the ticket asks'}. Fix exactly that in this new attempt, and make the record edits the ticket asks (the statement only if it asks). ` : '') +
   (d4Repair ? 'The GAP this repair answers named no single step: write ## Proof in the step form, with form: steps in the frontmatter (D4 (b), the human, 2026-12-02; references/notebook-editing.md, "Proof attempts in the step form"), so the next review can pin what fails; an attempt in prose is not complete. ' : '') +
   'A composite proof kept together (run-in Step or Case paragraphs) is written in the step form (form: steps; D4 (b)): one in prose is not complete. ' +

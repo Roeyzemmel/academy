@@ -98,8 +98,8 @@ subject-specific knowledge; it adds obligations and never removes one of the ste
    until it is established. A missing argument is still **GAP**: `add_dependency` names
    an existing result to rely on, never a step someone still has to prove. **A lemma
    that remains to be proved is a GAP, never an `add_dependency`**: each entry is a
-   registry id (`ns:id`) of a record that exists, or a `bib:key#pinpoint` of a published
-   result; anything else (a statement in words, a lemma to be written) the decision
+   registry id of a record that exists (`ns:id`, or one item of it, `ns:id#C1`), or a
+   `bib:key#pinpoint` of a published result; anything else (a statement in words, a lemma to be written) the decision
    table treats as GAP, with an anomaly.
 6. **Restatement drift.** Wherever the statement is restated (an introduction, a
    summary, a citing claim), compare hypothesis by hypothesis. A restatement that
@@ -227,7 +227,7 @@ ticket: <as in the brief, or none>
 
 `add_dependency` is optional (omit it or say `none` when the proof lists every input it
 uses); it goes only with CONFIRMED (step 5, "An unlisted input is a suggestion"), and each
-entry is an existing result: `ns:id` or `bib:key#pinpoint`, never words. A pinpoint is a
+entry is an existing result: `ns:id`, `ns:id#C1` or `bib:key#pinpoint`, never words. A pinpoint is a
 number with its kind and items, one result per entry (`bib:Ha02#Prop1.40(a)-(c)`, `bib:Ha02#§1.3
 Exercise 23`); a sentence after it, or two results joined by "and", is read as words, and
 the run then counts as GAP. What you rely on it for goes in the report.
@@ -269,7 +269,8 @@ hypotheses_used: <the H's the proof of some item uses, comma-separated, or none>
 ```
 
 for example `items: C1 CONFIRMED; C2 CONFIRMED modulo paper:lem:x; C3 GAP`. Every item
-gets an entry; an item's `modulo` lists only the inputs its own proof uses. The
+gets one entry, with no remark after its word (a line in another shape gives no item a
+status); an item's `modulo` lists only the inputs its own proof uses. The
 whole-run `verdict` is the weakest of the items' (GAP if any item is GAP) and `modulo`
 the union of theirs; `blocking` names the item (`C3: step 4 ...`). A hypothesis no
 item's proof uses is a finding (step 1): name it in the report, and give `gap_class:

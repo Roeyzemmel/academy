@@ -34,7 +34,11 @@ Scientist's `api-prober` afterwards.
    search, a known non-example.
 8. **Provenance.** The run is stamped first and saved last with its commit hash, its
    environment profile and the claim ids it bears on; the header's claims line
-   agrees; the commit is the one whose script you read.
+   agrees; the commit is the one whose script you read. The record's `Commit:` line opens
+   with that hash, a remark after it in brackets (`reviews.py decide` compares the hashes
+   and reports the remarks, #192). Only a harmless remark ("unchecked", "clean", "no
+   uncommitted changes") leaves the pair as it is; any other, or a second hash, leaves it
+   unresolved, so say anything more in the report.
 9. **Reuse.** No library code copied into the script; no hand-rolled version of
    something the lab's package or the upstream library already does; a slower
    fallback path carries a measured reason.

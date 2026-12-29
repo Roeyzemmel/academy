@@ -1,5 +1,8 @@
 """reviews.py -- where proof-review records live, and the statement hash.
 
+    py reviews.py resolve NS:NAME                     the registry id NAME stands for (#166):
+                                                      itself, or the record whose old label
+                                                      it is; the commands below refuse one
     py reviews.py hash --claim NS:ID                  the registry engine's statement hash of
                                                       a record: the one to pin a pass on (T-0464)
     py reviews.py hash --claim NS:ID --item KEY       the hash of one item of a structured
@@ -82,6 +85,10 @@ items) and a later repair diffs its step hashes against it. The command prints t
 level-1 steps and the step skeleton (each step's assertion with its ``BY`` / ``DEF``)
 that the workflow puts in the reviewers' brief; a proof without steps, or a statement
 with no attempt file (a tex proof), writes nothing and says why.
+
+**The item hashes of a structured record** (#200). ``new-pass`` writes them into
+``<pass>/items.json`` (:func:`pass_items`): the run records carry the whole statement's
+hash only.
 
 **A paper statement's attempt** (#176). A notebook claim's proof is an attempt file, so
 the attempt run A reviewed is a path the pass records in its repair ask; a paper label's
@@ -333,6 +340,106 @@ def registry_statement(subject):
     if text is None or not h:
         return None, None
     return text, h
+
+
+def resolve_subject(subject):
+    """``(registry id, why)`` of the record ``subject`` names (#166): the id itself, or the
+    record it is another name of -- an old label the registry resolves (a notebook's
+    ``aliases``), or for a paper a second ``\\label`` of the statement that carries the
+    record's. The id is None when there is none, or more than one, and ``why`` says so. An id
+    with an ending the registry only drops (``GEO-31b`` read as ``GEO-31``) is none."""
+    ns, name = split_subject(subject)
+    if not ns:
+        return None, "%r is not a namespaced id (ns:id)" % subject
+    st = _registry_store(ns)
+    if st is None:
+        return None, "the registry of %s cannot be read (no home, or no engine)" % ns
+    try:
+        rid, _exact = st.lookup(name)
+        if rid is not None and _ending_dropped(st, name):
+            return None, "%s is no record of %s (%s:%s, without the ending, is another statement)" % (
+                subject, ns, ns, rid)
+        if rid is not None:
+            return "%s:%s" % (ns, rid), ""
+        named = _same_environment(ns, st, name)
+    except Exception as exc:
+        return None, "the registry of %s cannot be read (%s)" % (ns, exc)
+    if len(named) == 1:
+        return "%s:%s" % (ns, named[0]), ""
+    if named:
+        return None, "%s stands on the statement of several records (%s): name one" % (
+            subject, ", ".join("%s:%s" % (ns, n) for n in named))
+    return None, "no record of %s has the id or the old label %s" % (ns, name)
+
+
+def _ending_dropped(st, name):
+    """Whether the notebook found ``name`` only by dropping its last letter or prime
+    (``s1kb.lookup``): the name itself is neither an id nor an old label."""
+    kb = getattr(st, "kb", None)
+    if kb is None or name in st.records:
+        return False
+    from registry.profiles import s1kb
+    return s1kb.normalize(name) not in kb.by_norm
+
+
+#: the statement environments of a paper whose ``author.theorems.all`` names none (pinned.py's)
+STATEMENT_ENVS = ("thm", "prop", "lem", "fact", "cor", "conj", "defn", "rmk", "ex", "exc", "exer",
+                  "quest", "claim", "claim*", "problem", "case")
+_RE_COMMENT = re.compile(r"(?<!\\)((?:\\\\)*)%[^\n]*")
+_RE_VERBATIM = re.compile(r"\\begin\{(verbatim\*?|lstlisting|minted|comment)\}.*?\\end\{\1\}", re.S)
+_RE_ENV_OR_LABEL = re.compile(r"\\(begin|end|label)\s*\{([^{}]*)\}")
+
+
+#: the labels of a statement's parts, never another name of the statement
+_PART_LABELS = ("it:", "eq:", "diag:", "fig:", "tab:", "sec:")
+
+
+def statement_labels(text, envs=STATEMENT_ENVS):
+    """``[[label]]``: for each statement environment of a LaTeX ``text``, the labels that stand
+    directly in it, between its ``\\begin`` and the ``\\end`` that matches it. Not a label of a
+    list or an equation inside it (``it:``, ``eq:``, .. wherever they stand), or one of an
+    environment never closed."""
+    out, stack = [], []
+    for m in _RE_ENV_OR_LABEL.finditer(_RE_VERBATIM.sub("", _RE_COMMENT.sub(r"\1", text))):
+        kind, name = m.group(1), m.group(2).strip()
+        if kind == "begin":
+            stack.append((name, []))
+        elif kind == "label":
+            if stack and not name.startswith(_PART_LABELS):
+                stack[-1][1].append(name)
+        elif any(e == name for e, _ls in stack):
+            while stack[-1][0] != name:
+                stack.pop()
+            env, labels = stack.pop()
+            if env in envs and labels:
+                out.append(labels)
+    return out
+
+
+def _same_environment(ns, st, label):
+    """The records of the paper ``ns`` whose own label stands on the statement that carries
+    ``label`` too (:func:`statement_labels`)."""
+    from registry.profiles import fsl
+    if _namespace_home(ns)[1] != "paper":
+        return []
+    try:
+        named = ((ex.ac.load_config(str(st.home)).get("author") or {}).get("theorems") or {}).get("all") or []
+    except ex.ac.AcademyError:
+        named = []
+    envs = set(STATEMENT_ENVS) | set(named)
+    return sorted({x for t in fsl._paper_texts(st.home) for ls in statement_labels(t, envs)
+                   if label in ls for x in ls if x in st.records})
+
+
+def _other_name(subject):
+    """The refusal for a ``subject`` that is only another name of a record, or an id with an
+    ending no record has; '' otherwise."""
+    rid, why = resolve_subject(subject)
+    if rid is None:
+        return why if "without the ending" in why else ""
+    if rid == str(subject).strip():
+        return ""
+    return "%s is another name of %s: use that id (a pass and its runs are filed under it)" % (subject, rid)
 
 
 def supersedes_closure(subject, supersedes_of=None, limit=64):
@@ -1037,6 +1144,47 @@ def registry_item_hashes(subject):
         return None, {}
 
 
+#: the pass's item hashes (#200), beside its run records
+ITEMS_FILE = "items.json"
+
+
+def pass_items(home, subject, pass_name, read=None):
+    """Write the item hashes of a structured record into the pass folder (#200) and return
+    the file's path ('' when nothing is written: a record without items, an unreadable
+    registry, a pass where a run landed): ``{"subject", "pass", "statement_hash", "shared",
+    "items": {key: item hash}}``, the statement the pass reviews, item by item. A run record
+    carries the whole statement's hash only, so which items a later rewording left as they
+    were could not be told. Like :func:`pass_snapshot`, (re)written until a run lands, never
+    after. ``read(subject)`` replaces the registry. It gives no status: the keeper still asks
+    for a pass on the current whole statement (``registry.core.itemread.unconfirmed``)."""
+    d = pass_dir(home, subject, pass_name)
+    if os.path.isdir(d) and any(RE_RUN_FILE.match(f) or f in CLOSERS for f in os.listdir(d)):
+        return ""
+    got = (read or registry_structure)(subject)
+    if not got or not got.get("items"):
+        return ""
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, ITEMS_FILE)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(dict({"subject": subject, "pass": pass_name}, **got), fh, indent=1,
+                  ensure_ascii=False)
+        fh.write("\n")
+    return path
+
+
+def registry_structure(subject):
+    """``{"statement_hash", "shared", "items"}`` of a structured record, or None."""
+    ns, name = split_subject(subject)
+    st = _registry_store(ns) if ns else None
+    try:
+        rid, exact = st.lookup(name) if st is not None else (None, False)
+        s = st.structure(rid) if rid is not None and exact else None
+        return {"statement_hash": st.statement_hash(rid), "shared": s["shared"],
+                "items": dict(s["hashes"])} if s else None
+    except Exception:        # noqa: BLE001 -- best effort: the pass opens without the file
+        return None
+
+
 def main(argv=None):
     ex.utf8_stdout()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -1049,6 +1197,9 @@ def main(argv=None):
     g.add_argument("--file", help="hash this text as given (a statement no longer in "
                                   "the registry, e.g. a reword pass's old.txt)")
     g.add_argument("--text")
+    rs = sub.add_parser("resolve", help="the registry id SUBJECT names: itself, or the record "
+                        "whose old label (or, in a paper, second label) it is (#166)")
+    rs.add_argument("subject")
     h.add_argument("--item", help="with --claim: the hash of this item of a structured "
                                   "record (#127)")
     d = sub.add_parser("dir")
@@ -1144,6 +1295,18 @@ def main(argv=None):
         inst, why = dt.researcher_for(args.subject, ws, bears, args.party)
         print(json.dumps({"instance": inst, "why": why}))
         return 0
+    if args.cmd == "resolve":
+        rid, why = resolve_subject(args.subject)
+        if rid is None:
+            sys.stderr.write("reviews: refused: %s\n" % why)
+            return 1
+        print(rid)
+        return 0
+    other = _other_name(args.claim if args.cmd == "hash" else args.subject) if args.cmd in (
+        "hash", "new-pass", "snapshot", "steps-json") and (args.cmd != "hash" or args.claim) else ""
+    if other:
+        sys.stderr.write("reviews: refused: %s\n" % other)
+        return 1
     if args.cmd == "hash":
         if args.claim:
             if not split_subject(args.claim)[0]:
@@ -1181,11 +1344,16 @@ def main(argv=None):
         return 2
     if args.cmd == "new-pass":
         try:
-            print(open_pass(home, args.subject, args.ticket, reword_of=args.reword_of,
-                            base_subject=args.base_subject))
+            name = open_pass(home, args.subject, args.ticket, reword_of=args.reword_of,
+                             base_subject=args.base_subject)
         except Refused as exc:
             sys.stderr.write("reviews: refused: %s\n" % exc)
             return 1
+        try:
+            pass_items(home, args.subject, name)
+        except OSError as exc:
+            sys.stderr.write("reviews: %s not written: %s\n" % (ITEMS_FILE, exc))
+        print(name)
         return 0
     if args.cmd == "reword-brief":
         old = _read(args.old_file) if args.old_file else args.old_text

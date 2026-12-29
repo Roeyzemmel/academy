@@ -90,7 +90,9 @@ ticket kind, Priority, Agenda, Block; `--check` proves it covers every kind and 
 `--live` reports what a live Project lacks; `fields_for(meta)` is a ticket's values). The runbook is
 `/academy:board-migrate`. Templates: `academy/templates/github-board/.github/`, rendered
 into the repository that holds the issues (`board.repo`) by `board_templates.py render --out <repo>` (the issue form's
-instance dropdown is filled from workspace.json, instances + `human`; `check` reports drift).
+instance dropdown is filled from workspace.json, instances + `human`; the code the workflow runs
+is copied to `.github/academy/`; `check` reports drift, and bootstrap warns when that copy is not
+this academy's: render again after an academy update that changes the ticket rules, #162).
 
 ## Native relations
 

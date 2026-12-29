@@ -51,3 +51,15 @@ home.
   (`/researcher:review-experiment`) before it is cited, and only a settled lab claim
   (`supported` with its bound and class, `refuted`, or `dropped`) answers a question; an
   `open` one does not, whatever its jobs say.
+
+## The paper's registry records: what is the Author's to edit
+
+The records (`claims/`) are in this home. A status, a retirement or a supersession is the
+claim-keeper's, asked through the Expert with `final_to: researcher`; a `modulo` says what a
+status rests on, so it is no naming field either. The **naming fields**, `aliases` (the old label of a statement whose
+label changed) and `where` (its section file), are the Author's own edit: no keeper tool
+writes them, and the Expert's inbox rejects such an ask (#177). File them as an `apply`
+ticket to this instance, or make them in the batch that moves or relabels the statement,
+then run `registry.py check`. An alias is another label of the **same** statement, never a
+way to give a different statement a record's status; a reworded statement keeps owing its
+reword review (`registry.py stale`), a `verify` ticket.

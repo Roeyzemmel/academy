@@ -19,7 +19,8 @@ The table (from the old /paper:verify, in the academy's verdict words):
 | CONFIRMED (modulo X) | CONFIRMED modulo Y, still different after the mechanical reduction, no blocking step | ``settle-dependencies``: no status yet; the dependency-settler classifies each differing input (``differing_inputs``), ``settle_deps.py`` checks and applies it (#121) |
 | CONFIRMED (modulo X) | CONFIRMED modulo Y, a run naming a blocking step | ``disagreement`` |
 | CONFIRMED | GAP | ``disagreement``: no status; file the weaker run's blocking step |
-| CONFIRMED over a weaker item, or paired with such a run | | where the whole verdicts decide (a run gives no ``items:``), that run is read as its weakest item, with an anomaly: never a status |
+| CONFIRMED over a weaker item, or paired with such a run | | where the whole verdicts decide (a run gives no ``items:``), that run is read as its weakest item and modulo its items' inputs too (#190), with an anomaly: never a status from the stronger word |
+| a whole verdict weaker than every item the run gives | any | the whole verdict decides, by the rows here, with an anomaly: no item gets a status (#190) |
 | DISPROVED (either run) | any | ``disproved``: no status; the counterexample goes to the human at once |
 | GAP | not run | ``single-negative``: no status; A's blocking step is the repair item; B skipped by design |
 | PLAUSIBLE (either run) | any non-DISPROVED | ``degraded``: a fallback verdict never counts; re-run that run on a primary |
@@ -79,7 +80,8 @@ X; C3 GAP``): each item by the table above on its own entries, the whole outcome
 derived (``decide_items``: all confirmed -> ``confirmed``; all confirmed or
 confirmed-modulo -> ``confirmed-modulo`` with the union; an item awaiting B ->
 ``awaiting-b``; else ``per-item``, with ``items`` and ``proposed_items``). Each item's
-grounds carry ``item`` and ``item_hash``. A run without ``items:`` on a structured
+grounds carry ``item`` and ``item_hash``. An input of a run's own modulo line that none of
+its items lists is read on every item it CONFIRMED (#190). A run without ``items:`` on a structured
 record falls back to the whole-statement decision, with ``items_note``. A run A that is
 CONFIRMED on at least one item launches B (``should_launch_b``). A suggested dependency
 (``add_dependency`` of a run CONFIRMED as a whole) is not decided per item (#182): the
@@ -95,7 +97,8 @@ consistency checks first: a level-1 step without a word is the anomaly
 ``steps-incomplete``; an item (or the statement) a run calls CONFIRMED while a step of its
 closure is weaker is an anomaly, and the item is read at the weaker word (a GAP item then
 routes as any GAP); a CONFIRMED item lacking a modulo its closure's steps carry is read
-modulo it too; a ``blocking`` must name a step the run calls GAP; and (D8 (b)) the
+modulo it too; a step outside every item's closure (#202) adds its inputs to the whole's,
+read on every CONFIRMED item, and its weaker word to ``steps_note``; a ``blocking`` must name a step the run calls GAP; and (D8 (b)) the
 closure's proposed modulo and hypotheses against the run's item modulo and
 ``hypotheses_used`` are anomalies only, the run's word deciding. When A and B disagree,
 the steps where their words differ are named in the summary and on every item to file
@@ -133,10 +136,10 @@ Mechanical rules applied before the table:
   (``definition`` / ``def`` / ``defn``, looked up through the registry engine), or, when
   the registry cannot be read or has no such record, when its label starts with
   ``defn:`` / ``def:`` or its id with ``DEF-``. A ``bib:`` input is never one.
-* One input, one spelling (#103): before any comparison every modulo list (and
-  ``--established``) is normalised by ``normalise_modulo``: split only on top-level
-  commas (a list landed split inside brackets is rejoined), a pointer's trailing text
-  dropped, an unqualified label qualified with the subject's namespace, an alias
+* One input, one spelling (#103): before any comparison every modulo list (a run's own,
+  its items' and its steps', #191, and ``--established``) is normalised by
+  ``normalise_modulo``: split only on top-level commas (a list landed split inside
+  brackets is rejoined), a pointer's trailing text dropped, an unqualified label qualified with the subject's namespace, an alias
   resolved to its record id, and a pinpoint's punctuation between word and number
   removed (``#Thm-2.6`` = ``#Thm2.6``). A ``disagreement`` that remains carries
   ``modulo_options``: the union and the intersection, the ruling's two options.
@@ -312,7 +315,7 @@ def _split_list(v):
         items = _split_top(s)
     out = []
     for it in items:
-        it = str(it).strip().strip("`'\"")
+        it = ac.unquoted(it)
         if it and it.lower() not in NONE_WORDS:
             out.append(it)
     return out
@@ -399,7 +402,9 @@ def parse_verdict_block(text):
         if not m:
             break
         last = m.group(1).lower()
-        out[last] = m.group(2)
+        # a second ``items:`` line is read too (#195): the reader names an item given twice
+        out[last] = "%s; %s" % (out[last], m.group(2)) if last == "items" and out.get(last) \
+            else m.group(2)
     return out or None
 
 
@@ -454,7 +459,9 @@ def parse_record(text):
     rec["mode"] = rec["mode"].strip().lower()
     sc = rec["reword_scope"].strip().lower()
     rec["reword_scope"] = sc if sc in REWORD_SCOPES else ""
-    rec["items"], rec["item_problems"] = parse_items(rec["items"])
+    line = ac.items_line(text) or rec["items"]
+    rec["items_line"] = "" if isinstance(line, dict) else str(line)
+    rec["items"], rec["item_problems"] = parse_items(line)
     rec["steps"], rec["step_problems"] = parse_steps(rec["steps"])
     hu = rec["hypotheses_used"]
     rec["hypotheses_used"] = [] if str(hu).strip().lower() in NONE_WORDS \
@@ -462,13 +469,11 @@ def parse_record(text):
     return rec
 
 
-RE_ITEM_MODULO = re.compile(r"(?i)^modulo\b\s*")
-
-
 def parse_items(v):
     """``({key: {"verdict": W, "modulo": [...]}}, problems)`` of a VERDICT block's
     ``items:`` line (#127): entries separated by ``;``, each ``KEY VERDICT [modulo a, b]``
-    (``KEY:`` and an ``it:`` prefix on a paper label are read past). Empty for none."""
+    (``KEY:`` and an ``it:`` prefix on a paper label are read past). Empty for none. A line
+    with a problem gives no item a status (:func:`_unread_items`)."""
     return _entries(v, "items")
 
 
@@ -487,51 +492,32 @@ def parse_steps(v):
 
 
 def _entries(v, what, key_ok=None, key_hint=""):
-    """The ``KEY VERDICT [modulo ids]`` entries of an ``items:`` or ``steps:`` line."""
-    if isinstance(v, dict):
+    """The ``KEY VERDICT [modulo ids]`` entries of an ``items:`` or ``steps:`` line, by the
+    academy's one strict reader (``academy_common._verdicts``, #195: the keeper and the
+    landing hook read the line with it too)."""
+    if isinstance(v, dict) and all(isinstance(e, dict) and e.get("verdict") for e in v.values()):
         return v, []
-    s = str(v or "").strip()
-    if s.lower() in NONE_WORDS:
-        return {}, []
-    out, probs = {}, []
-    depth, cur, parts = 0, [], []
-    for ch in s:
-        if ch in _OPEN:
-            depth += 1
-        elif ch in _CLOSE:
-            depth = max(0, depth - 1)
-        elif ch == ";" and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-            continue
-        cur.append(ch)
-    parts.append("".join(cur))
-    for part in parts:
-        toks = part.strip().split(None, 2)
-        if not toks:
-            continue
-        key = toks[0].rstrip(":")
-        if what == "items" and key.startswith("it:"):
-            key = key[3:]
-        word = norm_verdict(toks[1]) if len(toks) > 1 else ""
-        if not key or not word:
-            probs.append("%s entry %r is not `KEY VERDICT [modulo ids]`" % (what, part.strip()))
-            continue
-        if key_ok is not None and not key_ok(key):
-            probs.append("%s entry %r: %s is not %s" % (what, part.strip(), key, key_hint))
-            continue
-        rest = toks[2] if len(toks) > 2 else ""
-        mod = []
-        if rest.strip():
-            if not RE_ITEM_MODULO.match(rest.strip()):
-                probs.append("%s entry %r: after the verdict only `modulo ids`"
-                             % (what, part.strip()))
-            else:
-                mod = _split_list(RE_ITEM_MODULO.sub("", rest.strip(), count=1))
-        if key in out:
-            probs.append("%s entry %s is given twice" % (what, key))
-        out[key] = {"verdict": word, "modulo": mod}
-    return out, probs
+    return ac.verdict_entries(v, what, key_ok, key_hint)
+
+
+def _unread_items(rec):
+    """``(rec, note)``: a run whose ``items:`` line has a problem gives no item a word
+    (#195): what the line meant to say of any item is not known, so the run is read on the
+    whole statement, no stronger than any verdict word the line holds. One that is still
+    CONFIRMED then has no readable verdict (``problems``: the outcome is ``incomplete`` and
+    the run is relaunched); a GAP or a DISPROVED keeps its route."""
+    if not rec or rec.get("problems") or not rec.get("item_problems"):
+        return rec, ""
+    said = [v["verdict"] for v in (rec.get("items") or {}).values()]
+    said += ac.line_words(rec.get("items_line") or "; ".join(rec["item_problems"]))
+    word = ac.weakest_word([rec["verdict"]] + said)
+    why = "its items line cannot be read (%s)" % "; ".join(rec["item_problems"])
+    out = dict(rec, items={}, verdict=word)
+    if word == "CONFIRMED":
+        out["problems"] = [why + ": it confirms nothing; relaunch the run"]
+        return out, ""
+    return out, "run %s: %s: no item gets a word from it, and the run is read as %s" % (
+        rec.get("run") or "?", why, word)
 
 
 def is_reword(rec):
@@ -569,7 +555,8 @@ def follow_up(item, subject="", producer_role="", rec=None):
     """The ticket a ``file_items`` entry becomes: ``{kind, to_role, final_to, gap_class,
     why}``. roster-rules.md "Role cut", rule 3: hypothesis-level findings, statement
     changes and missing arguments go to the Researcher as ``prove`` tickets with the
-    falsifier; a counterexample goes to the human; a ``wording`` finding alone goes back
+    falsifier (an existing input the proof only fails to cite is no missing argument: for a
+    paper's tex proof, an ``apply`` ticket to its Author, #179); a counterexample goes to the human; a ``wording`` finding alone goes back
     to the statement's owner."""
     kind = item.get("kind")
     gc = item.get("gap_class") or gap_class(rec)
@@ -577,8 +564,15 @@ def follow_up(item, subject="", producer_role="", rec=None):
         return {"kind": "decision", "to_role": "human", "final_to": None, "gap_class": gc,
                 "why": "a counterexample goes to the human at once"}
     if kind == "verify-input":
-        return {"kind": "verify", "to_role": "expert", "final_to": None, "gap_class": gc,
-                "why": "an input that is itself a proof to review"}
+        # #172: the title names the input alone (a verify ticket's title is where its claim is
+        # read), the citing claim is in the ask; a card has no proof to review
+        i = item.get("text") or ""
+        card = i.startswith("bib:")
+        return {"kind": "cite" if card else "verify", "to_role": "expert", "final_to": None,
+                "gap_class": gc, "title": "%s %s" % ("Cite" if card else "Verify", i),
+                "ask": "Establish %s, a modulo input of %s." % (i, subject or "the claim"),
+                "why": "an input that is a library card: its verdict, or a better pinpoint"
+                       if card else "an input that is itself a proof to review"}
     if kind == "definition-input":
         # #103 (the coordinator's decision on the review of 47ab60e): a definition has no
         # status to verify; the human says once per definition whether it is notation-only
@@ -609,6 +603,15 @@ def follow_up(item, subject="", producer_role="", rec=None):
     if kind == "add-dependency":
         # 2026-11-20: the producer adds exactly these to the proof and its depends_on; the
         # verify ticket waits on it, and run B then reviews the amended proof (amend mode)
+        if producer_role == "author":
+            # #179: the proof is the paper's tex, which no Researcher edits, and the Author's
+            # inbox rejects a prove ticket; citing an existing input is an edit already
+            # decided, no new argument
+            return {"kind": "apply", "to_role": "author", "final_to": None,
+                    "mode": "repair", "gap_class": "proof",
+                    "why": "a dependency the paper's proof relies on but does not cite: its "
+                           "Author cites it in the tex proof and adds it to depends_on (an "
+                           "apply ticket: no new argument); it files no verify ticket"}
         return {"kind": "prove", "to_role": "researcher",
                 "final_to": "scientist" if producer_role == "scientist" else None,
                 "mode": "repair", "gap_class": "proof",
@@ -669,7 +672,7 @@ def definition_head(item):
     ``#`` pinpoint removed. ``s1:GEO-9 (clause 2)`` -> ``s1:GEO-9``,
     ``paper:defn:c#labelled-points`` -> ``paper:defn:c``; ``""`` for a ``bib:`` card or
     free text."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     s = RE_NOTATION_MARK.sub("", s)
     if not s or s.startswith("bib:"):
         return ""
@@ -942,7 +945,7 @@ def dependency_ok(item, exists=None):
     free text after it). A statement in words, a bare unqualified id, a pointer phrase or
     anything carrying an open ``[CHECK ...]`` is not a dependency: a lemma that remains to
     be proved is a GAP (#121: the 93e5325 report)."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if has_open_check(s):
         return False
     head, hash_, pin = s.partition("#")
@@ -994,7 +997,7 @@ def canon_input(item, subject="", canon=None):
     its record id (``canon``, default ``registry_canonical``: exact ids and registered
     aliases only). Pointer text (``lem:y (first clause)``) is kept as written: it may
     restrict the input."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if not s:
         return s
     head, hash_, pin = s.partition("#")
@@ -1195,7 +1198,7 @@ def _result_head(item, subject="", canon=None):
     normalised, #103, before anything is looked up); ``bib:LMW16#§2.3 Example`` is whole
     (a pinpoint of words); free text gives ``("", False)``. The open-check mark is not
     looked at here (``has_open_check``)."""
-    s = " ".join(str(item or "").split()).strip("`'\"")
+    s = ac.unquoted(item)
     if dependency_ok(s):
         return s, False
     tok = re.split(r"\s|\(|\[", s, maxsplit=1)[0]
@@ -1345,8 +1348,11 @@ def effective(rec, primary=None):
 
 def should_launch_b(rec_a, primary=None):
     """Run B is launched only after a positive run A (CONFIRMED on a primary): on a
-    structured record (#127), A CONFIRMED on at least one item."""
-    if not rec_a or rec_a["problems"]:
+    structured record (#127), A CONFIRMED on at least one item, unless its whole verdict is
+    weaker than every item (#190: that word decides) or its ``items:`` line cannot be read
+    (#195: it is relaunched, or its weaker word filed)."""
+    rec_a, _note = _unread_items(rec_a)
+    if not rec_a or rec_a["problems"] or _whole_weaker(rec_a):
         return False
     if effective(rec_a, primary)[0] == "CONFIRMED":
         return True
@@ -1414,6 +1420,20 @@ def researcher_for(subject, workspace, bears_on=(), parties=()):
                      "ticket's parent chain names one: the human decides" % subject)
 
 
+def _hand_checked(res, given, established_of):
+    """Writes into every grounds of ``res`` the citations of ``--established`` that the
+    registry itself does not show established (``established``): the claim-keeper checks them
+    against the card's pinpoint field, and otherwise reads them as lost."""
+    cites = [x for x in given if x.startswith("bib:")]
+    if cites and established_of is not None:
+        known = established_of(cites)
+        cites = [x for x in cites if x not in known]
+    if cites:
+        for r in [res] + list((res.get("items") or {}).values()):
+            if r.get("grounds"):
+                r["grounds"]["established"] = list(cites)
+
+
 def _grounds(recs, modulo, note, producer_role=""):
     rows = [{"verdict": r["_eff"], "run_id": r.get("run_id") or "",
              "statement_hash": r.get("statement_hash") or "",
@@ -1431,49 +1451,43 @@ def _grounds(recs, modulo, note, producer_role=""):
 
 
 def _canon_rec(rec, canon):
-    if not rec or not any(rec.get(k) for k in LIST_FIELDS):
+    """``rec`` with every modulo list in canonical spelling: its own (``LIST_FIELDS``), its
+    items' and its steps' (#191: a list left as written was a second input to every
+    comparison, and never matched an established one). ``_item_inputs``: what the items and
+    steps name, for :func:`_all_inputs`."""
+    if not rec or not any(rec.get(k) for k in LIST_FIELDS + ("items", "steps")):
         return rec
+    subj = rec.get("subject")
     out = dict(rec)
     for k in LIST_FIELDS:
         if rec.get(k):
-            out[k] = normalise_modulo(rec[k], rec.get("subject"), canon)
+            out[k] = normalise_modulo(rec[k], subj, canon)
     if out.get("modulo") != list(rec.get("modulo") or []):
         out["modulo_as_written"] = list(rec["modulo"])
+    named = []
+    for k in ("items", "steps"):
+        if rec.get(k):
+            out[k] = {n: dict(v, modulo=normalise_modulo(v.get("modulo"), subj, canon))
+                      for n, v in rec[k].items()}
+            named += [m for v in out[k].values() for m in v["modulo"] if m not in named]
+    out["_item_inputs"] = named
     return out
 
 
-def _canon_pair(rec_a, rec_b, canon, primary=None):
-    """The items' modulo lists of a pair the amend table decides, in canonical spelling too:
-    it adds them to the runs' own (``_read_by_items``), where another spelling would be a
-    second input. A blind pair is left as it is: ``decide_items`` reads its items."""
-    if not _amend_pair(rec_a, rec_b, primary):
-        return rec_a, rec_b
-    out = []
-    for rec in (rec_a, rec_b):
-        if rec and rec.get("items"):
-            rec = dict(rec, items={
-                k: dict(v, modulo=normalise_modulo(v.get("modulo"), rec.get("subject"), canon))
-                for k, v in rec["items"].items()})
-            rec["_item_inputs"] = [m for v in rec["items"].values() for m in v["modulo"]]
-        out.append(rec)
-    return tuple(out)
-
-
-def _canon_chain(rec, canon, depth=0, primary=None):
+def _canon_chain(rec, canon, depth=0):
     """``_canon_rec`` on ``rec`` and on every record of its reword chain (``_base``)."""
-    out = _canon_rec(rec, canon)
+    out = _unread_items(_canon_rec(rec, canon))[0]
     if out and out.get("_base") and depth < MAX_CHAIN:
         ba, bb, notes = out["_base"]
         out = dict(out)
-        out["_base"] = _canon_pair(_canon_chain(ba, canon, depth + 1, primary),
-                                   _canon_chain(bb, canon, depth + 1, primary),
-                                   canon, primary) + (notes,)
+        out["_base"] = (_canon_chain(ba, canon, depth + 1),
+                        _canon_chain(bb, canon, depth + 1), notes)
     return out
 
 
 def _all_inputs(recs, depth=0):
-    """Every modulo / suggested input of ``recs`` (their items' too, for the amend table:
-    ``_canon_pair``) and of their reword chains (canonical, in first-seen order)."""
+    """Every modulo / suggested input of ``recs`` (their items' and steps' too) and of
+    their reword chains (canonical, in first-seen order)."""
     out = []
     for r in recs:
         if not r:
@@ -1516,6 +1530,9 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     gives what is left its admissibility facts (``exists`` reads existence there, and a
     None from it is "not shown"); without it nothing is dropped.
 
+    A run whose ``items:`` line has a problem gives no item a word (:func:`_unread_items`,
+    #195).
+
     ``items_of`` (qid -> ``{"hash": whole hash, "items": {key: {"hash", "status"}}}`` or
     None; the CLI passes ``registry_items``) names a structured record's items (#127):
     a blind pass whose runs carry ``items:`` is then decided per item
@@ -1533,38 +1550,39 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     against the items (#127, phase 3c: :func:`check_steps`); ``steps_file`` is its path,
     for the result. Without it (a proof without steps, a pass opened before 3c) nothing
     changes. A reword or amend pass is not checked."""
-    rec_a = _canon_rec(rec_a, canon)
-    rec_b = _canon_rec(rec_b, canon)
-    dep_notes = []
+    rec_a, ua = _unread_items(_canon_rec(rec_a, canon))
+    rec_b, ub = _unread_items(_canon_rec(rec_b, canon))
+    dep_notes = [n for n in (ua, ub) if n]
     rec_a = _check_deps(rec_a, exists, dep_notes)
     rec_b = _check_deps(rec_b, exists, dep_notes)
-    rec_a, rec_b = _canon_pair(rec_a, rec_b, canon, primary)
     if base:
-        base = tuple(_canon_chain(r, canon, primary=primary) for r in base)
-        base = _canon_pair(*(base + (None, None))[:2], canon, primary) + base[2:]
+        base = tuple(_canon_chain(r, canon) for r in base)
     est_info = {}
+    subj = (rec_a or {}).get("subject") or ""
+    established = normalise_modulo(established, subj, canon)
     if established_of is not None:
-        subj = (rec_a or {}).get("subject") or ""
         cands = _all_inputs([rec_a, rec_b] + list(base or ()))
         try:
             est_info = dict(established_of(cands, subj) or {})
         except Exception:        # noqa: BLE001 -- the registry read is best effort
             est_info = {}
-        established = list(normalise_modulo(established, subj, canon)) + sorted(est_info)
+        established += sorted(est_info)
+    rec_a, rec_b = _keep_whole(rec_a), _keep_whole(rec_b)
     step_info = None
     if steps and (steps.get("steps") or steps.get("_error")) and not is_reword(rec_a) \
             and not (is_amend(rec_a) or is_amend(rec_b)):
-        subj = (rec_a or {}).get("subject") or ""
-        rec_a, rec_b, step_info = check_steps(
-            rec_a, rec_b, steps, normalise_modulo(established, subj, canon))
+        rec_a, rec_b, step_info = check_steps(rec_a, rec_b, steps, established)
     whole_a, whole_b, weak_notes = rec_a, rec_b, []
     if not is_reword(rec_a) and not _amend_pair(rec_a, rec_b, primary):
         reg = items_of(rec_a["subject"]) if items_of is not None and (rec_a or {}).get(
             "subject") else None
-        keys, short, weak = _item_keys(rec_a, rec_b, reg)
-        if not keys or short or weak:       # the whole verdicts decide, not the items
-            (whole_a, na), (whole_b, nb) = _no_stronger(rec_a), _no_stronger(rec_b)
-            weak_notes = [n for n in (na, nb) if n]
+        keys, short, weak, over = _item_keys(rec_a, rec_b, reg)
+        if not keys or short or weak or over:    # the whole verdicts decide, not the items
+            (whole_a, na), (whole_b, nb) = _read_by_items(rec_a), _read_by_items(rec_b)
+        else:
+            (rec_a, na), (rec_b, nb) = _whole_inputs(rec_a), _whole_inputs(rec_b)
+            whole_a, whole_b = rec_a, rec_b
+        weak_notes = [n for n in (na, nb) if n]
     res = _decide_canon(whole_a, whole_b, established, primary, producer_role, kind_of, base,
                         base_notes, canon, links_of, exists, tags_of)
     res["anomalies"] = weak_notes + list(res.get("anomalies") or [])
@@ -1640,20 +1658,60 @@ def _item_rec(rec, key):
 _ITEM_FINAL = ("confirmed", "confirmed-modulo")
 
 
+def _keep_whole(rec):
+    """``rec`` with its whole verdict and modulo line, as the run wrote them, kept beside
+    what the steps make of them (``check_steps``)."""
+    if not rec or not rec.get("items"):
+        return rec
+    return dict(rec, _whole={"verdict": rec["verdict"], "modulo": list(rec["modulo"])})
+
+
+def _whole_weaker(rec):
+    """The run's whole verdict when it is weaker than every item it gives, '' otherwise
+    (#190; the whole verdict is the weakest of the items', #127): it names a doubt that no
+    item carries, so the items alone would drop it."""
+    items = (rec or {}).get("items") or {}
+    if not items or rec.get("problems"):
+        return ""
+    whole = (rec.get("_whole") or rec)["verdict"]
+    _key, low = _weakest((k, v["verdict"]) for k, v in items.items())
+    return whole if WORD_RANK.get(whole, 3) < WORD_RANK[low] else ""
+
+
+def _whole_inputs(rec):
+    """``(rec, note)``: a run decided per item, with the inputs of its own modulo line that
+    no item lists read on every item it CONFIRMED (#190): which item rests on them is not
+    said, and dropping them made the item ``proved``."""
+    items = (rec or {}).get("items") or {}
+    if not items or rec.get("problems"):
+        return rec, ""
+    listed = {m for v in items.values() for m in v.get("modulo") or ()}
+    more = [m for m in (rec.get("_whole") or rec)["modulo"] if m not in listed]
+    on = [k for k, v in items.items() if v["verdict"] == "CONFIRMED"]
+    if not more or not on:
+        return rec, ""
+    out = dict(rec, items={k: dict(v, modulo=list(v.get("modulo") or []) + more)
+                           if k in on else v for k, v in items.items()})
+    return out, ("run %s: its modulo line lists %s, which no item lists: read on every item it "
+                 "calls CONFIRMED (%s)" % (rec.get("run") or "?", ", ".join(more),
+                                           ", ".join(on)))
+
+
 def _item_keys(rec_a, rec_b, reg=None):
-    """``(keys, short, weak)`` for a blind pass decided per item: the items (the structured
-    record's, else the first run's that gives some; empty when no run does), the readable
-    runs that leave one out, and the further items, not among them, that a run calls weaker
-    than CONFIRMED. With ``short`` or ``weak`` the whole statement is decided instead."""
+    """``(keys, short, weak, over)`` for a blind pass decided per item: the items (the
+    structured record's, else the first run's that gives some; empty when no run does), the
+    readable runs that leave one out, the further items, not among them, that a run calls
+    weaker than CONFIRMED, and the runs whose whole verdict is weaker than every item of
+    theirs. With ``short``, ``weak`` or ``over`` the whole statement is decided instead."""
     recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
     given = [r for r in recs if r.get("items")]
     if not given:
-        return [], [], []
+        return [], [], [], []
     keys = list(reg["items"]) if reg else list(given[0]["items"])
     short = [r for r in recs if set(keys) - set(r.get("items") or {})]
     weak = sorted({k for r in recs for k, v in (r.get("items") or {}).items()
                    if k not in keys and v["verdict"] != "CONFIRMED"})
-    return keys, short, weak
+    return keys, short, weak, [r for r in recs if _whole_weaker(r)]
 
 
 def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_role=None,
@@ -1667,13 +1725,15 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     every item); every item the same other outcome -> that outcome; else ``per-item``
     (no whole status; ``items`` lists each item's outcome and ``proposed_items`` the item
     statuses to set). A run without ``items:`` on a structured record leaves the
-    whole-statement decision, with a note, each run read no stronger than its weakest item
-    (``_no_stronger``, in :func:`decide`). Each item's grounds carry ``item`` and, when
+    whole-statement decision, with a note, each run read by its items (``_read_by_items``, in
+    :func:`decide`: no stronger than its weakest item, modulo theirs too). So does a run
+    whose whole verdict is weaker than every item it gives (#190); an input of its modulo
+    line that no item lists is read on every item (``_whole_inputs``). Each item's grounds carry ``item`` and, when
     the runs' statement hash is the record's current one, ``item_hash`` (the keeper
     checks it against the item's hash)."""
     recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
-    if not recs:
-        return res
+    if len(recs) < sum(r is not None for r in (rec_a, rec_b)) or not recs:
+        return res              # a run without a readable verdict: no item is decided (#195)
     subject = (rec_a or {}).get("subject") or ""
     reg = items_of(subject) if items_of is not None and subject else None
     with_items = [r for r in recs if r.get("items")]
@@ -1687,7 +1747,12 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
                                  % ", ".join(reg["items"]))
             res["anomalies"].append(res["items_note"])
         return res
-    keys, short, weak = _item_keys(rec_a, rec_b, reg)
+    keys, short, weak, over = _item_keys(rec_a, rec_b, reg)
+    for r in over:
+        res["anomalies"].append("run %s: its whole verdict is %s, weaker than every item it "
+                                "gives (%s): the whole verdict decides, and no item gets a "
+                                "status" % (r.get("run") or "?", _whole_weaker(r), "; ".join(
+                                    "%s %s" % (k, _word(v)) for k, v in r["items"].items())))
     if short:
         res["items_note"] = ("run %s gave no `items:` entry for %s: decided on the whole "
                              "statement" % (", ".join(r.get("run") or "?" for r in short),
@@ -1700,6 +1765,11 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
                              "are not items of the record: decided on the whole statement"
                              % ", ".join(weak))
         res["anomalies"].append(res["items_note"])
+        return res
+    if over:
+        res["items_note"] = ("the whole verdict of run %s is weaker than its items: decided on "
+                             "the whole statement"
+                             % ", ".join(r.get("run") or "?" for r in over))
         return res
     extra = sorted(set().union(*[set(r["items"]) for r in recs]) - set(keys))
     if extra:
@@ -1730,6 +1800,9 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     res["items"] = {k: {key: r.get(key) for key in (
         "outcome", "proposed_status", "modulo", "pending_inputs", "grounds", "summary",
         "file_items", "anomalies")} for k, r in per.items()}
+    for k, r in per.items():        # what a ruling or the settler has left to decide for it
+        res["items"][k].update({key: r[key] for key in ("differing_inputs", "modulo_options")
+                                if r.get(key)})
     res["proposed_items"] = {k: [r["proposed_status"]] + list(
         r["modulo"] if r["proposed_status"] == "proved-modulo" else [])
         for k, r in per.items() if r.get("proposed_status")}
@@ -1841,7 +1914,7 @@ def _word(entry):
 def _input_key(x):
     """An input compared by what it names: a registry id without its item fragment, a
     card by its key (``bib:KEY``), whitespace and quotes dropped."""
-    s = " ".join(str(x or "").split()).strip("`'\"")
+    s = ac.unquoted(x)
     head = s.split("#", 1)[0]
     return head.split(" ", 1)[0] if head.startswith("bib:") else head
 
@@ -1914,6 +1987,40 @@ def _read_weaker(run, what, word, closure, modulo, anomalies, prove_step=None):
     return word, extra
 
 
+def _outside(run, r, words, items, info):
+    """The words of the steps outside every item's closure (a QED, a step no item's proof
+    reaches; #202), read on the whole statement: an input they are CONFIRMED modulo, that no
+    item and not the run's own modulo line names, joins that line, so it is read on every
+    item the run CONFIRMED (:func:`_whole_inputs`, #190: a structured record's status is
+    derived from its items'); a weaker word holds no item (D5 (B)) and is said in the notes."""
+    if not items or not r["items"]:
+        return
+    read = {n for c in items.values() for n, _e in _closure_words(words, c.get("closure") or [])}
+    out = [(n, e) for n, e in words.items() if n not in read]
+    have = {_input_key(m) for v in r["items"].values() for m in v.get("modulo") or ()}
+    whole = r.get("_whole") or {"verdict": r["verdict"], "modulo": list(r.get("modulo") or [])}
+    have |= {_input_key(m) for m in whole["modulo"]}
+    more, at = [], []
+    for n, e in out:
+        new = [m for m in e.get("modulo") or () if _input_key(m) not in have and m not in more]
+        if e["verdict"] == "CONFIRMED" and new:
+            more += new
+            at.append(n)
+    if more:
+        r["_whole"] = dict(whole, modulo=list(whole["modulo"]) + more)
+        r["modulo"] = list(r.get("modulo") or []) + [m for m in more
+                                                     if m not in (r.get("modulo") or [])]
+        info["anomalies"].append("run %s: %s, outside every item's closure, is CONFIRMED modulo "
+                                 "%s, which neither an item nor the run's modulo names: read on "
+                                 "the whole statement" % (run, ", ".join(at), ", ".join(more)))
+    weak = ["%s %s" % (n, e["verdict"]) for n, e in out if e["verdict"] != "CONFIRMED"]
+    if weak:
+        note = ("run %s: %s, outside every item's closure: it holds no item (D5 (B)); no item's "
+                "proof uses it, so say whether the statement needs it" % (run, ", ".join(weak)))
+        info["notes"].append(note)
+        info["anomalies"].append(note)
+
+
 def _d8(run, k, c, item, established, anomalies):
     """D8 (b): item ``k``'s closure proposes its modulo (the closure's inputs not
     established at the pass's start) and its inputs; the run's word decides, a mismatch
@@ -1948,7 +2055,7 @@ def check_steps(rec_a, rec_b, data, established=()):
     Returns ``(rec_a, rec_b, info)``: copies of the runs, each item (and the whole verdict)
     read at the weaker word when a step of its closure is weaker (D5 (B): an item
     CONFIRMED by a run must have every step of its closure CONFIRMED, and its modulo must
-    contain those steps' modulo), and ``info`` = ``{"anomalies", "notes", "words",
+    contain those steps' modulo; a step outside every closure: :func:`_outside`), and ``info`` = ``{"anomalies", "notes", "words",
     "differ", "level1"}``. Decisions stay per item; nothing else changes. A run without a
     ``steps:`` line is read as today, with a note; one missing a level-1 step's word gives
     the anomaly ``steps-incomplete``; a ``blocking`` that names no step, or a step the run
@@ -2035,6 +2142,7 @@ def check_steps(rec_a, rec_b, data, established=()):
                 r["items"][k] = dict(it, verdict=w)
             elif extra:
                 r["items"][k] = dict(it, modulo=list(it.get("modulo") or []) + extra)
+        _outside(run, r, words, items, info)
         used = r.get("hypotheses_used") or []
         if used:
             proposed = hyps_items if items else all_hyps
@@ -2147,8 +2255,9 @@ def _no_stronger(rec):
 
 
 def _read_by_items(rec):
-    """``(rec, note)``: a structured run (#127) as the amend table reads it, on the whole
-    statement: its verdict no stronger than the weakest of its items', its modulo holding
+    """``(rec, note)``: a structured run (#127) read on the whole statement, where its whole
+    verdict decides (the amend table, a run without ``items:`` beside it, a reword and its
+    base: #190): its verdict no stronger than the weakest of its items', its modulo holding
     theirs (what a run's whole lines must say: rigor-reviewer, "A structured statement").
     ``rec`` itself, and no note, when they agree or there are no items."""
     items = (rec or {}).get("items") or {}
@@ -2675,10 +2784,13 @@ def _reword_base(res, rec_r, base_a, base_b, established, primary, producer_role
         base_res = decide_amend(base_a, base_b, established, primary, producer_role,
                                 kind_of, tags_of=tags_of)
     elif not bad:
-        (base_a, na), (base_b, nb) = _no_stronger(base_a), _no_stronger(base_b)
+        (read_a, na), (read_b, nb) = _read_by_items(base_a), _read_by_items(base_b)
         res["anomalies"].extend("base pass: " + n for n in (na, nb) if n)
-        base_res = _decide(base_a, base_b, established, primary, producer_role, kind_of,
+        base_res = _decide(read_a, read_b, established, primary, producer_role, kind_of,
                            tags_of=tags_of)
+        for own, got in ((base_a, read_a), (base_b, read_b)):
+            if own and "_eff" in got:      # the reword's grounds read the base's own records
+                own["_eff"] = got["_eff"]
     if base_res is not None:
         res["base_outcome"] = base_res["outcome"]
         res["anomalies"].extend("base pass: " + a for a in base_res["anomalies"])
@@ -2746,7 +2858,7 @@ def decide_reword(rec_r, base_a=None, base_b=None, established=(), primary=None,
             res["anomalies"].extend("run R: " + p for p in rec_r["problems"])
         return res
     prod_role = producer_role_for(rec_r.get("subject"), producer_role)
-    rec_r, weak = _no_stronger(rec_r)
+    rec_r, weak = _read_by_items(rec_r)
     if weak:
         res["anomalies"].append(weak)
     eff, note = effective(rec_r, primary)
@@ -2938,7 +3050,7 @@ def decide_amend(rec_a, rec_b=None, established=(), primary=None, producer_role=
 
     | Run A | Run B | Outcome |
     |---|---|---|
-    | CONFIRMED + add_dependency X | not yet run | ``awaiting-amendment``: no B yet; the producer adds X to the proof and depends_on (``add-dependency`` item, a prove ticket, mode repair) |
+    | CONFIRMED + add_dependency X | not yet run | ``awaiting-amendment``: no B yet; the producer adds X to the proof and depends_on (``add-dependency`` item: a prove ticket, mode repair; for a paper's own proof an apply ticket to its Author, #179) |
     | CONFIRMED + X | amend, CONFIRMED, amended_with X, modulo Y | ``confirmed-modulo`` on A's modulo, Y and X (propose proved-modulo); ``confirmed`` (proved) when every one is established |
     | CONFIRMED + X | amend, GAP | ``disagreement``: no status; file B's blocking step |
     | CONFIRMED + X | amend, DISPROVED | ``disproved``: no status; the counterexample goes to the human |
@@ -3310,6 +3422,8 @@ def main(argv=None):
                  links_of=registry_links, items_of=registry_items,
                  established_of=None if args.no_registry else registry_established,
                  steps=steps, steps_file=steps_file.replace("\\", "/"))
+    _hand_checked(res, _split_list(args.established),
+                  None if args.no_registry else registry_established)
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, ValueError):

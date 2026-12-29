@@ -63,7 +63,7 @@ NOTEX = json.dumps({"tex": False, "written": "", "kept": False, "attested": "", 
                     "reviewed": "", "reviewed_hash": "", "current": "", "current_hash": "",
                     "changed": False, "reason": "not a paper statement"})
 PREP = {"ok": True, "stop_reason": "", "pass": "2026-10-31-T-0001", "snapshot": NOTEX,
-        "pass_dir": "/lib/reviews/paper/x/2026-10-31-T-0001", "statement_hash": "abcdef12",
+        "pass_dir": "/lib/reviews/paper/lem-x/2026-10-31-T-0001", "statement_hash": "abcdef12",
         "location": "sections/a.tex:lem:x", "bundle": "", "ticket": "T-0001",
         "falsifier": FALS, "inputs": [],
         "researcher": "researcher@main", "researcher_why": "the Researcher owning the namespace"}
@@ -99,6 +99,71 @@ class GateTests(unittest.TestCase):
                                       "conclude": DONE})
         self.assertEqual(labels, ["prepare", "run A", "table A", "conclude"])
         self.assertIn("run B skipped by design", " ".join(out["result"]["notes"]))
+
+    def test_a_claim_passed_by_an_alias_is_worked_under_its_registry_id(self):
+        """#166 (T-2316, T-2263): the pass is opened and hashed under the registry id, so the
+        brief, the landing folder and the re-hash take that id too."""
+        prep = dict(PREP, claim="paper:prop:x", pass_dir="/lib/reviews/paper/prop-x/2026-10-31-T-0001")
+        done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
+        out, labels, calls = self.run_wf({
+            "prepare": prep, "run A": "report", "table A": tab("CONFIRMED", "awaiting-b", True),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done},
+            claim="paper:cor:x")
+        self.assertEqual(labels, ["prepare", "run A", "table A", "run B", "table B", "conclude"])
+        for c in calls[1:-1]:
+            self.assertNotIn("paper:cor:x", c["prompt"], c["label"])
+        self.assertIn("claim: paper:prop:x\n", calls[-1]["prompt"])      # its notes name the alias
+        self.assertIn("subject: paper:prop:x", calls[1]["prompt"])
+        self.assertIn("hash --claim paper:prop:x", calls[2]["prompt"])
+        self.assertEqual(out["result"]["claim"], "paper:prop:x")
+        self.assertIn("paper:cor:x is another name of paper:prop:x", " ".join(out["result"]["notes"]))
+        self.assertIn("reviews.py resolve paper:cor:x", calls[0]["prompt"])
+
+    def test_a_pass_folder_of_another_id_starts_no_run(self):
+        prep = dict(PREP, pass_dir="/lib/reviews/paper/prop-x/2026-10-31-T-0001")
+        for claim in ({}, {"claim": ""}, {"claim": "paper:cor:x"}, {"claim": "nonsense"}, {"claim": "s1:X"}):
+            out, labels, _ = self.run_wf({"prepare": dict(prep, **claim)}, claim="paper:cor:x")
+            self.assertEqual((labels, out["result"]["outcome"]), (["prepare"], "not-started"), claim)
+            self.assertIn("reviews.py resolve", out["result"]["reason"])
+
+    def test_an_empty_re_hash_is_asked_again_and_never_read_as_moved(self):
+        """#166: a re-hash that returns nothing says nothing of the statement."""
+        none = tab("CONFIRMED", "awaiting-b", True, hash_now="")
+        done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": none, "table A (hash again)": tab("CONFIRMED", "awaiting-b", True),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done})
+        self.assertEqual(labels, ["prepare", "run A", "table A", "table A (hash again)", "run B", "table B", "conclude"])
+        # only the hash is taken from the second reading: a landed run is never launched again on it
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": none,
+            "table A (hash again)": dict(tab("GAP", "single-negative"), landed=False),
+            "run B": "report", "table B": tab("CONFIRMED", "confirmed", run="B"), "conclude": done})
+        self.assertEqual(labels, ["prepare", "run A", "table A", "table A (hash again)", "run B", "table B", "conclude"])
+        for h in ("", "unknown", "refused: no record"):
+            out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report", "table A": none,
+                                          "table A (hash again)": dict(none, hash_now=h)})
+            self.assertEqual(labels[-1], "table A (hash again)")
+            res = out["result"]
+            self.assertEqual(res["outcome"], "table-anomaly")
+            self.assertNotIn("moved", " ".join(res["notes"]) + res["reason"])
+            self.assertIn("B not launched", res["reason"])
+            self.assertIn("stays open", res["reason"])
+            self.assertIn("reviews.py abandon paper:lem:x " + PREP["pass"], res["reason"])
+        # a statement that did move is still said to have moved
+        out, labels, _ = self.run_wf({"prepare": PREP, "run A": "report",
+                                      "table A": tab("CONFIRMED", "awaiting-b", True, hash_now="99999999"),
+                                      "conclude": DONE})
+        self.assertIn("statement moved under the review", " ".join(out["result"]["notes"]))
+
+    def test_an_empty_re_hash_after_b_settles_nothing_and_stays_open(self):
+        out, labels, _ = self.run_wf({
+            "prepare": PREP, "run A": "report", "table A": tab("CONFIRMED", "awaiting-b", True), "run B": "report",
+            "table B": tab("CONFIRMED", "settle-dependencies", run="B", hash_now=""),
+            "table B (hash again)": tab("CONFIRMED", "settle-dependencies", run="B", hash_now="")})
+        self.assertEqual(labels[-1], "table B (hash again)")
+        self.assertEqual(out["result"]["outcome"], "table-anomaly")
+        self.assertIn("not settled", out["result"]["reason"])
 
     def test_a_confirmed_launches_b_with_the_identical_brief(self):
         done = dict(DONE, run_files=["A.md", "B.md", "decision.md"])
@@ -244,6 +309,9 @@ class GateTests(unittest.TestCase):
     def test_a_malformed_claim_or_pass_is_refused(self):
         out, labels, _ = self.run_wf({}, claim="GEO-3")
         self.assertIn("namespaced registry id", out["error"])
+        out, labels, _ = self.run_wf({}, claim="bib:AC24#Prop6.1")       # #172
+        self.assertIn("expert:cite", out["error"])
+        self.assertEqual(labels, [])
         out, labels, _ = self.run_wf({"prepare": dict(PREP, statement_hash="not in brief")})
         self.assertIn("malformed", out["error"])
         self.assertEqual(labels, ["prepare"])
@@ -578,6 +646,33 @@ class AmendAfterATests(unittest.TestCase):
         self.assertEqual(out["result"]["outcome"], "awaiting-amendment")
         self.assertIn("paper:lem:lift", " ".join(out["result"]["notes"]))
 
+    def test_an_item_suggested_is_declared_by_its_record(self):
+        """#201: depends_on names records only, so s1:GEO-140#C1 was never found there and the
+        amended proof was not recognised."""
+        for dep, have, amended in (("s1:GEO-140#C1", "s1:GEO-140", True),
+                                   ("s1:GEO-140#C1", "s1:GEO-140#C1", True),
+                                   ("s1:GEO-140#C1", "s1:GEO-141", False),
+                                   ("bib:LMW16#Thm11", "bib:LMW16", False)):
+            sug = dict(self.A_SUG, add_dependency=[dep])
+            out, labels, calls = self.run_wf({"prepare": dict(PREP, amendment=self.DONE_AM, landed=self.LANDED_A, inputs=[have]),
+                                              "table A": sug, "amendment": self.FILED,
+                                              "amend-brief": {"bundle": "", "refusal": "x"}})
+            self.assertEqual("amend-brief" in labels, amended, (dep, have, labels))
+        prep = dict(PREP, amendment=dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md"))
+        out, labels, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": sug, "amendment": self.FILED})
+        self.assertIn("an item ns:id#C1 as its record", calls[-1]["prompt"])
+
+    def test_a_refused_follow_up_is_reported(self):
+        """#198, #201: the stage had no field for one, and it went unsaid."""
+        plan = {"prepare": PREP, "run A": "r", "table A": tab("GAP", "gap")}
+        out, _l, calls = self.run_wf(dict(plan, conclude=dict(DONE, refusals=["Repair paper:lem:x: refused: a prove ticket says ..."])))
+        self.assertEqual(len(out["result"]["refusals"]), 1)
+        self.assertIn("ANOMALY: a follow-up ticket was refused", " ".join(out["result"]["notes"]))
+        p = next(c for c in calls if c["label"] == "conclude")
+        self.assertIn("refusals", p["prompt"])
+        out, _l, _c = self.run_wf(dict(plan, conclude=DONE))
+        self.assertEqual(out["result"]["refusals"], [])
+
     def test_no_falsifier_stage_comes_before_the_amendment(self):
         am = dict(self.NO_AM, attempt="proofs/lem-x/attempt-2.md")
         out, labels, _ = self.run_wf({"prepare": dict(PREP, falsifier=NO_FALS, amendment=am),
@@ -848,7 +943,7 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertNotIn("not on record", p)
         self.assertIn("run A reviewed sections/a.tex lines 3-5, proof lines 6-9 "
                       "(proof hash 1111aaaa2222bbbb)", p)
-        self.assertIn("sections/a.tex", p.split("ask (mode repair")[1])   # amend the tex proof
+        self.assertIn("sections/a.tex", p.split("ask (an edit already decided")[1])   # amend the tex proof
         self.assertEqual(out["result"]["amendment_request"], "T-0003")
 
     def test_a_changed_tex_proof_with_the_dependency_launches_the_amend_b(self):
@@ -957,7 +1052,7 @@ class AmendPaperStatementTests(unittest.TestCase):
             self.assertIn("reviews.py snapshot", r["reason"])
             self.assertTrue(any("ANOMALY" in n for n in r["notes"]), r)
         # a claim of another namespace is not held to it
-        prep = dict(PREP)
+        prep = dict(PREP, pass_dir="/lib/reviews/flat/GEO-1/2026-10-31-T-0001")
         prep.pop("snapshot")
         _o, labels, _c = self.run_wf({"prepare": prep, "run A": "r",
                                       "table A": tab("GAP", "single-negative"), "conclude": DONE},
@@ -974,6 +1069,79 @@ class AmendPaperStatementTests(unittest.TestCase):
         self.assertIn("sections/a.tex", f)
         self.assertIn("run A reviewed sections/a.tex lines 3-5", f)
         self.assertIn("the amended tex proof landed", f)
+        # #179: the Researcher cannot edit the tex, the Author takes no prove ticket
+        self.assertIn("kind apply", f)
+        self.assertIn("the Author instance", f)
+        self.assertNotIn("kind prove", f)
+        self.assertNotIn("researcher@", f)
+        self.assertIn("amendment for verify T-0001 pass 2026-10-31-T-0001", f)
+        # and no Researcher is needed to file it
+        plan = S.plan(S(), prep=dict(PREP, snapshot=snap(), researcher="human", researcher_why="several"))
+        out, labels, calls = self.run_wf(plan)
+        self.assertIn("kind apply", next(c for c in calls if c["label"] == "settle-file")["prompt"])
+        self.assertFalse(any("no declaration repair filed" in n for n in out["result"]["notes"]))
+
+    def test_the_amendment_of_a_paper_statement_is_an_apply_ticket_to_its_author(self):
+        """#179, T-2643 -> T-2644: a prove ticket to a Researcher could never land."""
+        prep = dict(PREP, amendment=self.NO_AM, snapshot=snap())
+        _o, _l, calls = self.run_wf({"prepare": prep, "run A": "r", "table A": self.A_SUG,
+                                     "amendment": self.FILED})
+        p = calls[-1]["prompt"]
+        for want in ("kind apply", "the Author instance", "paper:lem:lift", "depends_on",
+                     "amendment for verify T-0001 pass 2026-10-31-T-0001",
+                     "run A reviewed sections/a.tex lines 3-5", "files no verify ticket",
+                     "the amended tex proof landed", "not the statement", "say so instead of citing it",
+                     "never run A's verdict"):
+            self.assertIn(want, p)
+        for no in ("kind prove", "mode repair", "Researcher", "new attempt. "):
+            self.assertNotIn(no, p)
+
+    def test_a_blind_bs_suggestion_on_a_paper_statement_gets_its_new_pass(self):
+        """#179: the Author's apply ticket files no verify ticket, so the chair files it."""
+        for sn, want in ((snap(), True), (NOTEX, False)):
+            prep = dict(PREP, amendment=self.NO_AM, landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}],
+                        snapshot=sn)
+            _o, labels, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                             "table B": tab("CONFIRMED", "invalid-amend", run="B"),
+                                             "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, want, p)
+            self.assertEqual("it files its own verify ticket" in p, not want, p)
+
+    def test_the_new_pass_waits_for_every_repair_of_the_pass(self):
+        """Review of 5a50a09: B was GAP, so the table also routes a prove repair for its gap.
+        The new pass's one verify ticket waits for it, for the Author's apply and for a repair
+        of A's suggestion already out."""
+        out = dict(self.NO_AM, request="T-0003", request_status="open")
+        for am, sn, paper in ((self.NO_AM, snap(), True), (out, snap(), True),
+                              (self.NO_AM, NOTEX, False), (out, NOTEX, False)):
+            prep = dict(PREP, amendment=am, snapshot=sn,
+                        landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+            _o, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "table B": tab("GAP", "invalid-amend", run="B"),
+                                         "falsifier": {"ticket": "T-0009"},
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual(calls[-1]["label"], "conclude")
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, paper, p)
+            self.assertEqual("the prove ticket for a gap of B as well as the apply ticket" in p, paper)
+            self.assertEqual("T-0003 included" in p, paper and am is out, p)
+            if am is out:
+                self.assertIn("do not file it again", p)
+
+    def test_no_new_pass_after_a_counterexample(self):
+        """Review of f9be7ac: with a repair of A's suggestion out, a DISPROVED blind B still
+        filed a verify ticket that waited on the repairs alone."""
+        out = dict(self.NO_AM, request="T-0003", request_status="open")
+        for outcome, verdict, want in (("disproved", "DISPROVED", False), ("degraded", "PLAUSIBLE", True)):
+            prep = dict(PREP, amendment=out, snapshot=snap(),
+                        landed=self.LANDED_A + [{"run": "B", "statement_hash": "abcdef12"}])
+            _o, _l, calls = self.run_wf({"prepare": prep, "table A": self.A_SUG,
+                                         "table B": dict(tab(verdict, outcome, run="B"), run_mode=""),
+                                         "conclude": dict(DONE, run_files=["A.md", "B.md"])})
+            p = calls[-1]["prompt"]
+            self.assertEqual("waiting_on [<the id of every repair of this pass>]" in p, want, p)
+            self.assertEqual("File no new verify ticket" in p, not want, p)
 
     def test_a_snapshot_without_a_proof_is_no_record(self):
         prep = dict(PREP, amendment=self.BACK, landed=self.LANDED_A, inputs=["paper:lem:lift"],
@@ -1076,6 +1244,24 @@ class SettleDependenciesTests(unittest.TestCase):
         self.assertIn("name every source (paper:lem:b, bib:M#3)", f)   # routine -> the repair
         r = out["result"]["settle"]["filed"]
         self.assertEqual((r["cite"], r["author"]), (["T-0005"], "T-0006"))
+
+    def test_a_refused_settled_follow_up_is_treated_as_any_other(self):
+        """Review of #201: it was filed once, noted in passing and left out of `refusals`."""
+        why = "declare paper:lem:b in paper:lem:x: refused: a prove ticket says ..."
+        plan = self.plan(done={"outcome": "confirmed-settled", "proposed_status": "proved-modulo",
+                               "refusals": [why, "Cite: refused: ..."]})
+        plan["settle-file"] = dict(self.FILED, repair="", refusals=[why, " "])
+        out, _l, calls = self.run_wf(plan)
+        by = {c["label"]: c["prompt"] for c in calls}
+        for want in ('section 4.3, "A refusal"', "filed again once"):
+            self.assertIn(want, by["settle-file"])
+        self.assertIn("Refused twice and not filed: " + json.dumps([why], separators=(",", ":")), by["conclude"])
+        self.assertIn("Decisions needed", by["conclude"])
+        r = out["result"]
+        self.assertEqual(r["refusals"], [why, "Cite: refused: ..."])          # each once
+        self.assertEqual(sum("ANOMALY: a follow-up ticket was refused" in n for n in r["notes"]), 2, r["notes"])
+        # the status is proposed all the same: nothing waits on a follow-up
+        self.assertEqual((r["outcome"], r["proposed_status"]), ("confirmed-settled", "proved-modulo"))
 
     def test_an_invalid_record_is_retried_with_its_problems(self):
         plan = self.plan()

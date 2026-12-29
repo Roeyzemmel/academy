@@ -151,6 +151,50 @@ def researcher_home(path, ws=None):
     return best[0], cfg, best[1]
 
 
+#: a ticket id inside a longer line, and the words of a ``Ticket:`` line that names none
+RE_TICKET_IN = re.compile(r"(?<![A-Za-z0-9-])T-\d{4,}(?![A-Za-z0-9-])")
+RE_NO_TICKET = re.compile(r"[\W_]*(?:(?:none|no|not|n/a|null|unknown|missing)\b.*)?$", re.I | re.S)
+RE_NOT_GIVEN = re.compile(r"\b(?:none|no|not|n/a|null|unknown|missing|without)\b", re.I)
+
+
+def ticket_id(text):
+    """The ticket a ``Ticket:`` line names: the id it opens with (behind any markup), else the
+    only one in it; '' for none, or several, or an id that a line saying there is none only
+    mentions (``not given (T-0003 is another's)``) (#193)."""
+    text = str(text or "")
+    ids = RE_TICKET_IN.findall(text)
+    if not ids or RE_NO_TICKET.match(text):
+        return ""
+    opens = re.match(r"[\s`*_\[(\"']*", text).end()
+    if text.startswith(ids[0], opens):
+        return ids[0]
+    return ids[0] if len(set(ids)) == 1 and not RE_NOT_GIVEN.search(text) else ""
+
+
+def home_there(home):
+    """Whether ``home`` is on this machine: a folder that holds something (an uninitialised
+    submodule is an empty one, #193)."""
+    try:
+        return any(n != ".git" for n in os.listdir(home))
+    except OSError:
+        return False
+
+
+def kept_reviews(ws=None):
+    """The folder a review is kept in when the home it belongs to cannot take it, laid out as
+    an audits folder; ``reviews.py`` looks there too (#193): one per workspace (the folder of
+    its workspace.json), under ``ACADEMY_KEPT_REVIEWS``, else ``academy-kept-reviews`` in the
+    system's temp folder."""
+    import hashlib
+    import tempfile
+    ws = ws if ws is not None else workspace_or_none()
+    root = os.path.realpath(os.path.dirname((ws or {}).get("_path") or "") or "/")
+    name = "%s-%s" % (ac.slugify(os.path.basename(root) or "none", maxlen=40),
+                      hashlib.sha256(root.encode("utf-8")).hexdigest()[:8])
+    base = os.environ.get("ACADEMY_KEPT_REVIEWS") or os.path.join(tempfile.gettempdir(), "academy-kept-reviews")
+    return os.path.join(base, name).replace("\\", "/")
+
+
 def listed_homes(ws):
     """``{instance: home}``: the Researcher homes of workspace.json, by instance name."""
     return {n: i["home"] for n, i in sorted(((ws or {}).get("instances") or {}).items())

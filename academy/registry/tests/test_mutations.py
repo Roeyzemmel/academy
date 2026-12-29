@@ -19,7 +19,7 @@ COMP = {"basis": "computation", "commit": "c0", "validation_passed": True,
 
 def landed(subject, verdict, run_id, by="landed_by: researcher/land_review"):
     """A review record as the SubagentStop hooks land it (the fields the grounds read)."""
-    return ("---\nsubject: %s\nrun: A\nrun_id: %s\nverdict: %s\n%s\n---\nreport\n"
+    return ("---\nsubject: %s\nrun: A\nrun_id: %s\nmodel: claude-opus-5-5\nverdict: %s\n%s\n---\nreport\n"
             % (subject, run_id, verdict, by))
 
 
@@ -187,7 +187,8 @@ class TestRewordSetStatus(Homes):
         super().setUp()
         self.p = write(self.lab / "claims" / "lab" / "foo.md", OPEN)
         self.new = fsl.statement_hash(self.lab, "lab:foo")
-        rec = ("---\nsubject: lab:foo\nrun: {run}\nrun_id: rv-{run}\nverdict: CONFIRMED\n"
+        rec = ("---\nsubject: lab:foo\nrun: {run}\nrun_id: rv-{run}\nmodel: claude-opus-5-5\n"
+               "verdict: CONFIRMED\n"
                "statement_hash: {h}\n{extra}agent: expert:rigor-reviewer\n---\nreport\n")
         for run in ("A", "B"):
             write(self.lab / "reviews" / "p1" / ("%s.md" % run),
@@ -248,7 +249,7 @@ class TestRewordSetStatusRenamed(Homes):
                        OPEN.replace("title: a claim\n", "title: a claim\nsupersedes: lab:old\n"))
         write(self.lab / "claims" / "lab" / "old.md", self.OLD_REC)
         self.new = fsl.statement_hash(self.lab, "lab:foo")
-        rec = ("---\nsubject: {s}\nrun: {run}\nrun_id: rv-{run}\nverdict: CONFIRMED\n"
+        rec = ("---\nsubject: {s}\nrun: {run}\nrun_id: rv-{run}\nmodel: claude-opus-5-5\nverdict: CONFIRMED\n"
                "statement_hash: {h}\n{extra}agent: expert:rigor-reviewer\n---\nreport\n")
         for run in ("A", "B"):
             write(self.lab / "reviews" / "old" / "p1" / ("%s.md" % run),

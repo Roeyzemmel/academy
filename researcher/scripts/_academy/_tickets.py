@@ -173,17 +173,50 @@ def relay_return_ready(meta, status_of, workspace=None):
     (or ``final_to`` the Expert) reads as ``final_to: researcher``, as research-intake
     reads it.
     """
-    if meta.get("status") != "blocked":
+    if meta.get("status") != "blocked" or not _relay_final(meta, workspace):
         return False
+    return released_waits(meta, status_of)
+
+
+def _relay_final(meta, workspace=None):
+    """The role a relay ticket is passed on to, beyond its receiver's own; None when
+    ``meta`` is no relay ticket (its receiver answers it)."""
     ft = meta.get("final_to")
     final = (ft if ft in ROLES else role_of(ft, workspace)) if ft else None
     receiver = role_of(meta.get("to"), workspace)
     if meta.get("kind") == "research" and receiver == "expert" and \
             final in (None, "expert"):
         final = "researcher"
-    if final is None or final == receiver:
-        return False
-    return released_waits(meta, status_of)
+    return final if final != receiver else None
+
+
+def relay_children_back(meta, metas, workspace=None):
+    """The ids of the children a released relay ticket was answered by (#178): ``meta`` is
+    a relay ticket that is ``open``, ``accepted`` or ``in-progress``, and ``metas`` (the
+    board's) hold children its receiver filed under it, toward ``final_to``, that are back
+    (``BACK``). Such a ticket is concluded with them, not relayed again. Empty when there
+    is none, or while another such child is still out. A child already ``closed`` was
+    concluded before: the relay was reopened for more than its answer. A rejected or
+    cancelled child answers nothing."""
+    if meta.get("status") not in ("open", "accepted", "in-progress"):
+        return []
+    final, receiver = _relay_final(meta, workspace), role_of(meta.get("to"), workspace)
+    if final not in CHAIN_DEFAULT or receiver not in CHAIN_DEFAULT[1:-1]:
+        return []                                # the ends of the chain relay nothing
+    at = CHAIN_DEFAULT.index(receiver)
+    step = CHAIN_DEFAULT[at + (1 if CHAIN_DEFAULT.index(final) > at else -1)]
+    back = []
+    for m in metas:
+        ft = m.get("final_to")
+        if (m.get("parent") != meta.get("id") or m.get("from") != meta.get("to")
+                or role_of(m.get("to"), workspace) != step
+                or (ft if ft in ROLES else role_of(ft, workspace)) != final):
+            continue
+        if m.get("status") in BACK:
+            back.append(str(m.get("id")))
+        elif m.get("status") not in TERMINAL:
+            return []
+    return back
 
 
 def released_waits(meta, status_of):
@@ -447,32 +480,91 @@ NEW_REF = "new:"
 RE_NEW_REF = re.compile(r"^new:([a-z][a-z0-9]*)$")
 _RE_QUALIFIED = re.compile(r"^[a-z][a-z0-9]*:\S+$")
 _RE_BARE_CLAIM = re.compile(r"^(?![TP]-\d+$)[A-Z][A-Z0-9]*-\S+$")
-_NOT_CLAIM_REF = ("bib:", "file:", "http:", "https:", NEW_REF)
-#: words that ask for a NEW claim, in the title, ask or deliverable. They never decide the
-#: subject, they make a ticket with no ``new:`` ref ambiguous, whatever its title names
-#: (T-1200's named the claim its new one came from). "Registered", "new statement" and "proof
-#: object" do not count: they are said of claims that exist
-_KIND = r"(?:claim|object|record)s?(?![\w-])"
+#: qualified refs that name no claim (as inbox.js's NOT_CLAIM, which leaves out lab: too)
+_NOT_CLAIM_REF = ("bib:", "file:", "http:", "https:", "doi:", "arxiv:", "check:", NEW_REF)
+#: words that ask for a NEW claim, in the title, the ask's first line or the deliverable. They
+#: never decide the subject, they make a ticket with no ``new:`` ref ambiguous, whatever its
+#: title names (T-1200's named the claim its new one came from). "Registered", "the register",
+#: "new statement", "proof object" and "a new proof of claim 2" do not count: they are said of
+#: claims that exist
+_KIND = r"(?:claim|object|record)s?(?![\w-])(?!\s+\(?\d)"
+_BETWEEN = r"(?:(?!(?:proof|of|for|to|in|on|from|by)\b)[\w-]+\s+){0,2}"
 _RE_ASKS_NEW = re.compile(
-    r"(?i)\bregister(?:ing)?\b"
-    r"|\bnew\s+(?:[\w-]+\s+){0,2}" + _KIND +
-    r"|\b(?:add|create|open)\s+(?:an?|one|the)\s+(?:(?!proof\b)[\w-]+\s+){0,2}" + _KIND +
-    r"|\bas\s+(?:a|one|its\s+own|a\s+separate)\s+claim(?![\w-])"
+    r"(?i)(?<!\bthe\s)(?<!\ba\s)(?<!\bits\s)(?<!\bclaim\s)\bregister(?:ing)?\b(?!\s+(?:entry|entries|row|says)\b)"
+    r"|\bnew\s+" + _BETWEEN + _KIND +
+    r"|\b(?:add|create|open)\s+(?:an?|one|the)\s+" + _BETWEEN + _KIND +
+    r"|(?P<as>\bas\s+(?:a|one)\s+claim(?![\w-]))"        # by any verb but one of use (_RE_USED)
+    r"|\bas\s+(?:its\s+own|an?\s+(?:new|separate))\s+" + _KIND +
+    r"|(?P<part>\bas\s+(?:its\s+own|an?\s+(?:new|separate))\s+(?:lemma|theorem|proposition|corollary)(?![\w-]))"
+    r"|\b(?:its|their)\s+own\s+claim\s+ids?\b"
+    r"|\bstate\s+and\s+prove\s+(?:an?|one)\b|\bprove\s+(?:an?|one)\s+(?:[\w-]+\s+)?corollary\s+(?:of|to)\b"
     r"|\bcandidate\s+object\b"
     r"|\b(?:an?|one)\s+notebook\s+object\b|(?:^|[.;:]\s*)notebook\s+object\s+for\b"
     r"|\bobjects/claim/<ID>|\b(?:by|with|via|through)\s+claims_new\b", re.M)
-#: ... unless the same clause denies it just before, or leaves it open
-_RE_DENIED = re.compile(r"(?i)(?:\b(?:not(?!\s+only)|never|no|without|nor|cannot)\b|n't\b)[^.,;:\n]{0,60}$")
-_RE_MAYBE = re.compile(r"(?i)\b(?:if|when|where)\s+(?:needed|necessary|required)\b")
+#: "step 3 uses it as a claim without proof" is said of a step that exists: the verb of use
+#: nearest before "as a claim", with no other verb of asking after it, asks for nothing
+_RE_USED = re.compile(r"(?i)\b(?P<be>(?:is|are|was|were|be|been|being|gets?)\s+(?:\w+ly\s+|only\s+|there\s+)?)?"
+                      r"(?:(?P<part>used|using|cited|citing|taken|taking|treated|treating|assumed|assuming|invoked|"
+                      r"invoking|quoted|quoting|read|reading)|(?P<alone>rel(?:y|ies|ied|ying)|appears?|stands?|counts?)"
+                      r"|uses?|cites?|takes?|treats?|assumes?|invokes?|quotes?|reads)\b"
+                      r"(?P<rest>(?:(?!\b(?:and|then|but)\b)[^.;:\n])*)$")
+#: what may follow a verb and is not its object: adverbs, then nothing or a preposition ("as"
+#: too: in "the estimate GEO-143 treats as obvious as a claim" the verb has had its own, #203)
+_RE_NO_OBJECT = re.compile(r"(?i)^\s*(?:(?:\w+ly|only|also|twice|once|here|there|later|below|above|again|on|upon)\b\s*)*"
+                           r"(?:$|(?:in|at|for|by|from|to|within|throughout|without|with|during|before|after|under|as)\b)")
+_RE_RELATIVE = re.compile(r"(?i)\b(?:that|which|whom?|whose|what)\b")
+
+
+def _is_use(before):
+    """Whether "as a claim", with ``before`` ahead of it in its clause, says how a text uses
+    something ("step 3 uses it as a claim", "it is cited there as a claim"). In "State the lemma
+    that GEO-143 uses as a claim" the verb of use only says which lemma, and the claim is asked
+    for: the verb has no object of its own there, or stands in a relative clause without one."""
+    found = None
+    for m in re.finditer(r"\b\w", before):       # the nearest verb, not the first one
+        u = _RE_USED.match(before, m.start())
+        if u and not (found and u.start("rest") == found.start("rest")):    # "is cited" is one
+            found = u
+    if not found:
+        return False
+    if not _RE_NO_OBJECT.match(found.group("rest")):
+        return True
+    if _RE_RELATIVE.search(before[:found.start()]):
+        return False
+    return bool(found.group("alone") and not re.match(r"(?i)rel", found.group("alone"))
+                or found.group("be") and found.group("part"))
+
+
+#: ... unless the words before deny that very thing ("do not register it", "without a new
+#: claim"; a denial of something else, "the theorem not covered by X as a new claim", is none)
+_RE_DENIED = re.compile(
+    r"(?i)(?:\b(?:not|never|no|without|nor|cannot)|n't)\s+"
+    r"(?:(?:(?:to|be|as|an?|any|the|need|needs|it|this|them|or)\s+)*"
+    r"|(?:to\s+|need\s+to\s+)?(?:regist|add|creat|open|stat|writ|record|formulat|fil|mak|split|turn|prov)\w*\s+"
+    r"(?:(?!(?:but|instead|and)\b)[^\s.,;:]+\s+){0,8})$")
+#: ... or leave it open, in their own part of the clause ("a new claim if needed"; not "as a
+#: new claim, and where needed add lemmas")
+_COND = r"\b(?:if|when|where)\s+(?:needed|necessary|required)\b"
+_RE_MAYBE_BEFORE = re.compile(r"(?i)" + _COND + r",?\s*(?:(?!and\b)[^\s.,;:]+\s+)*$")
+_RE_MAYBE_AFTER = re.compile(r"(?i)^(?:(?!and\b)[^\s.,;:]+\s+|\s+)*?\(?" + _COND)
+#: the other side of an alternative: a claim that exists, or leaving things as they are
+_RE_LEAVES = re.compile(r"(?i)\b(?:leave|decline)\b")
 #: the ref is where the wanted statement is used, not the statement (T-0069)
 _RE_PLACE = (r"(?i)\b(?:step|sentence|line|inference)s?\s+(?:in|of)\s+the\s+proof\s+of\s+"
-             r"`?(?:[a-z][a-z0-9]*:)?%s(?![\w-])")
+             r"`?(?:[a-z][a-z0-9]*:)?%s(?![\w′-])")
 #: a claim id in a title: qualified, or bare (``GEO-150``; two letters at least). Bare paper
 #: labels are left out, as the verify route's ``titleIds`` leaves them out
 _RE_TITLE_ID = re.compile(r"(?<![\w:#/.-])((?:[a-z][a-z0-9]*:)?[A-Z][A-Z]+-\d+"
-                          r"|[a-z][a-z0-9]*:[A-Za-z][\w:.-]*\w)(?![\w-])")
+                          r"|[a-z][a-z0-9]*:[A-Za-z][\w:.-]*\w′*)(?![\w′-])")
 _NOT_TITLE_ID = re.compile(r"^(?:[a-z][a-z0-9]*:)?DIR-\d+$|^(?:bib|file|check|https?|doi|arxiv|"
                            r"new|lem|thm|defn?|cor|prop|fact|rmk|obs|ex|claim|conj|eq|sec|fig|tab):")
+#: matrix groups, never a claim (``SL-2``)
+_RE_GROUP = re.compile(r"^P?[SG]L-\d+$")
+#: definitions and assumptions: named before the claim in a title, they are what it is about
+_RE_SETTING = re.compile(r"^(?:[a-z][a-z0-9]*:)?(?:DEF|[OPG]A)-")
+#: what a title says of the claim that uses the one to prove ("needed by GEO-143")
+_RE_USER = re.compile(r"(?i)\([^()]*\)|\b(?:needed|used|required|cited|wanted)\s+(?:by|for|in)\s+[^\s,;]+"
+                      r"|\b(?:an?\s+)?input\s+(?:of|to|for)\s+[^\s,;]+")
 PROVE_SUBJECT_HOW = (
     "for a NEW claim put new:<ns> in refs (new:%s: it is registered first, and the other refs "
     "are its inputs); for a claim that exists put it first in refs, name it in the title when "
@@ -482,8 +574,8 @@ PROVE_SUBJECT_HOW = (
 
 
 def claim_refs(meta):
-    """The refs that name a claim, in order: the qualified ones (``bib:``, ``file:``, URLs and
-    ``new:`` are none), else the bare ids."""
+    """The refs that name a claim, in order: the qualified ones (``bib:``, ``file:``,
+    ``arxiv:``, URLs and ``new:`` are none), else the bare ids."""
     refs = [str(r).strip() for r in (meta.get("refs") or [])]
     out = [r for r in refs if _RE_QUALIFIED.match(r) and not r.startswith(_NOT_CLAIM_REF)]
     return out or [r for r in refs if _RE_BARE_CLAIM.match(r)]
@@ -497,7 +589,7 @@ def _bare_ref(ref):
 
 def _ref_at(text, ref):
     """Where ``text`` first names ``ref``'s claim, with or without its namespace; -1."""
-    m = re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(_bare_ref(ref)), str(text or ""))
+    m = re.search(r"(?<![\w-])%s(?![\w′-])" % re.escape(_bare_ref(ref)), str(text or ""))
     return m.start() if m else -1
 
 
@@ -506,26 +598,61 @@ def _names_ref(text, ref):
     return _ref_at(text, ref) >= 0
 
 
-def _strangers(title, claims):
-    """``[(position, id)]`` of the claims a title names that ``claims`` do not hold."""
+def _strangers(title, claims, ns=None):
+    """``[(position, id)]`` of the claims a title names that ``claims`` do not hold. A bare
+    ref is the receiver's (``ns``): the title may name it with that namespace."""
     out, title = [], str(title or "")
     known = {str(c).split("#", 1)[0] for c in claims} | {_bare_ref(c) for c in claims}
+    bare = {_bare_ref(c) for c in claims if ":" not in str(c)}
     for m in _RE_TITLE_ID.finditer(title):
         i = m.group(1)
-        if not _NOT_TITLE_ID.match(i) and not re.match(r"^[TP]-\d+$", i) and i not in known:
+        if ":" in i and _bare_ref(i) in bare and ns in (None, i.split(":", 1)[0]):
+            continue
+        if not _NOT_TITLE_ID.match(i) and not re.match(r"^[TP]-\d+$", i) \
+                and not _RE_GROUP.match(i) and i not in known:
             out.append((m.start(), i))
     return out
 
 
-def asks_new_claim(*texts):
+def _alternative(before, after):
+    """Whether the words matched between ``before`` and ``after`` (one clause) are only one
+    side of an alternative whose other side is a claim that exists or leaving it: "an attempt
+    on flat:PRIM-4 or a new object" (T-1373), "either ... as a separate claim or a decision to
+    leave it" (T-1088)."""
+    m = re.search(r"(?i)^(.*)\bor\s+(?:as\s+)?(?:an?\s+|one\s+)?$", before)
+    if m:
+        side = m.group(1)
+        return bool(_RE_TITLE_ID.search(side)) and not _RE_ASKS_NEW.search(side)
+    m = re.search(r"(?i)^[^,]*?\bor\b(.*)$", after) if re.search(r"(?i)\beither\b", before) else None
+    return bool(m) and bool(_RE_LEAVES.search(m.group(1)) or _RE_TITLE_ID.search(m.group(1))) \
+        and not _RE_ASKS_NEW.search(m.group(1))
+
+
+def _opens_with(title, ref):
+    """Whether the title starts with ``ref``'s claim, one verb before it at most ("Prove
+    s1:GEO-3 ...", "Repair the ...")."""
+    return bool(re.match(r"(?:\w+\s+)?(?:the\s+)?`?(?:[a-z][a-z0-9]*:)?%s(?![\w′-])"
+                         % re.escape(_bare_ref(ref)), str(title or "").strip()))
+
+
+def asks_new_claim(*texts, parts=True):
     """The words of ``texts`` that ask for a new claim ('' when none does): neither denied
-    ("do not register it") nor left open ("a new claim if needed") in their own clause."""
+    ("do not register it") nor left open ("a new claim if needed", or as one side of an
+    alternative) in their own clause. ``parts`` false: "as its own lemma" asks for none (said
+    in the repair of a claim, whose clause is split off: T-0513)."""
     for t in texts:
         t = str(t or "")
         for m in _RE_ASKS_NEW.finditer(t):
-            clause = re.split(r"[.;:\n]", t[:m.start()])[-1] + re.split(r"[.;:\n]", t[m.end():])[0]
-            if not _RE_DENIED.search(t[:m.start()]) and not _RE_MAYBE.search(clause):
-                return " ".join(m.group(0).split()).strip(".;: ")
+            if m.group("part") and not parts:
+                continue
+            name = "as" if m.group("as") else 0
+            before = re.split(r"[.;:\n]", t[:m.start(name)])[-1]
+            after = re.split(r"[.;:\n]", t[m.end():])[0]
+            if m.group("as") and _is_use(before):
+                continue
+            if not (_RE_DENIED.search(before) or _RE_MAYBE_BEFORE.search(before)
+                    or _RE_MAYBE_AFTER.search(after) or _alternative(before, after)):
+                return " ".join(m.group(name).split()).strip(".;: ")
     return ""
 
 
@@ -553,17 +680,17 @@ def prove_subject(meta, ns=None):
         if ns and m.group(1) != ns:
             return bad("%s, but this ticket's receiver keeps namespace %s" % (news[0], ns))
         return {"mode": "new", "ns": m.group(1)}
-    asked = asks_new_claim(title, meta.get("ask"), meta.get("deliverable"))
+    # the ask's first line: the rest is detail, often a run's words on a proof (#201)
+    ask = str(meta.get("ask") or "").strip().split("\n", 1)[0]
+    asked = asks_new_claim(title, ask, meta.get("deliverable"),
+                           parts=not (claims and _opens_with(title, claims[0])))
     if asked:
         return bad("the ticket asks for a new claim (\"%s\"), and refs hold no new:<ns>" % asked)
     if not claims:
         return {"mode": "none", "why": bad("refs name no claim")["why"]}
-    first = next((r for r in (str(x).strip() for x in meta["refs"]) if _RE_QUALIFIED.match(r)),
-                 claims[0])
-    if first != claims[0]:      # the inbox takes the first qualified ref as the claim
-        return bad("the first ref is %s, and the claim is %s" % (first, claims[0]))
     named = [r for r in claims if _names_ref(title, r)]
-    others = _strangers(title, claims)
+    others = _strangers(title, claims, ns)
+    plain = _RE_USER.sub(" ", str(title or ""))
     if not named:
         if others:              # never read as the one ref: often the parent (T-0540)
             return bad("the title names %s, which refs do not hold" % ", ".join(i for _p, i in others))
@@ -577,9 +704,40 @@ def prove_subject(meta, ns=None):
     elif claims[0] not in named:
         return bad("the title names %s, and the first claim in refs is %s"
                    % (", ".join(named), claims[0]))
-    elif others and others[0][0] < _ref_at(title, claims[0]):
-        return bad("the title names %s first, which refs do not hold" % others[0][1])
+    elif not _names_ref(plain, claims[0]) and any(_names_ref(plain, r) for r in named):
+        # "Prove GEO-135 (needed by GEO-143)" with GEO-143 first
+        return bad("the title asks for %s, and names %s, the first claim in refs, only beside it"
+                   % (next(r for r in named if _names_ref(plain, r)), claims[0]))
+    elif any(_opens_with(title, r) and _bare_ref(r) != _bare_ref(claims[0]) for r in named):
+        # "Prove flat:FND-33 and write attempt-4 of flat:periodic-..." (T-1583): two asks
+        return bad("the title opens with %s, and the first claim in refs is %s"
+                   % (next(r for r in named if _opens_with(title, r)), claims[0]))
+    elif any(p < _ref_at(title, claims[0]) and not _RE_SETTING.match(i) for p, i in others):
+        return bad("the title names %s first, which refs do not hold"
+                   % next(i for _p, i in others if not _RE_SETTING.match(i)))
     return {"mode": "claim", "claim": claims[0]}
+
+
+#: the claim that uses the input a verify ticket is about, in its title: "(modulo input of
+#: s1:GEO-135)" (#172); one level of brackets inside
+_RE_INPUT_OF = re.compile(r"(?i)\s*\((?:[^()]|\([^()]*\))*?\binput\s+of\b(?:[^()]|\([^()]*\))*\)")
+
+
+def card_subject(meta):
+    """The library card (its ``bib:`` ref) a ``verify`` ticket asks to establish, or '' when
+    it asks about a claim (#172, T-2425): the title, read without "(modulo input of X)",
+    names no claim, and it names a ``bib:`` ref or the first ref is one. A card has no proof
+    to review: the ticket is the librarian's."""
+    if meta.get("kind") != "verify":
+        return ""
+    refs = [str(r).strip() for r in (meta.get("refs") or [])]
+    cards = [r for r in refs if r.startswith("bib:")]
+    title = _RE_INPUT_OF.sub("", str(meta.get("title") or ""))
+    claims = claim_refs(meta)
+    if not cards or any(_names_ref(title, c) for c in claims) or _strangers(title, claims):
+        return ""
+    named = [c for c in cards if c in title]
+    return named[0] if named else refs[0] if refs[0] in cards else ""
 
 
 def receiver_ns(meta, workspace):
@@ -773,18 +931,33 @@ def _find_by_id(root, xid):
     return None
 
 
+def _thread_at(lines):
+    """The index of the ticket's own '## Thread' heading in ``lines``, or None: the **last**
+    one. The board writes the thread after every other section, and indents what an entry
+    continues with, so a heading that an ask or a result holds always stands before it."""
+    return next((i for i in range(len(lines) - 1, -1, -1) if lines[i] == THREAD_HEADING), None)
+
+
+def before_thread(body):
+    """The body above the ticket's own '## Thread' section (all of it without one)."""
+    lines = body.replace("\r\n", "\n").split("\n")
+    i = _thread_at(lines)
+    return body if i is None else "\n".join(lines[:i]) + "\n"
+
+
 def thread_lines(body, raw=False):
-    """The entries of the body's '## Thread' section (the last section of a ticket).
+    """The entries of the body's '## Thread' section (the last section of a ticket;
+    :func:`_thread_at`: a thread written inside the ask is text of the ask).
 
     With ``raw`` the non-blank lines are returned as they are (continuation lines
     included); otherwise a list of ``(date, who, text)`` with continuation lines
     (indented two spaces) joined to their entry by a newline.
     """
     lines = body.replace("\r\n", "\n").split("\n")
-    try:
-        start = lines.index(THREAD_HEADING) + 1
-    except ValueError:
+    at = _thread_at(lines)
+    if at is None:
         return []
+    start = at + 1
     section = []
     for ln in lines[start:]:
         if ln.startswith("## "):
@@ -832,7 +1005,8 @@ def append_thread(body, who, text, date=None):
     if not RE_WHO.match(who):
         raise AcademyError("bad thread speaker %r" % who)
     date = date or today()
-    parts = str(text).strip().replace("\r\n", "\n").split("\n")
+    # a lone \r too: a file board reads it back as a line break, so it could forge a line (#203)
+    parts = str(text).strip().replace("\r\n", "\n").replace("\r", "\n").split("\n")
     entry = ["- %s %s: %s" % (date, who, parts[0])] + ["  " + p for p in parts[1:]]
     body = body.replace("\r\n", "\n")
     lines = body.split("\n")
@@ -840,7 +1014,7 @@ def append_thread(body, who, text, date=None):
         base = body.rstrip("\n")
         return (base + "\n\n" if base else "") + THREAD_HEADING + "\n\n" + \
             "\n".join(entry) + "\n"
-    start = lines.index(THREAD_HEADING) + 1
+    start = _thread_at(lines) + 1
     end = len(lines)
     for j in range(start, len(lines)):
         if lines[j].startswith("## "):

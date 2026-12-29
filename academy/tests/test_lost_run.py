@@ -248,6 +248,27 @@ class WhichRun(Case):
         os.utime(os.path.join(d, "agent-wf_101.jsonl"), (1, 1))
         self.assertEqual(self.why()["verdict"], "usage-limit")
 
+    @staticmethod
+    def asking(token, *more):
+        return ("cause of run A", [BRIEF, call('py /a/lost_run.py --label "run A" --agent x:y --token %s' % token)]
+                + list(more), {"agent": "x:clerk"})
+
+    def test_only_the_stage_that_carries_the_token_is_the_caller(self):
+        """#187: the caller's call was answered at once (a background command), and one stale open
+        stage of the same label gave its loss for the caller's."""
+        ask = lambda t: lost_run.classify("run A", REVIEWER, session="s1", projects=self.tmp, wait=0, token=t)  # noqa: E731
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.asking("aa11")], wf="wf_stale")
+        self.workflow([("run A", [turn(), INTERRUPTED], {}), self.asking("bb22", answer("in the background"))], wf="wf_me")
+        self.assertEqual(self.why()["verdict"], "usage-limit")          # without a token: the stale one
+        self.assertEqual(ask("bb22")["verdict"], "other")
+        self.assertEqual(ask("aa11")["verdict"], "usage-limit")
+        for t in ("cc33", "bb2", "aa1"):
+            self.assertEqual(ask(t)["verdict"], "unknown", t)
+        self.assertIn("with the token cc33", ask("cc33")["cause"])
+        # the same run started again: both carry it, so they must agree
+        self.workflow([("run A", [turn(), api_error(FABLE)], {}), self.asking("bb22")], wf="wf_before")
+        self.assertEqual(ask("bb22")["verdict"], "unknown")
+
     def test_a_call_beside_another_one_is_asking(self):
         self.workflow([("run A", [turn(), api_error(FABLE)], {}),
                        ("cause of run A", ASKING + [call("ls", "c2"), answer(tid="c2")], {"agent": "x:clerk"})])

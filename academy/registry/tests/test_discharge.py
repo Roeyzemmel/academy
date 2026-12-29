@@ -128,7 +128,8 @@ class Discharge(unittest.TestCase):
     def claim(self, cid, status, modulo=(), kind="claim", tags=()):
         for r in "AB":
             write(self.lab / "reviews" / cid / (r + ".md"),
-                  "---\nsubject: lab:%s\nrun: %s\nrun_id: rv-%s-%s\nverdict: CONFIRMED\n"
+                  "---\nsubject: lab:%s\nrun: %s\nrun_id: rv-%s-%s\nmodel: claude-opus-5-5\n"
+                  "verdict: CONFIRMED\n"
                   "agent: expert:rigor-reviewer\n---\nreview\n" % (cid, r, r.lower(), cid))
         return write(self.lab / "claims" / "lab" / (cid + ".md"), LAB.format(
             id=cid, status="status: %s\n" % status if status else "", hstatus=status or "",
@@ -228,6 +229,32 @@ class Discharge(unittest.TestCase):
         self.assertEqual(c.history[0], "2026-11-27 | proved | discharged: inputs "
                                        "bib:AW21#Theorem 3.6 cited, lab:in-a proved")
         self.lab_clean()
+
+    def test_a_card_at_another_number_establishes_nothing(self):
+        """#196: Thm 1.12 and Thm 11.2 have the same letters and digits."""
+        cards = discharge.library_cards(self.lab)
+        for stem, pin in (("theorem-11-2", "Theorem 11.2"), ("theorem-2-1-3", "Theorem 2.1(3)"),
+                          ("section-13", "Section 13"), ("lemma-4-2", "Lemma 4")):
+            (cards / "AW21" / (stem + ".md")).write_text(
+                CARD.format(key="AW21", pin=pin, verdict="match"), encoding="utf-8")
+        for pin, ok in (("Theorem 11.2", True), ("theorem-11-2", True), ("Theorem11.2", True),
+                        ("Theorem 1.12", False), ("Theorem1.12", False), ("Theorem 112", False),
+                        ("Theorem 2.1(3)", True), ("Theorem2.1 (3)", True),
+                        ("theorem-2-1-3", True), ("Theorem 2.1.3", False),
+                        ("Theorem 2.13", False), ("Theorem 21(3)", False),
+                        ("Section 1.3", False), ("Section 13", True),
+                        ("Lemma 4.2", False), ("Lemma 4", True)):
+            with self.subTest(pin=pin):
+                self.assertEqual(discharge.card_state("bib:AW21#" + pin, self.lab)[0], ok)
+        key = lambda p: discharge.input_key("bib:AW21#" + p, "lab", self.lab)  # noqa: E731
+        self.assertEqual(key("Theorem 1.12"), key("theorem1.12"))
+        for other in ("Theorem 11.2", "Theorem 1(12)", "Theorem 1-12", "Theorem 1.12'"):
+            self.assertNotEqual(key("Theorem 1.12"), key(other))
+        # the file name of a card says neither 1.12 nor 1(12): the field does, and a refusal
+        # says what the card is of
+        ok, why = discharge.card_state("bib:AW21#Theorem 2.1.3", self.lab)
+        self.assertIn("theorem-2-1-3.md is not taken: its file name is alike, and its pinpoint "
+                      "field says Theorem 2.1(3)", why)
 
     def test_a_notation_only_definition_counts(self):
         self.claim("usesdef", "proved-modulo", ["lab:defn-n"])

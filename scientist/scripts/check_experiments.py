@@ -439,7 +439,8 @@ def check_results(report, scripts):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("paths", nargs="*", help="scripts to check (default: all of experiments/)")
+    ap.add_argument("paths", nargs="*", help="scripts to check, relative to the cwd or, when "
+                    "not there, to the lab home (default: all of experiments/)")
     ap.add_argument("--strict", action="store_true", help="warnings fail too")
     ap.add_argument("--quiet", action="store_true", help="findings only, no summary")
     ap.add_argument("--home", help="the lab home (default: $ACADEMY_LAB_HOME, the academy "
@@ -449,7 +450,8 @@ def main(argv=None):
         set_home(args.home)
 
     if args.paths:
-        scripts = [Path(p).resolve() for p in args.paths]
+        # a relative path is the cwd's when it is there, else the lab's (#185)
+        scripts = [(Path(p) if Path(p).exists() else ROOT / p).resolve() for p in args.paths]
         scripts = [p for p in scripts if p.suffix == ".py" and p.name not in EXEMPT]
     else:
         scripts = [p for p in sorted(EXPERIMENTS.glob("*.py")) if p.name not in EXEMPT]

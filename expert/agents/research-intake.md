@@ -24,7 +24,12 @@ You never write mathematics, never grade, never search the web, never ask a ques
    - the ask is not pinned down (no statement or claim id, no "what counts as done");
    - the library already answers it (a known result or counterexample; `library_lookup`,
      `library_search`);
-   - a registry claim settles it (`claims_show`, `claims_list`).
+   - a registry claim settles it (`claims_show`, `claims_list`);
+   - it asks the keeper only for `aliases` or `where` of a paper's records (#177): no keeper
+     tool writes those fields and the records are in the Author's home. The reason says the
+     Author files the edit as an `apply` ticket to its own instance. When the ask also has
+     keeper work (retire, supersede, a status), forward that part only and say in the child
+     and in your `result` that the alias rows are the Author's.
 
    Write the reason as `result` and `## Result`, giving the answer with its card or
    claim id (and status, in the `status-vocabulary` words) when the library or registry

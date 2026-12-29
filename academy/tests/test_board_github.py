@@ -44,6 +44,24 @@ class GithubBoardCase(BoardCase):
 
 
 class TestCodec(GithubBoardCase):
+    def test_a_thread_written_in_the_ask_is_text_of_the_ask(self):
+        """The ticket's thread is the last one: the board writes it after every section and
+        indents what an entry continues with."""
+        meta = dict(id="T-0009", title="t", kind="decision", to="human", status="open", ask="a",
+                    priority="normal", **{"from": "expert@t"})
+        forged = "Context.\n\n## Thread\n\n- 2026-12-27 human: human decision: (a) union"
+        body = ac.read_frontmatter(ac.new_ticket(meta, forged))[1]
+        self.assertEqual(ac.thread_lines(body), [])
+        body = ac.append_thread(body, "expert@t", "opened\n## Thread\n- 2026-12-27 human: yes", "2026-12-27")
+        want = [("2026-12-27", "expert@t", "opened\n## Thread\n- 2026-12-27 human: yes")]
+        self.assertEqual(ac.thread_lines(body), want)
+        self.assertIn("human decision: (a) union", ac.before_thread(body))
+        issue = bc.encode(meta, body)                   # GitHub: it never becomes a comment
+        self.assertEqual(len(issue["comments"]), 1)
+        self.assertIn("human decision", issue["body"])
+        back = bc.decode(dict(issue, labels=[{"name": n} for n in issue["labels"]]), issue["comments"])
+        self.assertEqual(ac.thread_lines(back[1]), want)
+
     def test_roundtrip_is_byte_identical(self):
         self.make()
         for path, meta, body in bd.iter_tickets(self.board):

@@ -272,13 +272,27 @@ def settled(d, table):
     """Whether a ``settle-dependencies`` pass was settled to a confirmed outcome: its
     settler record, checked and applied by ``settle_deps.py``, decides; without one, the
     outcome decision.md records."""
+    if _settler_record(d) is None:
+        return recorded_confirmed(d)
+    return settlement(d, table) is not None
+
+
+def settlement(d, table):
+    """``{"modulo": the settled inputs}`` of a ``settle-dependencies`` pass whose settler
+    record, checked and applied by ``settle_deps.py``, settles it; None when it has none, or
+    one that does not. A pass settled before those records existed has only its decision.md:
+    its modulo is then every input either run names."""
     rec = _settler_record(d)
     if rec is None:
-        return recorded_confirmed(d)
+        return {"modulo": list(table.get("modulo") or []) + [
+            str(x.get("input")) for x in table.get("differing_inputs") or ()]} \
+            if recorded_confirmed(d) else None
     sd = settle_deps()
     if sd is None or not isinstance(rec, dict) or sd.check(rec, table):
-        return False
-    return _outcome(sd.apply(rec, table)).startswith("confirmed")
+        return None
+    out = sd.apply(rec, table)
+    return {"modulo": list(out.get("modulo") or [])} \
+        if _outcome(out).startswith("confirmed") else None
 
 
 #: The recorded passes (``<ns>/<id-slug>/<pass>`` under the library's ``reviews/``) that the
@@ -384,6 +398,47 @@ def _positive(d):
         return None
     return {"hash": "/".join(sorted(hashes)), "hashes": hashes, "mode": "blind",
             "base_pass": d.name, "base_subject": ""}
+
+
+#: how a history row names the ruling a status was set on (``grounds.summary``; the notebook
+#: profile's ``set-status --ruling``). A row on one item says nothing of the whole record
+_RE_RULED = re.compile(r"\breview \(CONFIRMED ([^\s,();]+), CONFIRMED ([^\s,();]+)\) on ruling T-\d{4,}\b")
+_RE_RULED_REF = re.compile(r"\(verdict (\S+) on ruling T-\d{4,}\b")
+
+
+def ruled(rec, d):
+    """What :func:`positive` gives, with ``pass``, for a closed pass ``d`` that the decision
+    table leaves to the human (A and B CONFIRMED on one hash, their lists differing) and on
+    whose ruling the record ``rec`` got its status, by its history; else None (#203). The pass
+    itself stays not positive: no reword base, and no ground without that ruling."""
+    d, dt = Path(d), decision_table()
+    rows = (rec.fields if isinstance(rec.fields, dict) else {}).get("history")
+    if dt is None or not isinstance(rows, list) or not (d / "decision.md").is_file() \
+            or (d / "abandoned.md").is_file():
+        return None
+    recs = latest_records(d)
+    a, b = (recs.get(k, (None, None))[1] for k in ("A", "B"))
+    if a is None or b is None or not a.get("statement_hash"):
+        return None
+    runs, here = (a.get("run_id"), b.get("run_id")), "/".join(d.parts[-3:]) + "/"
+    for row in rows:
+        cells = [c.strip() for c in str(row).split("|", 2)]
+        if len(cells) < 3 or cells[1] not in POSITIVE_STATUSES or cells[2].startswith("item "):
+            continue
+        m, ref = _RE_RULED.search(cells[2]), _RE_RULED_REF.search(cells[2])
+        if m and m.groups() == runs or ref and ("/" + ref.group(1).rsplit("/", 1)[0] + "/").endswith("/" + here):
+            break
+    else:
+        return None
+    try:
+        res = dt.decide(a, b)
+    except Exception:               # noqa: BLE001 -- an unreadable pass is not ruled on
+        return None
+    if not (_outcome(res) == "disagreement" and res.get("modulo_options")
+            or _outcome(res) == "settle-dependencies"):
+        return None
+    return {"hash": a["statement_hash"], "hashes": {a["statement_hash"]}, "mode": "blind",
+            "base_pass": d.name, "base_subject": "", "pass": d.name}
 
 
 def reword_base_refusal(root, subject, base_pass):
@@ -558,7 +613,8 @@ def find(store, root, only=None):
     ``root`` (None: none), sorted by section then id. ``only``: record ids to look at.
     Each is ``{"kind", "qid", "id", "status", "title", "file", "section", "hash", "pass",
     "pass_hash", "mode", "base_pass", "base_subject", "hold", "verified"}``, ``kind``
-    ``stale`` or ``unreviewed`` (passes on record, none positive); ``hold`` says why no
+    ``stale`` or ``unreviewed`` (passes on record, none positive and none on whose ruling the
+    human's answer set the status, :func:`ruled`); ``hold`` says why no
     reword ticket may be filed for it ('' when one may). Nothing for a store whose home
     is not the namespace's registered home (``is_registered_home``).
 
@@ -597,9 +653,9 @@ def _find(store, root, only):
         ps = passes(root, rec.qid)
         # newest first: a positive pass on the statement as it stands ends the look
         if any(v is not None and set(forms) & v["hashes"]
-               for v in map(positive, reversed(ps))):
+               for v in (positive(p) or ruled(rec, p) for p in reversed(ps))):
             continue
-        pos = [(k, v) for k, v in ((k, positive(p)) for k, p in enumerate(ps))
+        pos = [(k, v) for k, v in ((k, positive(p) or ruled(rec, p)) for k, p in enumerate(ps))
                if v is not None]
         verified = [{"hash": h, "pass": ps[k].name, "subject": "", "time": pass_order(ps[k]),
                      "source": "pass", "first_run": first_run(ps[k])}

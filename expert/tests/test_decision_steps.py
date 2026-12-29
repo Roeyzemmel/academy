@@ -281,6 +281,68 @@ class StepsConsistency(unittest.TestCase):
         self.assertEqual(len(anomalies(res, "run A steps: steps entry 'step 9 GAP'")), 1)
 
 
+    def test_a_modulo_taken_from_a_step_is_in_canonical_spelling(self):
+        """#191: the modulo an item lacks and its closure's steps carry is added as the
+        table spells it, so an established card leaves nothing pending."""
+        m, c = "bib:AW21#Remark 3.4", "bib:AW21#Remark3.4"
+        steps = ALL_10_1.replace("<1>5 CONFIRMED", "<1>5 CONFIRMED modulo " + m)
+        kw = {"items": "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED", "modulo": "none"}
+        r = decide(run(steps=steps, **kw), run(run_="B", steps=steps, **kw),
+                   steps_json(established=()), established_of=lambda items, _s: {
+                       i: {"status": "cited"} for i in items if i == c})
+        self.assertEqual(r["items"]["C3"]["modulo"], [c], r["items"]["C3"])
+        self.assertEqual(r["items"]["C3"]["pending_inputs"], [])
+        self.assertEqual((r["modulo"], r["pending_inputs"]), ([c], []))
+
+
+class OutsideEveryClosure(unittest.TestCase):
+    """#202: <1>7 (QED) is in no item's closure. Its inputs were dropped, and the items, so
+    the record, came out without them; its GAP was not said anywhere."""
+
+    QED_MOD = ALL_10_1.replace("<1>7 CONFIRMED", "<1>7 CONFIRMED modulo nb:OPEN-1")
+
+    def test_its_inputs_are_read_on_the_whole(self):
+        kw = {"items": "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED", "modulo": "none"}
+        res = decide(run(steps=self.QED_MOD, **kw), run(run_="B", steps=self.QED_MOD, **kw),
+                     steps_json(established=()))
+        self.assertEqual(res["outcome"], "confirmed-modulo")
+        self.assertEqual((res["modulo"], res["proposed_status"]),
+                         (["nb:OPEN-1"], "proved-modulo"))
+        self.assertEqual(res["proposed_items"]["C1"], ["proved-modulo", "nb:OPEN-1"])
+        self.assertEqual(len(anomalies(res, "run A: <1>7, outside every item's closure")), 1)
+
+    def test_an_input_an_item_names_already_adds_nothing(self):
+        steps = ALL_10_1.replace("<1>7 CONFIRMED", "<1>7 CONFIRMED modulo nb:LEM-8")
+        res = decide(run(steps=steps), run(run_="B", steps=steps))
+        self.assertEqual(res["proposed_items"]["C1"], ["proved"])
+        self.assertFalse(anomalies(res, "outside every"))
+
+    def test_an_established_input_leaves_nothing_pending(self):
+        kw = {"items": "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED", "modulo": "none"}
+        res = decide(run(steps=self.QED_MOD, **kw), run(run_="B", steps=self.QED_MOD, **kw),
+                     steps_json(established=()), established_of=lambda i, _s: {
+                         x: {"status": "proved"} for x in i})
+        self.assertEqual(res["pending_inputs"], [])
+
+    def test_one_run_alone_naming_it_is_settled(self):
+        kw = {"items": "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED", "modulo": "none"}
+        res = decide(run(steps=self.QED_MOD, **kw), run(run_="B", **kw), steps_json(established=()))
+        self.assertIsNone(res["proposed_status"])
+        self.assertFalse(res.get("proposed_items"))
+
+    def test_its_gap_is_said_and_holds_no_item(self):
+        steps = ALL_10_1.replace("<1>7 CONFIRMED", "<1>7 GAP")
+        res = decide(run(steps=steps), run(run_="B"))
+        self.assertEqual(res["outcome"], "confirmed-modulo")
+        self.assertEqual(res["proposed_items"]["C1"], ["proved"])
+        self.assertIn("<1>7 GAP, outside every item's closure", res["steps_note"])
+        self.assertEqual(len(anomalies(res, "<1>7 GAP, outside")), 1)
+
+    def test_a_pass_whose_items_reach_every_step(self):
+        res = decide(run(), run(run_="B"))
+        self.assertNotIn("steps_note", res)
+
+
 class StepsDisagreement(unittest.TestCase):
     def test_a_disagreement_names_the_steps(self):
         a = run()

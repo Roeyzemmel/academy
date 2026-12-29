@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -26,6 +27,7 @@ sys.path.insert(0, HERE)
 import _env  # noqa: E402
 import academy_common as ac  # noqa: E402
 from tools.claims import check_grounds  # noqa: E402
+from tools import claims as claims_tool  # noqa: E402
 from tools import library as lib  # noqa: E402
 from tools import ToolError  # noqa: E402
 
@@ -294,6 +296,42 @@ class TestTickets(McpTestBase):
         st = workplan.state([m for _p, m in ac.as_store(self.board).iter_meta()],
                             "cowork", "flat-section")
         self.assertEqual(("WAITING", [tagged["id"]]), (st["state"], st["out"]))
+
+    def test_a_child_keeps_its_parent_s_workplan_tag(self):
+        """#163: a relay's child carries the cowork (or campaign) of the ticket it relays, or no
+        run of that workplan ever takes it while the parent waits on it."""
+        author, expert = self.server("author@t"), self.server("expert@t")
+        w = "author:math-writer"
+        args = dict(title="Verify lem:x", kind="verify", to="expert@t", ask="Verify it.",
+                    deliverable="A packet.")
+        child = dict(title="Check a value", kind="question", to="researcher@t", ask="Check it.",
+                     deliverable="An answer.")
+        for tag, other in (({"cowork": "sec-2"}, {"campaign": "paper:x"}),
+                           ({"campaign": "paper:x"}, {"cowork": "sec-3"}), ({}, {"cowork": "sec-3"})):
+            err, up = author.call("tickets_create", caller=w, **tag, **args)
+            self.assertFalse(err, up)
+            for given, want in (({}, tag), (other, other)):       # its own tag wins, never both
+                err, t = expert.call("tickets_create", caller="expert:research-intake",
+                                     parent=up["id"], **given, **child)
+                self.assertFalse(err, t)
+                _p, meta, _b = ac.as_store(self.board).get(t["id"])
+                self.assertEqual({k: meta[k] for k in ("cowork", "campaign") if meta.get(k)}, want)
+
+    def test_the_human_tags_a_ticket_that_has_no_tag(self):
+        """#163: tickets_update takes the tag as a field, from the human or the sender."""
+        author = self.server("author@t")
+        err, t = author.call("tickets_create", caller="author:math-writer", title="Verify lem:x",
+                             kind="verify", to="expert@t", ask="Verify it.", deliverable="A packet.")
+        human = self.server(None)
+        for fields in ({"cowork": "sec-2"}, {"cowork": None, "campaign": "paper:x"}):
+            err, out = human.call("tickets_update", id=t["id"], fields=fields)
+            self.assertFalse(err, out)
+            _p, meta, _b = ac.as_store(self.board).get(t["id"])
+            self.assertEqual((meta.get("cowork"), meta.get("campaign")),
+                             (fields.get("cowork"), fields.get("campaign")))
+        err, msg = human.call("tickets_update", id=t["id"], fields={"cowork": "Sec 2", "campaign": None})
+        self.assertTrue(err)
+        self.assertIn("slug", msg)
 
     def test_round_trip(self):
         author = self.server("author@t")
@@ -1553,6 +1591,25 @@ Corners of $P$ are cycles.
 """
 
 
+class TestNotebookArguments(unittest.TestCase):
+    def test_the_ruling_and_the_checked_citations_reach_set_status(self):
+        cls = next(c for c in vars(claims_tool).values() if hasattr(c, "_s1_set_status"))
+        me = mock.MagicMock()
+        me._s1_verdict_refs.return_value = ["audits/GEO-1/p/A.md"]
+        me.s1kb.lookup.return_value = ("GEO-1", True)
+        me.s1kb._verdict_relpath.return_value = "audits/GEO-1/p/A.md"
+        me.s1kb.verdict_file_problems.return_value = []
+        me._cli.return_value = {"exit": 0}
+        g = {"basis": "proof", "ruling": "T-0009", "established": ["bib:K#1", "bib:K#2"]}
+        cls._s1_set_status(me, "s1", tempfile.gettempdir(), "GEO-1", "proved", "proved", g, None)
+        argv = me._cli.call_args[0][1]
+        i = argv.index("--ruling")
+        self.assertEqual(argv[i:], ["--ruling", "T-0009", "--established", "bib:K#1",
+                                    "--established", "bib:K#2"])
+        cls._s1_set_status(me, "s1", tempfile.gettempdir(), "GEO-1", "sketch", "sketch", g, "why")
+        self.assertNotIn("--ruling", me._cli.call_args[0][1])
+
+
 class TestServerSaysWhereThingsAre(McpTestBase):
     def test_instructions_and_workspace_get_name_the_conventions(self):
         res = self.server().request("initialize", {"protocolVersion": "2025-06-18"})["result"]
@@ -1927,7 +1984,7 @@ class TestRegistryBackend(McpTestBase):
             ref = "reviews/pm/%s.md" % r
             write(os.path.join(lab, *ref.split("/")),
                   "---\nsubject: lab:pm\nrun: %s\nrun_id: r%s\nverdict: CONFIRMED\n"
-                  "statement_hash: %s\nagent: expert:rigor-reviewer\n---\nreview\n"
+                  "model: claude-opus-5-5\nstatement_hash: %s\nagent: expert:rigor-reviewer\n---\nreview\n"
                   % (r, r, h))
             rows.append({"verdict": "CONFIRMED", "run_id": "r" + r, "statement_hash": h,
                          "grader_role": "rigor-reviewer", "ref": ref})

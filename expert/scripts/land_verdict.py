@@ -133,6 +133,21 @@ ASK_STEPS = ("Your VERDICT block's steps line is not in its shape (%s). Write it
              "the VERDICT block again.")
 
 
+ASK_ITEMS = ("Your VERDICT block's items line is not in its shape (%s). Write it on one line "
+             "as `items: C1 CONFIRMED; C2 GAP; C3 CONFIRMED modulo <ids>`: one entry per item of "
+             "the statement, separated by `;`, each the item's key as the brief writes it, one of "
+             "CONFIRMED, PLAUSIBLE, GAP, DISPROVED, and optionally `modulo` with the inputs, "
+             "separated by commas; no remark, no range, no item twice. Close with the VERDICT "
+             "block again.")
+
+
+def items_problems(block):
+    """What is wrong with a VERDICT block's ``items:`` line (#195), by the reader the
+    decision table and the registry's keeper use; empty when it is absent or well formed.
+    Past this one question a line with a problem gives no item a status."""
+    return dt.parse_items((block or {}).get("items"))[1]
+
+
 def steps_problems(block):
     """What is wrong with a VERDICT block's ``steps:`` line (#127, phase 3c): the parser's
     problems; empty when the line is absent or well formed."""
@@ -339,6 +354,9 @@ def main():
         if probs:
             got = ", ".join("%s %r" % (p, (block.get(p) or "").strip()) for p in probs)
             return ac.emit_block(ASK_PASS % (" and ".join(probs), got))
+        ip = items_problems(block)
+        if ip:
+            return ac.emit_block(ASK_ITEMS % "; ".join(ip))
         sp = steps_problems(block)
         if sp:
             return ac.emit_block(ASK_STEPS % "; ".join(sp))

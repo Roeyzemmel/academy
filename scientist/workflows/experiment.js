@@ -1,7 +1,7 @@
 export const meta = {
   name: 'academy-experiment',
   description: 'One computational experiment, from a claim to a filed report, one leg per mode: design (the header, then the human approves), build (test-first, the strict check, then the human commits), queue, report (the draft checked and rendered, then the human looks), file',
-  whenToUse: '/scientist:experiment and every experiment / test / question ticket of the lab (design is also nested from the inbox), from the lab home. args: {mode: "design"|"build"|"queue"|"report"|"file", claim?, ticket?, kind?, home?: "<the lab home the ticket is addressed to>", force? (design: no argument path), stem?, header?, commit_ok?, job?, env?}',
+  whenToUse: '/scientist:experiment and every experiment / test / question ticket of the lab (design is also nested from the inbox), from the lab home. args: {mode: "design"|"build"|"queue"|"report"|"file", claim?, ticket?, kind?, home?: "<the lab home the ticket is addressed to>", force? (design: no argument path), stem?, header?, commit_ok?, job? ("local": run in this session, not on the queue), env?}',
   phases: [
     { title: 'Leg', detail: 'the mode\'s own stages' },
     { title: 'Gate', detail: 'what the human must do before the next mode' },
@@ -284,7 +284,7 @@ if (A.mode === 'queue') {
 if (A.mode === 'report') {
   if (!A.stem) throw new Error('report needs args.stem')
   const opts = (A.env ? ` --env ${A.env}` : '') + (A.job ? ` --job ${A.job}` : '') + HM
-  let dr = await launch(`The result of experiments/${A.stem}.py is back${A.job ? ' (job ' + A.job + ')' : ''}. Fill the header's Result: ("no counterexample below bound B over class C", never "true"), ` +
+  let dr = await launch(`The result of experiments/${A.stem}.py is back${A.job ? (/^(local|none)$/i.test(A.job) ? ' (run in this session, no queue job)' : ' (job ' + A.job + ')') : ''}. Fill the header's Result: ("no counterexample below bound B over class C", never "true"), ` +
     `and write the report draft reports/${A.stem}.md with ## Conclusion (Establishes: supports / refutes / inconclusive, Does not establish:, Proposed status:, Next step:) and ## Validation ` +
     '(Reproduced: yes|no). A surprising result is a bug until shown otherwise: say what you checked.', { label: 'report draft', phase: 'Leg', agentType: EXP, schema: DRAFT })
   if (dr === null) return Object.assign(out, { outcome: 'lost', reason: 'the experimenter returned nothing' })

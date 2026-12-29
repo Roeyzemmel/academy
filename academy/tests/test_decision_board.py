@@ -666,6 +666,24 @@ class RecordTwiceTests(BoardCase):
         self.assertEqual(texts(self.board, "T-0001"), before)
         self.assertEqual(dc.packetlib.get_packet(self.board, "P-0001")[2], pbody)
 
+    def test_an_old_answer_is_not_given_to_a_ticket_blocked_again(self):
+        """#203 review F2: the ticket waits for the human on a new matter; the entry this file
+        recorded once is refused, and says how a new answer is recorded."""
+        self.blocked(kind="verify")
+        answers = os.path.join(self.tmp, "answers-1.json")
+        with open(answers, "w", encoding="utf-8") as fh:
+            json.dump([{"id": "T-0001", "choice": "proceed"}], fh)
+        dc.record_batch(self.board, answers, workspace=self.ws, date=DATE)
+        dc.boardlib.transition_ticket(self.board, "T-0001", "blocked", reason="another matter",
+                                      as_instance="human", date=DATE, waiting_on=["human"])
+        before = texts(self.board, "T-0001")
+        later = os.path.getmtime(answers) + 5
+        os.utime(answers, (later, later))
+        res = dc.record_batch(self.board, answers, workspace=self.ws, date=DATE)["results"][0]
+        self.assertEqual((texts(self.board, "T-0001"), res["repeated"]), (before, True))
+        self.assertIn("recorded already", res["error"])
+        self.assertIn("directly", res["error"])
+
 
 class PermissionTemplateTests(unittest.TestCase):
     def test_bulk_record_is_allowlisted_once(self):

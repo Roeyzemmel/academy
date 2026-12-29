@@ -652,6 +652,101 @@ class HashFromRegistryTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("ns:id", err)
 
+    def test_resolve_gives_the_registry_id_of_an_alias(self):
+        """#166: a claim passed by an old label is resolved once, and the commands that open or
+        hash a pass name the id instead of working under the alias."""
+        self.sb.write("nbhome/objects/claim/GEO-1.md", S1_GEO.replace(
+            "status: open\n", "status: open\naliases: [N22]\n", 1))
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        rec = ("---\nid: paper:%s\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+               "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n")
+        for i in ("prop:x", "lem:y", "lem:z"):
+            self.sb.write("paperhome/claims/paper/%s.md" % i.replace(":", "__"), rec % i)
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{cor}[X] \\label{cor:x} \\label{prop:x}\nX holds: \\begin{equation}\\label{eq:q} 1 "
+                      "\\end{equation}\n\\end{cor}\n\\begin{lem}\\label{lem:y}\\label{lem:z}\\label{lem:w} Y. \\end{lem}\n"
+                      "\\begin{lem}\\label{lem:alone} Z. \\end{lem}\n")
+        for given, want in (("s1:GEO-1", "s1:GEO-1"), ("s1:N22", "s1:GEO-1"), ("paper:prop:x", "paper:prop:x"),
+                            ("paper:cor:x", "paper:prop:x"), ("paper:lem:y", "paper:lem:y")):
+            code, out, err = self.run_cli("resolve", given)
+            self.assertEqual((code, str(out).strip()), (0, want), err)
+        for given, word in (("s1:GEO-99", "no record"), ("paper:lem:w", "paper:lem:y, paper:lem:z"),
+                            ("paper:lem:alone", "no record"), ("paper:eq:q", "no record"), ("GEO-1", "ns:id")):
+            code, out, err = self.run_cli("resolve", given)
+            self.assertEqual(code, 1, given)
+            self.assertIn(word, err)
+        for given, want in (("s1:N22", "s1:GEO-1"), ("paper:cor:x", "paper:prop:x")):
+            for args in (("hash", "--claim", given), ("new-pass", given, "--ticket", "T-0001"),
+                         ("snapshot", given, "2026-10-31-T-0001"), ("steps-json", given, "2026-10-31-T-0001")):
+                code, out, err = self.run_cli(*args)
+                self.assertEqual(code, 1, (args, out))
+                self.assertIn("is another name of %s" % want, err)
+        code, out, err = self.run_cli("new-pass", "paper:prop:x", "--ticket", "T-0001", "--home", self.sb.lib)
+        self.assertEqual(code, 0, err)
+
+    def test_a_label_outside_every_statement_is_no_other_name(self):
+        """Review of #166: ``_same_environment`` takes the last ``\\begin`` before the label,
+        closed or not, and reads on to the next ``\\end`` of that name, so a section label
+        between two lemmas resolves to the later one, and ``hash`` then tells the caller to
+        use it. On the paper: ``paper:sec:basics-local`` -> ``paper:lem:chart-disc-separation``,
+        and four more section labels."""
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        self.sb.write("paperhome/claims/paper/lem__b.md",
+                      "---\nid: paper:lem:b\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+                      "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n")
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{lem}\\label{lem:a} A. \\end{lem}\n\\section{S}\\label{sec:s}\n"
+                      "\\begin{lem}\\label{lem:b} B. \\end{lem}\n")
+        code, out, err = self.run_cli("resolve", "paper:sec:s")
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("is another name of", self.run_cli("hash", "--claim", "paper:sec:s")[2])
+
+    def test_only_a_label_directly_in_a_closed_statement_is_another_name(self):
+        ws = json.loads(self.sb.read("workspace.json"))
+        ws["instances"]["author@p"] = {"role": "author", "home": self.sb.path("paperhome").replace("\\", "/"),
+                                       "domains": ["translation-surfaces"], "ns": "paper"}
+        self.sb.write("workspace.json", json.dumps(ws))
+        self.sb.write("paperhome/.claude/academy.json",
+                      json.dumps({"ns": "paper", "registry": {"profile": "paper", "root": "claims"}}))
+        for i in ("lem:b", "sec:rec"):
+            self.sb.write("paperhome/claims/paper/%s.md" % i.replace(":", "__"),
+                          "---\nid: paper:%s\nkind: claim\ntitle: \"T\"\nstatus: sketch\nlifecycle: active\n"
+                          "domain: translation-surfaces\nevidence: []\nhistory:\n  - 2026-10-10 | sketch | created\n---\n" % i)
+        self.sb.write("paperhome/sections/a.tex",
+                      "\\begin{sketch}\\label{w:out}\n\\begin{lem}\\begin{enumerate}\\item\\label{it:one} x\\end{enumerate}\n"
+                      "\\begin{equation}\\label{eq:b} 1\\end{equation} B. % \\label{lem:gone}\n"
+                      "\\[ 2 \\label{eq:c} \\]\n"
+                      "\\label{lem:b}\\label{lem:late}\\label{it:bare}\\end{lem}\n\\label{w:after}\\end{sketch}\n"
+                      "\\begin{proof}\\label{pf:b} P.\\end{proof}\n\\begin{figure}\\label{sec:rec}\\label{fig:x}\\end{figure}\n"
+                      "%\\begin{lem}\n\\section{S}\\label{sec:s}\n\\begin{lem}\\label{lem:open} never closed, \\label{lem:o2}\n")
+        self.assertEqual(self.run_cli("resolve", "paper:lem:late")[1], "paper:lem:b")
+        for name in ("w:out", "it:one", "eq:b", "eq:c", "lem:gone", "it:bare", "w:after", "pf:b", "fig:x", "sec:s", "lem:open", "lem:o2"):
+            code, out, err = self.run_cli("resolve", "paper:" + name)
+            self.assertEqual(code, 1, (name, out))
+
+    def test_an_id_with_an_ending_is_no_other_name_of_the_record(self):
+        """Review F7: the notebook reads ``GEO-1b`` as GEO-1, whose statement is another one."""
+        self.sb.write("nbhome/objects/claim/GEO-1.md", S1_GEO.replace(
+            "status: open\n", "status: open\naliases: [N22, N8p]\n", 1))
+        for given in ("s1:GEO-1b", "s1:GEO-1\u2032", "s1:GEO-1'", "s1:N22b"):
+            for args in (("resolve", given), ("hash", "--claim", given), ("snapshot", given, "2026-10-31-T-0001"),
+                         ("steps-json", given, "2026-10-31-T-0001"), ("new-pass", given, "--ticket", "T-0001", "--home", self.sb.lib)):
+                code, out, err = self.run_cli(*args)
+                self.assertEqual((code, out), (1, None), args)
+                self.assertIn("no record", err)
+                self.assertNotIn("another name", err)
+        self.assertEqual(self.run_cli("resolve", "s1:N8p")[1], "s1:GEO-1")       # a label that ends so
+
     def test_hash_claim_and_file_are_exclusive(self):
         code, out, err = self.run_cli("hash", "--claim", "s1:GEO-1", "--text", "x")
         self.assertNotEqual(code, 0, out)
@@ -822,6 +917,70 @@ dependencies: [nb:LEM-7, nb:LEM-8]
 
 None.
 """
+
+
+class ItemHashesOfAPass(unittest.TestCase):
+    """#200: the item hashes a pass reviews are recorded with it, from the registry."""
+
+    NOTE = ("**H1.** S is compact.\n\n**Notation.** Q is the double of S.\n\n"
+            "**C1.** Q is closed.\n**C2.** %s\n")
+
+    def setUp(self):
+        self.sb = fixtures.Sandbox()
+        self.addCleanup(self.sb.close)
+
+    def read(self, second="Q is even."):
+        """The structure as the registry engine reads this note."""
+        import reviews
+        sys.path.insert(0, os.path.join(fixtures.REPO, "academy"))
+        from registry.core import structure
+        text = self.NOTE % second
+        hyps, items = structure.nb_parts(text)
+        return reviews, {"statement_hash": structure.statement_hash_of(text),
+                         "shared": structure.shared_hash(text, items),
+                         "items": structure.item_hashes(hyps, items)}
+
+    def test_written_until_a_run_lands(self):
+        reviews, one = self.read()
+        name = reviews.open_pass(self.sb.lib, "nb:LEM-20", "T-0009")
+        path = reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: one)
+        self.assertTrue(path.endswith("items.json"))
+        _r, two = self.read("Q is odd.")
+        self.assertNotEqual(one["statement_hash"], two["statement_hash"])
+        self.assertEqual(one["items"]["C1"], two["items"]["C1"])      # the sibling, untouched
+        self.assertNotEqual(one["items"]["C2"], two["items"]["C2"])
+        self.assertEqual(one["shared"], two["shared"])
+        reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: two)
+        with open(path, encoding="utf-8") as fh:
+            self.assertEqual(json.load(fh)["items"], two["items"])
+        with open(os.path.join(os.path.dirname(path), "A.md"), "w") as fh:
+            fh.write("---\nrun: A\n---\n")
+        self.assertEqual(reviews.pass_items(self.sb.lib, "nb:LEM-20", name, read=lambda _s: one), "")
+        with open(path, encoding="utf-8") as fh:
+            got = json.load(fh)
+        self.assertEqual((got["items"], got["pass"], got["statement_hash"]),
+                         (two["items"], name, two["statement_hash"]))
+        # the pass is still the subject's one open pass
+        self.assertEqual(reviews.open_passes(self.sb.lib, "nb:LEM-20"), [name])
+
+    def test_a_shared_paragraph_is_in_no_item_hash(self):
+        """``**Notation.**``: no item hash moves with it, the shared hash does."""
+        sys.path.insert(0, os.path.join(fixtures.REPO, "academy"))
+        from registry.core import structure
+        t = "**H1.** S.\n\n**Notation.** Q is %s.\n\n**C1.** Q is closed."
+        a, b = t % "the double of S", t % "the unfolding of S"
+        pa, pb = structure.nb_parts(a), structure.nb_parts(b)
+        self.assertEqual(structure.item_hashes(*pa), structure.item_hashes(*pb))
+        self.assertNotEqual(structure.shared_hash(a, pa[1]), structure.shared_hash(b, pb[1]))
+        self.assertIsNone(structure.shared_hash("x y x", {"C1": "x"}))
+
+    def test_nothing_for_a_record_without_items(self):
+        import reviews
+        name = reviews.open_pass(self.sb.lib, "nb:LEM-20", "T-0009")
+        for got in (None, {"items": {}}):
+            self.assertEqual(reviews.pass_items(self.sb.lib, "nb:LEM-20", name,
+                                                read=lambda _s, g=got: g), "")
+        self.assertFalse(os.path.isdir(reviews.pass_dir(self.sb.lib, "nb:LEM-20", name)))
 
 
 class StepsJsonTests(unittest.TestCase):

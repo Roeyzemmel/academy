@@ -262,7 +262,7 @@ The keys are written in this order (`TICKET_KEY_ORDER`). No other keys are allow
 | `domain` | pack name | no | sender | Routing record; defaults to the receiver's first domain |
 | `parent` | ticket id \| empty | no | sender | The ticket this one was spawned from |
 | `final_to` | role \| instance \| empty | no | sender | The role (or instance) the request is really for; set on relayed tickets; a receiver whose role is not `final_to` hands the ticket to its relay |
-| `campaign` | registry id \| empty | no | sender | The target of the campaign this ticket belongs to; `inbox.py --campaign <target>` lists only such tickets. Omitted unless set |
+| `campaign` | registry id \| empty | no | sender | The target of the campaign this ticket belongs to; `inbox.py --campaign <target>` lists only such tickets. A child filed with `parent` and no tag takes its parent's (`campaign` or `cowork`; #163); on an existing ticket the sender or the human sets either with `tickets_update` (`fields`). Omitted unless set |
 | `cowork` | slug \| empty | no | sender | The cowork this ticket belongs to (`/academy:cowork`, plan `<board>/cowork/<slug>.md`); `inbox.py --cowork <slug>` lists only such tickets. At most one of `campaign` and `cowork`. Omitted unless set |
 | `decision_choice` | str, one line \| empty | no | human only | What the human chose on `/academy:decide` (`decisions.py record`, #86): `(b) <the alternative's text>` for a ticket whose ask named alternatives (lettered, or "A, or B"), `proceed` for a plain acceptance, `proceed (routine policy)` for one under `decisions.routine`. The agent that resumes the ticket does that alternative and does not ask it again. Omitted unless set |
 | `blocks` | list of ticket ids | no | sender (server mirrors) | Tickets waiting on this one |
@@ -323,12 +323,17 @@ section 5.1 restricts to the receiver's neighbours in the chain (or the same rol
 - a claim that exists: it is the first ref (an item as `s1:GEO-143#C2`), and when refs hold
   several claims the title names it.
 
-Anything else is ambiguous: no claim in refs; several and none named in the title; one named
-that is not first; a title that names a claim refs do not hold, unless it names the first ref
-before it; one ref the ask gives only as the place of a step ("the step in the proof of ..."); or
-words, anywhere in the title, ask or deliverable, that ask for a new claim ("register", "a new
-claim", "add a claim", "as a claim", "a notebook object") with no `new:<ns>`. A denial ("do not
-register it") or "if needed" in the same clause asks for none. (The verify route takes the claim
+A `file:`, `bib:`, `arxiv:`, `doi:` or URL ref is no claim, wherever it stands. Anything else is
+ambiguous: no claim in refs; several and none named in the title; one named that is not first; a
+title that opens with another ref ("Prove GEO-135 ..."), or names the first one only as what uses
+it ("(needed by GEO-143)"); a title that names a claim refs do not hold, unless it names the first
+ref before it or the other is a definition or an assumption (`DEF-4`, `PA-6`); one ref the ask
+gives only as the place of a step ("the step in the proof of ..."); or words in the title, the
+ask's first line or the deliverable that ask for a new claim ("register", "a new claim", "add a
+claim", "state it as a claim", "state and prove a corollary", "a notebook object") with no
+`new:<ns>`. A denial of that very thing ("do not register it"), "if needed" beside it, or an
+alternative whose other side is a claim that exists ("an attempt on X or a new object") asks for
+none. (The verify route takes the claim
 its title names even when refs lack it; a `prove` ticket is refused instead, since its claim is
 handed on from the refs.) Such a ticket is refused at filing (`tickets_create`, `board.py new`)
 with what to write; one filed before is parked on the human by the inbox. `prove.js` asks the
@@ -341,7 +346,8 @@ heading.
 
 - `## Ask`, owned by the sender;
 - `## Result`, owned by the receiver;
-- `## Thread`, always last and append-only.
+- `## Thread`, always last and append-only. The last `## Thread` heading of the body is the
+  ticket's: one inside an ask or a result is text (on GitHub the thread is the marked comments).
 
 ### Thread format
 
@@ -593,7 +599,8 @@ not auto-resumed.
 
 **Execution.** Nothing runs on its own. `/<role>:inbox` takes, in this order, the
 receiver's `in-progress` tickets (unfinished work is resumed before anything new
-starts), the relay parents ready for their return leg (5.2), then its `open` and
+starts), the relay parents ready for their return leg (5.2; a released one whose child is back
+included), then its `open` and
 `accepted` tickets, ordered by priority, then agenda position, then id. Blocked
 tickets are never taken except a return leg (a ticket carrying both `blocked_by` and
 `reopen_if` is a dead route and is never taken, return leg or not). It handles at most `budget.itemsPerRun` (at most 3) of them, serially, and after
@@ -720,7 +727,13 @@ refused `tickets_create`, parks the ticket on the human. The relays have no
 (and the parent waits on no `human`), the receiver's inbox takes the blocked parent again,
 and the workflow, without the relay, closes a delivered child (acting as its sender),
 moves the parent `blocked` -> `in-progress` -> `delivered` (`blocked -> delivered` is not
-a transition), and writes a short result pointing at the child. A `research`
+a transition), and writes a short result pointing at the child. A relay ticket that is not
+blocked but whose child is back (released by hand to `accepted`, or left `in-progress`) is
+taken for the same leg, from where it stands, never relayed again (#178): the inbox looks
+for the children its instance filed under it toward `final_to` that are `delivered` or
+`partial`, with none still out. A child already `closed` was concluded before (the relay
+was reopened for more), so it does not count. A relay that answers with a child that is
+already back is concluded at once, not blocked on it. A `research`
 ticket to the Expert with no `final_to` reads as `final_to: researcher`.
 
 **Hop limit.** A relay chain has at most `maxHops` (3) links. Only consecutive
@@ -798,6 +811,25 @@ result. A second record files nothing new and completes an interrupted one
 (`academy/scripts/rulings.py`; #121 item 4). The lists are the decision table's reduced
 ones when the pass holds `S-table.json`; a dependency-settler stop that leaves no status
 (`S.json`: case 12, 11, or 7 with no existing result) offers only (c) and (d).
+
+The follow-up's grounds name the ruling (`ruling: T-NNNN`), and the claim-keeper's server
+applies it, after a disagreement and after a settler stop alike, only when the board holds it
+as the human's: the ticket is an Expert's decision ticket to the human on this claim and on
+the pass of these two runs, its last `human decision:` line is the human's own, and that line
+takes a list ((a), (b), or an option of the ticket that accepts one). It must still be the
+human's last word on the pass: a later `human decision:` wins, whatever it answers, on this
+ticket or on another decision ticket on the same pass (two different ones of one day on two
+tickets leave none). Any other line of theirs after the answer, or a cancelled follow-up, makes
+it unusable until they answer clearly: asked again, they give the same answer, and
+`decisions.py record <id> --choice <letter>` writes it once more on the delivered or closed
+ticket (#203). It writes nothing while the first answer stands, and refuses another answer
+(that takes a new ruling of the Expert's). When the follow-up was cancelled or rejected the
+new answer needs `--force`, takes the ruling up again and files a new follow-up. An answer
+given again after another ticket's of the same day says so in its line (`[after T-NNNN #<n>]`:
+that ticket, its thread entries then), which is how the two are ordered. A session's or an
+agent's line clears nothing, and an answers file run again is no new answer. The
+status is `proved-modulo` the ruled list. Without it neither list is taken, the union included. A ruling
+is on the pass it names: it does not carry through a later rewording of the statement.
 A ruling whose ask carries its own lettered options is read by them (#125): `record
 --choice <letter>` takes the ticket's own option, classified by keyword (re-run, accept,
 wait, split, decline), and `--action <what>` names the answer by what it does (refused

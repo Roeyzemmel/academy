@@ -348,6 +348,18 @@ def _import_board_store():
 # Ticket rules that read other tickets through a store (docs/protocol.md)
 
 
+def workplan_tag(board, meta):
+    """The workplan tag a new ticket ``meta`` takes from its ``parent``, ``{"cowork": slug}`` or
+    ``{"campaign": target}``: a child belongs to its parent's workplan (#163: a relay's child
+    without the tag was taken by no run of it, while the parent waited on it). ``{}`` when it
+    has a tag of its own, or the parent none."""
+    if meta.get("campaign") or meta.get("cowork") or not meta.get("parent"):
+        return {}
+    store = as_store(board)
+    up = store.get(meta["parent"])[1] if store.find(meta["parent"]) else {}
+    return {k: up[k] for k in ("campaign", "cowork") if up.get(k)}
+
+
 def relay_depth(board, parent, frm=None, to=None, final_to=None, chain=None,
                 workspace=None):
     """How many consecutive ancestors, starting at ``parent``, carry ``final_to`` and

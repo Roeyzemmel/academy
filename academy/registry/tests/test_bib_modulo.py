@@ -73,7 +73,8 @@ class BibInputs(Homes):
         for run in "AB":
             write(self.bi / "reviews" / (run + ".md"),
                   "---\nsubject: paper:lem:chart\nrun: %s\nrun_id: rv-%s\nverdict: CONFIRMED\n"
-                  "agent: expert:rigor-reviewer\n---\nr\n" % (run, run))
+                  "model: claude-opus-5-5\nstatement_hash: %s\nagent: expert:rigor-reviewer\n"
+                  "---\nr\n" % (run, run, federation.store("paper", self.bi).statement_hash("lem:chart")))
 
     def path(self, cid):
         return self.bi / "claims" / "paper" / (cid.replace(":", "__") + ".md")

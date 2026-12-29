@@ -68,7 +68,8 @@ structured result the stage asks for.
   returned verbatim. The conclude stage files the follow-up repair and delivers as usual.
 - **amendment**: after a CONFIRMED A with `add_dependency` (conclude.md section 1b), once
   the falsifier is clear: file the one repair the stage names (kind `prove`, mode repair,
-  to the Researcher, as a prove follow-up is routed: add exactly those dependencies to the
+  to the Researcher, as a prove follow-up is routed; kind `apply` to the Author when the
+  proof is a paper's tex, #179: add exactly those dependencies to the
   proof and `depends_on`), or file nothing when an earlier repair is named; block the
   verify ticket `waiting_on` it (the human when it ended without them, or on a refusal).
   The repair names the dependencies only, never A's verdict or report. The pass stays open.

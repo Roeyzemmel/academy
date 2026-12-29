@@ -75,6 +75,26 @@ class BoardCheckTests(unittest.TestCase):
         run.calls = calls
         return run
 
+    def test_a_drifted_board_sync_copy_is_named(self):
+        """#162: bootstrap says when the workflow's copy is not this academy's."""
+        import board_templates as bt
+        root, ws = os.path.join(self.tmp, "w"), self.ws({"path": "/b", "backend": "github", "repo": "o/r"})
+        bootstrap.board_copy_check(ws, root)                        # another repo holds the copy
+        self.assertEqual(self.said, [])
+        for rel, text in bt.copied_files().items():
+            p = os.path.join(root, ".github", *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+        self.assertTrue(bootstrap.board_copy_check(ws, root))
+        self.assertEqual(self.said, [])
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write("# older\n")
+        self.assertFalse(bootstrap.board_copy_check(ws, root))
+        self.assertIn("board_templates.py render --out", self.said[0])
+        self.assertIn(rel.rsplit("/", 1)[-1], self.said[0])
+        self.assertTrue(bootstrap.board_copy_check(self.ws("/b"), root))       # a file board
+
     def test_a_file_board_is_not_checked(self):
         run = self.run_as(1)
         self.assertTrue(bootstrap.board_check(self.ws("/b"), which=lambda n: None, run=run))

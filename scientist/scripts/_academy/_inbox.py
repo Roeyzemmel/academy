@@ -18,8 +18,8 @@ from ._touched import claim_touches, drop_touches
 from ._manifest import (ManifestError, find_claim, lease_heartbeat, live_leases, load_pending,
                         manifest_changed, manifest_targets, merge_manifest, prune_claims,
                         release_claim, save_pending)
-from ._tickets import (PARTIAL, append_thread, format_who, is_dead_route, relay_return_ready,
-                       validate_ticket)
+from ._tickets import (PARTIAL, append_thread, format_who, is_dead_route, relay_children_back,
+                       relay_return_ready, validate_ticket)
 from ._artefacts import delivery_artefact
 from ._store import FileBoardStore, as_store, board_dir, open_store, status_lookup
 
@@ -37,7 +37,8 @@ class inbox_core(object):
 
     ``select`` takes, in order: the instance's in-progress tickets (unfinished work is
     resumed before anything new starts), relay parents ready for their return leg
-    (``relay_return_ready``), then ``open`` and ``accepted`` tickets. Each group is
+    (``relay_return_ready``; also a relay released from ``blocked``, or still in progress,
+    whose child is back, ``relay_children_back``, #178), then ``open`` and ``accepted`` tickets. Each group is
     ordered by priority, then agenda position (a ticket that has an ``agenda`` field
     first, or ``position(meta)`` when the wrapper knows the agenda), then id. Dead-route
     blocked tickets (both ``blocked_by`` and ``reopen_if``) and pending blocked ones
@@ -117,6 +118,15 @@ class inbox_core(object):
         pos = position or (lambda m: 0 if m.get("agenda") else 10 ** 9)
         store = as_store(board)
         status_of = status_lookup(store)
+        metas = []                       # the board's metas, read once and only for a relay
+
+        def children_back(m):
+            if not m.get("final_to") and m.get("kind") != "research":
+                return []
+            if not metas:
+                metas.extend(x for _ref, x in store.iter_meta())
+            return relay_children_back(m, metas)
+
         pool = []
         for m in store.read_all(instance):
             st = m.get("status")
@@ -145,6 +155,14 @@ class inbox_core(object):
                 group, ret = 1, True
             else:
                 continue
+            back = []
+            if ret:
+                back = [str(w) for w in m.get("waiting_on") or []]
+            elif return_legs and not dead and st != "blocked":
+                back = children_back(m)
+                if back:
+                    ret, group = True, 0 if st == "in-progress" else 2 if all else 1
+            m["_children"] = back
             m["_group"] = group
             m["_return"] = ret
             m["_blocked"] = ("dead-route" if dead else "pending") if st == "blocked" else None
@@ -243,6 +261,7 @@ class inbox_core(object):
                 "budget": m.get("budget"), "refs": m.get("refs") or [],
                 "campaign": m.get("campaign"), "cowork": m.get("cowork"),
                 "decision_choice": m.get("decision_choice"), "route": r, "return": bool(m.get("_return")),
+                "children": m.get("_children") or [],
                 "over_budget": over, "blocked": m.get("_blocked"), "path": m.get("_path")}
 
     @staticmethod
