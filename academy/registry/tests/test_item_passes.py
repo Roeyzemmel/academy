@@ -227,7 +227,7 @@ class ItemPasses(PassFixture):
         self.edit("the second.", "the second, repaired.")
         self.noted("2026-12-02-T-2", a=("GAP", C1_GAP), b=("GAP", C1_GAP))
         self.edit("the first, stronger.", "the first.")
-        self.assertEqual(self.found() + self.unreviewed(), [])
+        self.assertEqual([i["standing"] for i in self.unreviewed()], [["C1", "C2"]])
         bad = ("DISPROVED", "")
         for later in (lambda n: self.noted(n, a=bad, b=bad),
                       lambda n: self.noted(n, items_json=False, a=bad, b=bad),
@@ -236,7 +236,7 @@ class ItemPasses(PassFixture):
                       lambda n: self.reword_run(n, "GAP")):
             later("2026-12-03-T-3")
             registry.clear_cache()
-            self.assertEqual([i["qid"] for i in self.unreviewed()], ["paper:lem:two"])
+            self.assertEqual([i["standing"] for i in self.unreviewed()], [[]])
             self.forget("2026-12-03-T-3")
 
     def test_an_item_of_a_proved_record_whose_sibling_is_reworded(self):
@@ -270,8 +270,9 @@ class ItemPasses(PassFixture):
         self.edit("Let $S$ be compact.", "Let $S$ be closed.")
         self.assertEqual([i["standing"] for i in self.found()], [[]])
 
-    def test_a_record_proved_item_by_item_is_reviewed(self):
-        """No pass confirms the whole, and each item stands on one that confirms it."""
+    def test_a_record_proved_item_by_item_stays_listed_after_a_negative_pass(self):
+        """Each item stands on a pass that confirms it, and the newest pass is a GAP, though on
+        another wording of C1: the record stays listed, with the items that stand."""
         self.record("proved")
         self.noted("2026-12-01-T-1")
         self.assertEqual(len(self.unreviewed()), 1)
@@ -280,7 +281,40 @@ class ItemPasses(PassFixture):
         self.noted("2026-12-02-T-2", a=("GAP", C1_GAP), b=("GAP", C1_GAP))
         self.assertEqual(len(self.unreviewed()), 1)
         self.edit("the first, stronger.", "the first.")
-        self.assertEqual(self.found() + self.unreviewed(), [])
+        self.assertEqual([i["standing"] for i in self.unreviewed()], [["C1", "C2"]])
+        # an open pass whose one run confirms takes nothing back
+        self.run_record("lem:two", "2026-12-03-T-3", "A", self.hash_of("lem:two"), "CONFIRMED",
+                        extra=BOTH)
+        self.assertEqual(len(self.unreviewed()), 1)
+
+    def test_an_open_or_abandoned_pass_beside_items_that_stand(self):
+        self.record("proved")
+        both = {"a": ("CONFIRMED", BOTH), "b": ("CONFIRMED", BOTH)}
+        self.edit("the first.", "the first, stronger.")
+        self.noted("2026-12-01-T-1", **both)
+        self.edit("the first, stronger.", "the first.")
+        self.edit("the second.", "the second, repaired.")
+        self.noted("2026-12-02-T-2", **both)
+        self.edit("the first.", "the first, stronger.")
+        self.assertEqual(self.found(), [])
+        h = self.hash_of("lem:two")
+        self.run_record("lem:two", "2026-12-03-T-3", "A", h, "CONFIRMED", extra=BOTH)
+        self.assertEqual(self.found(), [])
+        d = self.run_record("lem:two", "2026-12-04-T-4", "A", h, "GAP", extra=BOTH)
+        self.assertEqual(len(self.found()), 1)
+        write(d / "abandoned.md", "# abandoned\n")
+        self.assertEqual(self.found(), [])
+        write(d.parent / ".open" / "2026-12-05-T-5", "")            # a pass without a folder yet
+        self.assertEqual(self.found(), [])
+
+    def test_a_stale_record_stays_listed_after_a_negative_pass(self):
+        self.record("proved")
+        both = {"a": ("CONFIRMED", BOTH), "b": ("CONFIRMED", BOTH)}
+        self.noted("2026-12-01-T-1", **both)
+        self.edit("the second.", "the second, repaired.")
+        self.noted("2026-12-02-T-2", a=("GAP", "items: C1 GAP; C2 CONFIRMED\n"),
+                   b=("GAP", "items: C1 CONFIRMED; C2 CONFIRMED\n"))
+        self.assertEqual([i["qid"] for i in self.found()], ["paper:lem:two"])
 
     def test_passes_without_items_json_leave_the_staleness_reader_as_it_is(self):
         self.record("proved")

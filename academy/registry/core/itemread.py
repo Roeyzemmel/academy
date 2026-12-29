@@ -255,12 +255,12 @@ def unconfirmed(st, rec, key, root, recorded=False):
         on, known, same = _wordings(d, forms, now, rec.qid, key)
         hashes = {r.get("statement_hash") for _p, r in recs.values()}
         newer, by_hashes = against, recorded or not forms & hashes
-        if against is None and _negative(dt, recs, key, on, known):
+        v = stale.positive(d) if on & hashes else None
+        whole = v is not None and bool(on & set(v["hashes"]))
+        if against is None and not whole and _negative(dt, recs, key, on, known):
             against = d
         if not on & hashes:
             continue
-        v = stale.positive(d)
-        whole = v is not None and bool(on & set(v["hashes"]))
         if not whole and _weaker(dt, recs, key, on):
             weak, text = d, "the current statement" if forms & hashes else "this wording of it"
             break

@@ -620,6 +620,21 @@ def standing(store, root, rec):
             if itemread.unconfirmed(store, rec, k, root, recorded=True) is None]
 
 
+def _newest_negative(ps):
+    """Whether the newest pass of ``ps`` speaks against its statement: not positive, with a run
+    (the reword run too) whose verdict is not CONFIRMED. An abandoned pass says nothing, nor
+    does an open one whose runs confirm: the pass before it is asked."""
+    for p in reversed(ps):
+        if not p.is_dir() or (p / "abandoned.md").is_file():
+            continue
+        if positive(p) is None and any(r.get("verdict") != "CONFIRMED"
+                                       for _p, r in latest_records(p).values()):
+            return True
+        if (p / "decision.md").is_file():
+            return False
+    return False
+
+
 def find(store, root, only=None):
     """The stale claims of ``store`` (a ``model.Store``) against the reviews under
     ``root`` (None: none), sorted by section then id. ``only``: record ids to look at.
@@ -638,8 +653,8 @@ def find(store, root, only=None):
     (:func:`evidence_verified`); or, for a paper statement, the text a verified hash was
     taken of (read from git, ``Store.verified_texts``) hashes as the statement now.
     Nor is a structured record each of whose items a pass confirms as it stands, by the hashes
-    of its ``items.json`` (:func:`standing`, #200); of a stale one, ``standing`` lists the items
-    that do.
+    of its ``items.json`` (:func:`standing`, #200), unless its newest pass is negative
+    (:func:`_newest_negative`); of a stale one, ``standing`` lists the items that do.
     ``verified``: those versions, newest first (``{"hash", "pass", "subject", "time",
     "source", "first_run"}``; ``first_run`` the pass's earliest run time); ``pass`` is the newest positive pass of its own (:func:`pass_order`),
     the reword base."""
@@ -685,7 +700,8 @@ def _find(store, root, only):
             continue
         items = standing(store, root, rec)
         base_item["standing"] = items
-        whole = bool(items) and set(items) == set(store.structure(rid)["items"])
+        whole = bool(items) and set(items) == set(store.structure(rid)["items"]) \
+            and not _newest_negative(ps)
         if not pos:
             if ps and not whole:
                 out.append(dict(base_item, **{
