@@ -123,6 +123,10 @@ class RefutedInput(K.KeeperFixture):
         self.note("GEO-1", "proved", lifecycle="superseded", supersedes="GEO-2")
         self.note("GEO-2", "proved", lifecycle="superseded", supersedes="GEO-1")
         self.assertIsNone(self.why("s1:GEO-1"))
+        self.note("GEO-1", "proved", lifecycle="superseded")            # beyond the first record
+        self.note("GEO-2", "proved", lifecycle="superseded", supersedes="GEO-1, GEO-3")
+        self.note("GEO-3", "proved", lifecycle="superseded", supersedes="GEO-2")
+        self.assertIsNone(self.why("s1:GEO-1"))
 
     def test_an_item_of_a_retired_record(self):
         two = "C1: [%s]\n  C2: [%s]"

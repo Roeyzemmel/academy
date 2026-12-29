@@ -2482,6 +2482,24 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(r["outcome"], "confirmed")
         self.assertIn("gave no `items:` entry", r["items_note"])
 
+    def test_a_moved_statement_and_the_items_json_of_the_pass(self):
+        """#200: the item hash stands when the pass's own ``items.json`` records it, and both
+        runs are on the statement that file is of."""
+        it = "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED"
+        reg = dict(REG, hash="now1", hashes=["now1"], shared="s" * 16)
+        kept = {"statement_hash": "abc123", "shared": "s" * 16,
+                "items": {k: v["hash"] for k, v in REG["items"].items()}}
+
+        def hashes(recorded, **kw):
+            r = dt.decide(irec("CONFIRMED", it, **kw), irec("CONFIRMED", it, run="B", **kw),
+                          items_of=lambda _q: reg, recorded=recorded)
+            return [r["items"][k]["grounds"].get("item_hash") for k in ("C1", "C2", "C3")]
+        self.assertEqual(hashes(kept), ["h1" * 8, "h2" * 8, "h3" * 8])
+        self.assertEqual(hashes(dict(kept, items=dict(kept["items"], C2="old"))),
+                         ["h1" * 8, None, "h3" * 8])
+        for recorded in (dict(kept, statement_hash="other"), dict(kept, shared="old"), None):
+            self.assertEqual(hashes(recorded), [None] * 3)
+
     def test_a_moved_statement_gives_item_grounds_without_item_hash(self):
         it = "C1 CONFIRMED; C2 CONFIRMED; C3 CONFIRMED"
         r = dt.decide(irec("CONFIRMED", it, h="old999"),

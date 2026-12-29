@@ -321,6 +321,17 @@ class ItemPasses(PassFixture):
         self.noted("2026-12-01-T-1", items_json=False)
         self.assertEqual(len(self.unreviewed()), 1)
 
+    def test_a_pass_without_items_json_beside_one_with_it(self):
+        """What makes a record stand item by item is the hashes alone: C2 is confirmed only by
+        a pass that records none, so it is not said to stand."""
+        self.record("proved")
+        other = ("GAP", "items: C1 GAP; C2 CONFIRMED\n")
+        self.noted("2026-12-01-T-1", items_json=False, a=other, b=other)
+        self.edit("the second.", "the second, repaired.")
+        self.noted("2026-12-02-T-2")
+        self.edit("the second, repaired.", "the second.")
+        self.assertEqual([i["standing"] for i in self.unreviewed()], [["C1"]])
+
     def test_the_file_new_pass_writes(self):
         """End to end: the Expert's own ``pass_items``."""
         rv = stale._load("rv", stale.DT_PATH.parent / "reviews.py", "_academy_test_reviews")
@@ -415,6 +426,17 @@ class Keeper(PassFixture):
                 self.assertEqual((ok, self.reads()[0]), (False, False))
                 self.assertIn("2026-12-02-T-2", why)
                 self.forget("2026-12-02-T-2")
+
+    def test_a_text_not_known_beside_the_statement_s_own_pass(self):
+        """The grounds are on the whole statement as it stands: today's rule."""
+        self.noted("2026-12-01-T-1")
+        self.edit("the second.", "the second, repaired.")
+        self.noted("2026-12-02-T-2", items_json=False, a=("GAP", C1_GAP), b=("GAP", C1_GAP))
+        self.assertFalse(self.ask()[0])
+        self.edit("the second, repaired.", "the second.")
+        self.assertEqual((self.ask()[0], self.reads()[0]), (True, True))
+        self.noted("2026-12-03-T-3", items_json=False, a=("GAP", C1_GAP), b=("GAP", C1_GAP))
+        self.assertEqual((self.ask()[0], self.reads()[0]), (False, False))   # on this very text
 
     def test_the_table_gives_the_item_hash_on_the_same_hashes(self):
         """What the keeper asks for is what ``decision_table.py`` prints."""
