@@ -74,9 +74,10 @@ class PassFixture(D.DriftFixture):
                 yield "R %s, no items line, %s" % (verdict, ij), \
                     lambda v=verdict, j=ij: self.reword_run(name, v, items_json=j)
             only2, whole = ("GAP", "items: C2 GAP\n"), ("GAP", BOTH)
-            yield "no word on C1, %s" % ij, lambda j=ij: self.noted(name, items_json=j, a=only2, b=only2)
+            yield "no word on C1, %s" % ij, \
+                lambda j=ij, r=only2: self.noted(name, items_json=j, a=r, b=r)
             yield "a doubt no item carries, %s" % ij, \
-                lambda j=ij: self.noted(name, items_json=j, a=whole, b=whole)
+                lambda j=ij, r=whole: self.noted(name, items_json=j, a=r, b=r)
             yield "R, C1 GAP, %s" % ij, lambda j=ij: self.reword_run(name, "GAP", C1_GAP, j)
 
     def forget(self, name):
