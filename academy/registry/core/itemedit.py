@@ -9,7 +9,9 @@ byte for byte, and a notebook home must still build, as for every notebook mutat
 
 Grounds for one item are checked against **that item's hash** when they carry
 ``item_hash`` (the decision table gives it, #127): a pass on the item stands while the
-hypotheses and the item's own text are unchanged, whatever happened to the other items.
+hypotheses and the item's own text are unchanged, whatever happened to the other items. A
+pass with an ``items.json`` also needs the text the items share unchanged, and no later pass
+that calls the item weaker on the same hashes (#200, ``core.itemread.pass_problem``).
 Such grounds are also tied to each run's word **on that item** (its ``items:`` line), not
 to the run's verdict on the whole (#180): a GAP on C3 alone does not hold C1, where the
 decision table proposes C1 on the same two runs (``core.grounds``, ``core.itemread``).
@@ -109,6 +111,10 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
     if not ok:
         return ok, why
     on_item = bool(ih) and g.get("item") == key
+    moved = itemread.pass_problem(st, rec, key, status, g, _resolver(st.home)) \
+        if ih and g.get("basis") == "proof" else None
+    if moved:
+        return False, [moved]
     refs = _grounds.check_verdict_refs(
         g, _resolver(st.home), rec.qid, supersedes=rec.fields.get("supersedes"),
         item=key if on_item else None,

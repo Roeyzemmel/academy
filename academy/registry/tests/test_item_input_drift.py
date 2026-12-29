@@ -11,7 +11,9 @@ import registry
 from registry.core import discharge, federation
 
 
-class ItemInputDrift(S.StaleHomes):
+class DriftFixture(S.StaleHomes):
+    """``lem:two``, a sketch whose item C1 is proved, and passes that read it item by item."""
+
     GAP_C2 = "items: C1 CONFIRMED; C2 GAP\n"
 
     def setUp(self):
@@ -41,6 +43,8 @@ class ItemInputDrift(S.StaleHomes):
                                                  self.bi)["established"], now["established"])
         return now["established"], now["why"]
 
+
+class ItemInputDrift(DriftFixture):
     def test_a_pass_that_confirms_the_item_alone_establishes_it(self):
         (self.lib / "reviews").mkdir()
         self.assertFalse(self.reads()[0])                  # a library, and no pass at all

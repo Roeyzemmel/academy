@@ -12,7 +12,8 @@ An input is established when it
   its record or for another item. An item's status is not re-read when the statement is
   reworded, and the staleness check looks at settled records only, so in a record that is
   not itself ``proved`` the item counts only when a verified version of the **current**
-  statement confirms it (:func:`_item_unverified`); or
+  statement confirms it, or a pass on the item as it stands when only a sibling item was
+  reworded since (#200, :func:`_item_unverified`); or
 * is a card pinpoint ``bib:KEY#PIN`` whose card in the Expert's library (``cards/KEY/``,
   the card at that pinpoint) has verdict ``match``: a verified citation card, what the
   decision table counts as established for a ``bib:`` input.
@@ -226,7 +227,8 @@ def established_now(item, own_ns, repo):
     new proposal, so ``established`` turns False and ``why`` says so. The decision
     table's conclude step reads the registry through this, never a rule of its own. An
     item of a record that is not ``proved`` is held to its current statement by
-    :func:`resolve_input` already."""
+    :func:`resolve_input` already; one of a ``proved`` record that is stale still counts when
+    a pass confirms the item as it stands (``core.stale.standing``, #200)."""
     out = resolve_input(item, own_ns, repo)
     if not out["established"] or out["status"] != "proved" or not out["id"]:
         return out
@@ -241,7 +243,7 @@ def established_now(item, own_ns, repo):
             if store is not None and root is not None else []
     except Exception:          # noqa: BLE001 -- no review library: the status stands
         hit = []
-    if hit:
+    if hit and out.get("item_cited") not in hit[0].get("standing", ()):
         out.update(established=False,
                    why="%s is proved on an earlier statement (hash %s, now %s): stale "
                        "until a reword pass lands" % (out["id"], hit[0].get("pass_hash"),

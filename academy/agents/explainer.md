@@ -73,7 +73,7 @@ few phrases to them; the rest is yours:
 
 **Inputs.** The gatherer read the state of every `bib:` input and of every item input
 (`GEO-140#C1`) as the registry counts it now (the bundle's `inputs`, and the `items` of a
-statement): an item shown `proved (stale)` has no review on its current statement. `items_used` of
+statement): no review confirms an item shown `proved (stale)` as it stands. `items_used` of
 a statement names the items an input list on the page rests on: say the item, not the record.
 
 **Citations.** `"statements"` gives one entry `{"id": "bib:KEY#Thm2.1", "title": "...",

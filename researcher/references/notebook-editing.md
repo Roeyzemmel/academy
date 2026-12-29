@@ -32,7 +32,10 @@ knowing beyond the obvious:
   `bib:KEY#PIN`, or plain text (which no discharge can follow). An item input is
   established by that item's own status, in a record that is not itself `proved` only when
   a review pass (or a cited version) of the current statement confirms the item and no newer
-  run on it gives the item a weaker word: a reworded item waits for its new pass. `GEO-140` alone needs the whole record proved.
+  run on it gives the item a weaker word: a reworded item waits for its new pass. Rewording
+  only its siblings leaves it standing when the pass has an `items.json` whose hash of the item
+  and `shared` hash (hypotheses, notation: all the items share) are still the current ones
+  (#200). `GEO-140` alone needs the whole record proved.
   `check` refuses an item its record does not have, and a record without `items`.
   `depends_on` names records only: put `GEO-140` there.
 - `depends_on` (ids the statement or proof uses), `bears_on` (ids it is evidence for, any

@@ -546,6 +546,8 @@ def _stale_cmd(repo, a):
         else:
             print(f"- {it['qid']}  {stale.label(it['status'])}  pass {it['pass']} "
                   f"(hash {it['pass_hash']}, now {it['hash']})")
+        if it.get("standing"):
+            print(f"    {stale.standing_note(it)}")
         if it["hold"]:
             print(f"    held, not filed: {it['hold']}")
         elif it["open_ticket"]:

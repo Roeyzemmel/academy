@@ -839,6 +839,27 @@ class TestGatherForThePage(unittest.TestCase):
         self.assertIn("Claimed theorem A", page)
         self.assertIn(">proved, reworded since</a>", page)
 
+    def test_an_item_that_still_counts_is_not_marked_with_its_record(self):
+        """#200: only C2 was reworded; the staleness reader says that C1 stands."""
+        p = os.path.join(self.dir, "pa", "claims", "lem__base.md")
+        with open(p, encoding="utf-8") as fh:
+            text = fh.read()
+        write(p, text.replace("status: proved", "status: proved\nitems:\n  C1: [proved]\n  C2: [proved]"))
+        index, shown = gd.load_index(self.ws), []
+        for standing in (["C1"], []):
+            items = [{"qid": "paper:lem:base", "kind": "stale", "pass": "2026-12-01-T-1",
+                      "standing": standing}]
+            s = gd.stmt(index["paper:lem:base"], "subject", 0)
+            b = dict(gd._base_bundle("paper:lem:base", "claim"), object=s, statements=[s])
+            gd.mark_stale(b, index, lambda _h, i=items: subprocess.CompletedProcess(
+                [], 0, json.dumps({"items": i}), ""))
+            b = json.loads(json.dumps(b, default=str))
+            s, st = b["statements"][0], rp.ddp.Page(b, {}).statuses
+            shown.append((s["status"], s["items"], st["paper:lem:base#C1"], st["paper:lem:base#C2"]))
+        old = "proved (stale)"
+        self.assertEqual(shown, [(old, {"C1": "proved", "C2": old}, "proved", old),
+                                 (old, {"C1": old, "C2": old}, old, old)])
+
     def test_a_home_that_cannot_be_compared_is_said(self):
         b = gd.gather("s1:GEO-1", self.ws,
                       stale=lambda home: subprocess.CompletedProcess([], 2, "", "no library"))

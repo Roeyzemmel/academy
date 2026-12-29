@@ -162,7 +162,9 @@ items lists is read on every item it CONFIRMED, with an anomaly. Such an anomaly
 run's block contradicts itself: say so in `decision.md`; nobody edits the landed run.
 
 Each item's grounds (`items.<key>.grounds`) carry `item` and `item_hash` (the item's
-hash now; absent, with an anomaly, when the statement moved since the runs: re-verify).
+hash now; absent, with an anomaly, when the item, or the text the items share, moved since the
+runs: re-verify. A reworded sibling alone does not take it away when the pass has its
+`items.json`, #200).
 Propose per item: one `claims_propose_status {id, item: <key>, status, grounds:
 <that item's grounds>}` per entry of `proposed_items`; the keeper sets each item and the
 record's status follows from them. With a `confirmed` / `confirmed-modulo` whole

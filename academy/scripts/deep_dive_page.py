@@ -182,7 +182,8 @@ class Page(object):
         for s in list(bundle.get("statements") or []) + [bundle.get("object") or {}]:
             items = s.get("items") if isinstance(s.get("items"), dict) else {}
             for k, st in items.items():             # a structured record's items (#180)
-                if "(stale)" in str(s.get("status")) and "(stale)" not in str(st):
+                if "(stale)" in str(s.get("status")) and "(stale)" not in str(st) \
+                        and k not in (s.get("standing") or ()):
                     st = "%s (stale)" % st
                 self.statuses["%s#%s" % (s.get("id"), k)] = st
         self.sections = [s if isinstance(s, dict) else {} for s in bundle.get("sections") or []]

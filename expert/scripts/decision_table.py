@@ -1505,7 +1505,8 @@ def _all_inputs(recs, depth=0):
 
 def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
            kind_of=None, base=None, base_notes=(), canon=None, exists=None, links_of=None,
-           tags_of=None, items_of=None, established_of=None, steps=None, steps_file=""):
+           tags_of=None, items_of=None, established_of=None, steps=None, steps_file="",
+           recorded=None):
     """Apply the table (``_decide``) and give every item to file its ``route``
     (``follow_up``). ``kind_of`` (qid -> registry kind or None) replaces the registry
     lookup that decides which inputs are definitions, ``tags_of`` (qid -> the record's
@@ -1549,7 +1550,11 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
     ``--steps``) makes a blind pass on a stepped proof check its runs' ``steps:`` words
     against the items (#127, phase 3c: :func:`check_steps`); ``steps_file`` is its path,
     for the result. Without it (a proof without steps, a pass opened before 3c) nothing
-    changes. A reword or amend pass is not checked."""
+    changes. A reword or amend pass is not checked.
+
+    ``recorded`` (the pass's ``items.json``, :func:`items_beside`; the CLI reads it): with it
+    an item's grounds keep their ``item_hash`` when only a sibling item was reworded since
+    the runs (#200)."""
     rec_a, ua = _unread_items(_canon_rec(rec_a, canon))
     rec_b, ub = _unread_items(_canon_rec(rec_b, canon))
     dep_notes = [n for n in (ua, ub) if n]
@@ -1597,7 +1602,7 @@ def decide(rec_a, rec_b=None, established=(), primary=None, producer_role=None,
                                  "(the amend table), not per item")
     elif not is_reword(rec_a):
         res = decide_items(res, rec_a, rec_b, established, primary, producer_role,
-                           kind_of, links_of, exists, canon, tags_of, items_of)
+                           kind_of, links_of, exists, canon, tags_of, items_of, recorded)
     if step_info is not None:
         res = attach_steps(res, step_info, steps_file)
     return res
@@ -1631,10 +1636,33 @@ def registry_items(qid):
         if not sv:
             return None
         return {"hash": st.statement_hash(rid), "hashes": st.statement_hash_forms(rid),
-                "items": {k: {"hash": sv["hashes"].get(k), "status": v[0],
+                "shared": sv["shared"], "items": {k: {"hash": sv["hashes"].get(k), "status": v[0],
                               "modulo": list(v[1])} for k, v in sv["items"].items()}}
     except Exception:        # an unreadable registry: decided as a whole statement
         return None
+
+
+def items_beside(path, subject):
+    """The ``items.json`` of the pass folder holding the run file ``path`` (#200), as the
+    registry engine reads it for ``subject`` (``core.itemread.recorded_items``), or None."""
+    try:
+        plugin = os.path.join(ac.repo_root(), "academy")
+        if plugin not in sys.path:
+            sys.path.insert(0, plugin)
+        from registry.core import itemread
+        return itemread.recorded_items(os.path.dirname(os.path.abspath(path)), subject)
+    except Exception:        # noqa: BLE001 -- no engine: the whole statement decides
+        return None
+
+
+def _same_item(recorded, recs, reg, key):
+    """Whether the runs read item ``key`` as it stands although the statement around it
+    changed: they are on the statement ``recorded`` is of, and the item's hash and the hash of
+    what the items share are the current ones (#200, ``core.itemread.same_item``)."""
+    ih = reg["items"][key].get("hash")
+    return bool(recorded and ih and reg.get("shared")) and recorded["shared"] == reg["shared"] \
+        and recorded["items"].get(key) == ih \
+        and all(r.get("statement_hash") == recorded["statement_hash"] for r in recs)
 
 
 def _item_rec(rec, key):
@@ -1716,7 +1744,7 @@ def _item_keys(rec_a, rec_b, reg=None):
 
 def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_role=None,
                  kind_of=None, links_of=None, exists=None, canon=None, tags_of=None,
-                 items_of=None):
+                 items_of=None, recorded=None):
     """The table per item (#127, the human's ruling of 2026-11-27): when the runs carry
     ``items:``, each item is decided from the two runs' entries for it by the same rules
     (:func:`_decide` on the item's verdict and modulo), and the whole outcome is derived:
@@ -1729,8 +1757,9 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
     :func:`decide`: no stronger than its weakest item, modulo theirs too). So does a run
     whose whole verdict is weaker than every item it gives (#190); an input of its modulo
     line that no item lists is read on every item (``_whole_inputs``). Each item's grounds carry ``item`` and, when
-    the runs' statement hash is the record's current one, ``item_hash`` (the keeper
-    checks it against the item's hash)."""
+    the runs' statement hash is the record's current one, or ``recorded`` shows that they read
+    the item as it stands (:func:`_same_item`), ``item_hash`` (the keeper checks it against the
+    item's hash)."""
     recs = [r for r in (rec_a, rec_b) if r is not None and not r.get("problems")]
     if len(recs) < sum(r is not None for r in (rec_a, rec_b)) or not recs:
         return res              # a run without a readable verdict: no item is decided (#195)
@@ -1790,7 +1819,8 @@ def decide_items(res, rec_a, rec_b=None, established=(), primary=None, producer_
         if g:
             g["item"] = k
             ih = ((reg or {}).get("items") or {}).get(k, {}).get("hash")
-            if ih and whole_now and run_hash in ((reg or {}).get("hashes") or [whole_now]):
+            if ih and whole_now and (run_hash in (reg.get("hashes") or [whole_now])
+                                     or _same_item(recorded, recs, reg, k)):
                 g["item_hash"] = ih
             elif reg:
                 r["anomalies"].append("item %s: the statement changed since the runs (hash "
@@ -3421,7 +3451,8 @@ def main(argv=None):
                  base=base, base_notes=notes, exists=registry_exists,
                  links_of=registry_links, items_of=registry_items,
                  established_of=None if args.no_registry else registry_established,
-                 steps=steps, steps_file=steps_file.replace("\\", "/"))
+                 steps=steps, steps_file=steps_file.replace("\\", "/"),
+                 recorded=items_beside(args.a, ra.get("subject")))
     _hand_checked(res, _split_list(args.established),
                   None if args.no_registry else registry_established)
     try:

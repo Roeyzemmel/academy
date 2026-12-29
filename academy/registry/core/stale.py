@@ -608,11 +608,23 @@ def label(status):
     return "%s (stale)" % status
 
 
+def standing(store, root, rec):
+    """The items of the structured record ``rec`` that a pass confirms as they stand by the
+    hashes of its ``items.json`` (#200: ``core.itemread.unconfirmed``), although the statement
+    around them changed; [] for a record without items."""
+    from . import itemread              # late: it imports this module
+    s = store.structure(rec.id)
+    if not s or not any((p / itemread.ITEMS_FILE).is_file() for p in passes(root, rec.qid)):
+        return []
+    return [k for k in s["items"]
+            if itemread.unconfirmed(store, rec, k, root, recorded=True) is None]
+
+
 def find(store, root, only=None):
     """The stale claims of ``store`` (a ``model.Store``) against the reviews under
     ``root`` (None: none), sorted by section then id. ``only``: record ids to look at.
     Each is ``{"kind", "qid", "id", "status", "title", "file", "section", "hash", "pass",
-    "pass_hash", "mode", "base_pass", "base_subject", "hold", "verified"}``, ``kind``
+    "pass_hash", "mode", "base_pass", "base_subject", "hold", "verified", "standing"}``, ``kind``
     ``stale`` or ``unreviewed`` (passes on record, none positive and none on whose ruling the
     human's answer set the status, :func:`ruled`); ``hold`` says why no
     reword ticket may be filed for it ('' when one may). Nothing for a store whose home
@@ -625,6 +637,9 @@ def find(store, root, only=None):
     of a positive pass its evidence cites or of an attestation with a hash
     (:func:`evidence_verified`); or, for a paper statement, the text a verified hash was
     taken of (read from git, ``Store.verified_texts``) hashes as the statement now.
+    Nor is a structured record each of whose items a pass confirms as it stands, by the hashes
+    of its ``items.json`` (:func:`standing`, #200); of a stale one, ``standing`` lists the items
+    that do.
     ``verified``: those versions, newest first (``{"hash", "pass", "subject", "time",
     "source", "first_run"}``; ``first_run`` the pass's earliest run time); ``pass`` is the newest positive pass of its own (:func:`pass_order`),
     the reword base."""
@@ -668,8 +683,11 @@ def _find(store, root, only):
                      "file": rec.file, "section": where or "(no section)"}
         if set(forms) & {v["hash"] for v in verified}:
             continue
+        items = standing(store, root, rec)
+        base_item["standing"] = items
+        whole = bool(items) and set(items) == set(store.structure(rid)["items"])
         if not pos:
-            if ps:
+            if ps and not whole:
                 out.append(dict(base_item, **{
                     "kind": "unreviewed", "hash": "", "pass": "", "pass_hash": "",
                     "mode": "", "base_pass": "", "base_subject": "", "verified": [],
@@ -678,7 +696,8 @@ def _find(store, root, only):
                             "human decides (a blind verify)"
                             % (rec.status, len(ps), ps[-1].name)}))
             continue
-        todo.append((rid, rec, ps, pos, verified, forms, base_item))
+        if not whole:
+            todo.append((rid, rec, ps, pos, verified, forms, base_item))
     # a hash stored on the text before the rule changed: the texts, read once for all
     texts = store.verified_texts({rid: {v["hash"] for v in verified}
                                   for rid, _r, _p, _o, verified, _f, _b in todo}) \
@@ -736,8 +755,16 @@ def warning(item):
             item["status"], item["hold"].rsplit("the last ", 1)[-1].split(")", 1)[0])
     return ("statement changed since its last positive review pass %s (statement hash %s, "
             "now %s): its status shows as `%s` until a reword pass lands; "
-            "`registry.py stale --file-reword` files it"
-            % (item["pass"], item["pass_hash"], item["hash"], label(item["status"])))
+            "`registry.py stale --file-reword` files it%s"
+            % (item["pass"], item["pass_hash"], item["hash"], label(item["status"]),
+               standing_note(item, "; ")))
+
+
+def standing_note(item, lead=""):
+    """The items of a stale record that still count, in words; '' when none does."""
+    got = item.get("standing")
+    return "%sitem(s) %s still count: their own text and the text the items share are as a " \
+        "pass confirmed them" % (lead, ", ".join(got)) if got else ""
 
 
 def ticket_title(qid, base_pass):

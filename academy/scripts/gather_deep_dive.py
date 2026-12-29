@@ -822,7 +822,8 @@ def _grades(rec):
 
 def mark_stale(bundle, index, run=_run_stale):
     """A statement reworded after its last review is not plain ``proved``: the registry's own
-    comparison (``registry.py stale``) of each home, and its word, ``proved (stale)``. A home
+    comparison (``registry.py stale``) of each home, and its word, ``proved (stale)``; an item
+    it says still counts (``standing``, #200: a sibling was reworded) keeps its own. A home
     whose statements could not be compared is named in the notes."""
     homes = {}
     for s in bundle["statements"]:
@@ -848,7 +849,8 @@ def mark_stale(bundle, index, run=_run_stale):
             s["status"] += " (stale)"
             s["reworded_since"] = stale[s["id"]].get("pass")
             if isinstance(s.get("items"), dict):
-                s["items"] = {k: v + " (stale)" if v in POSITIVE else v
+                s["standing"] = [k for k in s["items"] if k in (stale[s["id"]].get("standing") or ())]
+                s["items"] = {k: v + " (stale)" if v in POSITIVE and k not in s["standing"] else v
                               for k, v in s["items"].items()}
 
 

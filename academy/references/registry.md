@@ -95,7 +95,8 @@ YAML subset, `academy/registry/core/fm.py`).
 evidence note states the bound and the class. `proved-modulo` lists its inputs under
 `modulo` (`open` in a schema-v1 record): ids, or one item of a structured record as
 `ns:id#C1` (`paper:lem:x#key`), which that item's own status establishes (in a record not
-itself `proved`: once a pass on the current statement confirms the item) and which must
+itself `proved`: once a pass confirms the item as it stands, on the current statement or, by the
+pass's `items.json`, on one where only sibling items read differently, #200) and which must
 exist (`check`); or a cited result as its card pinpoint `bib:KEY#PIN`, with or without
 spaces in the pinpoint, in every registry (#181: it is no claim link; the discharge reads
 its card, and only a `match` establishes it; the numbers are read as written, so `Thm1.12` is

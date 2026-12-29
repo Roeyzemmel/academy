@@ -208,6 +208,14 @@ def _reword(dt, st, rid, path_r, base_dir=None, depth=0):
         res.get("anomalies") or []) or res.get("summary") or ""))
 
 
+def last_link(dt, recs):
+    """The ``(path, record)`` of the last reword run among ``recs``, whose statement no other one
+    starts from; None when none is a reword run."""
+    rw = [(p, r) for p, r in recs if dt.is_reword(r)]
+    bases = {r.get("base_hash") for _p, r in rw}
+    return next((x for x in rw if x[1].get("statement_hash") not in bases), rw[-1] if rw else None)
+
+
 def reading(st, rid, paths, key=None, ruling=None):
     """``{"status", "modulo", "why"}``: what the table proposes for the record (or its item
     ``key``) on the records ``paths``, the two runs of a pair or, when one is a reword run, the
@@ -218,10 +226,9 @@ def reading(st, rid, paths, key=None, ruling=None):
     if dt is None:
         return _said(None, (), stale.decision_table_problem())
     recs = [(p, dt.read_record(str(p))) for p in paths]
-    rw = [(p, r) for p, r in recs if dt.is_reword(r)]
-    if rw:
-        bases = {r.get("base_hash") for _p, r in rw}
-        last = [p for p, r in rw if r.get("statement_hash") not in bases] or [rw[-1][0]]
+    last = last_link(dt, recs)
+    if last:
+        rw = [p for p, r in recs if dt.is_reword(r)]
         # the base pass is the grounds' own base rows' (one link), else found from R's record
         near = {str(Path(p).resolve().parent) for p, r in recs if not dt.is_reword(r)}
         return _reword(dt, st, rid, last[0], near.pop() if len(rw) == len(near) == 1 else None)

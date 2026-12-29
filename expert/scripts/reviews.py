@@ -88,7 +88,8 @@ with no attempt file (a tex proof), writes nothing and says why.
 
 **The item hashes of a structured record** (#200). ``new-pass`` writes them into
 ``<pass>/items.json`` (:func:`pass_items`): the run records carry the whole statement's
-hash only.
+hash only. When a sibling item is reworded later, the pass still counts on an item whose
+own hash and the ``shared`` hash (the text the items share) are unchanged.
 
 **A paper statement's attempt** (#176). A notebook claim's proof is an attempt file, so
 the attempt run A reviewed is a path the pass records in its repair ask; a paper label's
@@ -1155,8 +1156,10 @@ def pass_items(home, subject, pass_name, read=None):
     "items": {key: item hash}}``, the statement the pass reviews, item by item. A run record
     carries the whole statement's hash only, so which items a later rewording left as they
     were could not be told. Like :func:`pass_snapshot`, (re)written until a run lands, never
-    after. ``read(subject)`` replaces the registry. It gives no status: the keeper still asks
-    for a pass on the current whole statement (``registry.core.itemread.unconfirmed``)."""
+    after. ``read(subject)`` replaces the registry. The registry reads it
+    (``registry.core.itemread``): the pass still counts on an item whose hash and the
+    ``shared`` hash are unchanged when a sibling item is reworded (the human's decision of
+    2026-12-29)."""
     d = pass_dir(home, subject, pass_name)
     if os.path.isdir(d) and any(RE_RUN_FILE.match(f) or f in CLOSERS for f in os.listdir(d)):
         return ""
