@@ -101,7 +101,9 @@ exist (`check`); or a cited result as its card pinpoint `bib:KEY#PIN`, with or w
 spaces in the pinpoint, in every registry (#181: it is no claim link; the discharge reads
 its card, and only a `match` establishes it; the numbers are read as written, so `Thm1.12` is
 not `Thm11.2`, nor the item `Thm1(12)`, the range `1-12` or `Thm1.12'`; where a card's file
-name cannot tell them apart its `pinpoint` field does, else it is not taken, #196). `supported` and `proved` need at least one evidence line; `refuted-as-stated`
+name cannot tell them apart its `pinpoint` field does, else it is not taken, #196). An input that
+is refuted (by its own status when it is one item) is refused; one refuted since is reported by
+`check` and `stale`, and the status that rests on it is kept (#203). `supported` and `proved` need at least one evidence line; `refuted-as-stated`
 needs its `superseded_by`.
 
 ## Who writes what

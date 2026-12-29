@@ -31,6 +31,10 @@ row ``YYYY-MM-DD | proved | discharged: inputs X, Y proved`` are added. The two 
 reviews that carried ``proved-modulo`` stay on the record as its evidence and are not
 re-read: the discharge adds only the inputs. ``core.grounds.check_grounds`` is the gate
 (basis ``discharge``, or proof grounds carrying a ``discharge`` list).
+
+An input that is refuted is refused in the ``modulo`` of ``proved-modulo``
+(:func:`refuted_problems`, asked by every profile's status change), and what rests on one
+refuted since is reported, never downgraded (:func:`rests_on_refuted`; #203).
 """
 from __future__ import annotations
 
@@ -38,12 +42,15 @@ import datetime
 import re
 from pathlib import Path
 
-from . import federation, schema, structure, workspace
+from . import federation, projection, schema, structure, workspace
 from . import grounds as _grounds
 from .common import ac
 
 #: the card verdict that makes a ``bib:`` input established
 CARD_MATCH = "match"
+
+#: what every refusal and report about a refuted input says (#203, :func:`refuted_input`)
+REFUTED_INPUT = "and nothing is proved modulo a refuted input"
 
 
 def library_cards(repo):
@@ -309,6 +316,115 @@ def same_statement(item, new, own_ns, repo):
         return bool(last and set(last["hashes"]) & set(now.statement_hash_forms(rec.id)))
     h = was.statement_hash(old.id)
     return bool(h) and h == now.statement_hash(rec.id)
+
+
+def refuted_input(item, own_ns, repo, store=None):
+    """What says that the ``modulo`` input ``item`` is refuted (the human's decision of
+    2026-12-29, #203: nothing is set ``proved-modulo`` it), None when nothing does::
+
+        {"input", "id", "status", "why"}       # why: the input, and what can be done
+
+    It is when the record it names is ``refuted`` / ``refuted-as-stated`` (a v1 notebook's
+    ``Disproved``); one item of a structured record by that item's own status, so an item stands
+    although a sibling is refuted; a superseded or dropped record when it was refuted before
+    (:func:`_refuted`), or when the record that replaced it with the same statement is. A record
+    that was merely superseded, a citation, free text and an id that does not resolve are not.
+    ``store``: the caller's own store of its namespace, read instead of the cached one."""
+    s = ac.unquoted(item)
+    head = None if not s or s.startswith("bib:") else _head(s)[0]
+    if head is None:
+        return None
+
+    def find(q):
+        if store is not None and q.split(":", 1)[0] == store.ns:
+            return store.records.get(store.lookup(q.split(":", 1)[1])[0])
+        return federation.resolve(q, repo)[1]
+    rec = find(head if ":" in head and head.split(":", 1)[0] in workspace.namespaces()
+               else "%s:%s" % (own_ns, head))
+    if rec is None:
+        return None
+    key = schema.split_item(s)[1]
+    items = structure.parse_items(rec.fields)[0] or {}
+    if key and items:
+        if key not in items or not str(items[key][0]).startswith("refuted"):
+            return None
+        name, status = "%s#%s" % (rec.qid, key), items[key][0]
+    elif _false(rec) if _live(rec) else _refuted(rec):
+        name, status = rec.qid, rec.fields.get("status") or rec.status
+    else:
+        new = None if _live(rec) else successor(rec.qid, own_ns, repo)
+        now = find(new) if new else None
+        if now is None or not _false(now) or not same_statement(rec.qid, new, own_ns, repo):
+            return None
+        name, status, rec = "%s, now %s," % (rec.qid, now.qid), now.status, now
+        items = structure.parse_items(rec.fields)[0] or {}
+    if not str(status).lower().startswith(("refuted", "disproved")):
+        status = "refuted (now %s)" % rec.status
+    todo = []
+    for q in sorted(_superseders(rec.qid, rec, repo) - {rec.qid}):
+        new = find(q)
+        if new is not None and _live(new) and not _false(new):
+            todo.append("%s replaces it: a new review of a proof that uses %s instead" % (q, q))
+    good = [] if key else [k for k, v in items.items() if not str(v[0]).startswith("refuted")]
+    if good:
+        todo.append("when the proof uses only %s, a new review whose runs name %s" % (
+            "an item that stands" if len(good) > 1 else "the item that stands",
+            " or ".join("%s#%s" % (rec.qid, k) for k in good)))
+    todo.append("a proof that does not use it, and a new review")
+    return {"input": str(item), "id": rec.qid, "status": str(status),
+            "why": "%s is %s, %s. What can be done: %s; until then the claim is open or sketch, "
+                   "with a note" % (name, status, REFUTED_INPUT, "; or ".join(todo))}
+
+
+def refuted_problems(status, modulo, own_ns, repo, store=None):
+    """The refusals of a change to ``proved-modulo`` the inputs ``modulo``: one for each that is
+    refuted (:func:`refuted_input`). [] for any other status."""
+    if status != "proved-modulo":
+        return []
+    got = (refuted_input(m, own_ns, repo, store) for m in modulo or ())
+    return ["%s: %s" % (g["input"], g["why"]) for g in got if g]
+
+
+def rests_on_refuted(store, only=None):
+    """What of ``store`` is ``proved-modulo`` an input that has since been refuted, sorted: the
+    live records, a structured one item by item (``item``; '' for a whole record). It is
+    reported (``registry.py check``, ``stale``) and nothing is downgraded: the status stays
+    until somebody changes it::
+
+        {"kind": "refuted-input", "qid", "id", "item", "status", "input", "refuted", "why", "file"}
+    """
+    out = []
+    for rid in sorted(store.records):
+        rec = store.records[rid]
+        if only is not None and rid not in only or not _live(rec):
+            continue
+        items = structure.parse_items(rec.fields)[0] or {}
+        if items:
+            rests = [(k, v[1]) for k, v in items.items() if v[0] == "proved-modulo"]
+        elif rec.status == "proved-modulo":
+            got = modulo_of(store, rid)         # None: schema v1, its inputs are `open`
+            rests = [("", (rec.fields.get("open") or []) if got is None else got)]
+        else:
+            rests = []
+        for key, modulo in rests:
+            for m in modulo if isinstance(modulo, list) else [modulo]:
+                bad = refuted_input(m, rec.ns, store.home, store)
+                if bad:
+                    out.append({"kind": "refuted-input", "qid": rec.qid, "id": rid, "item": key,
+                                "status": "proved-modulo", "input": str(m),
+                                "refuted": bad["status"], "why": bad["why"], "file": rec.file})
+    return out
+
+
+def refuted_warning(got):
+    """One entry of :func:`rests_on_refuted` as ``check`` says it."""
+    return ("%sproved-modulo %s, an input that has since been refuted: %s. The status is kept; "
+            "it needs a decision" % ("item %s is " % got["item"] if got["item"] else "",
+                                     got["input"], got["why"]))
+
+
+def _false(rec):
+    return rec.cls == projection.FALSE
 
 
 def _live(rec):

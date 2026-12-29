@@ -90,7 +90,7 @@ is the machine notes'.
 | Grounds | Status the keeper may set |
 |---|---|
 | Two CONFIRMED, distinct run ids, same statement hash, no inputs | `proved` |
-| Two CONFIRMED with named black-box inputs | `proved-modulo`, inputs in `modulo` |
+| Two CONFIRMED with named black-box inputs | `proved-modulo`, inputs in `modulo`; refused while one of them is refuted (#203) |
 | `proved-modulo`, and every `modulo` input now established | `proved`, by discharge (below) |
 | Any PLAUSIBLE or GAP | no change; GAP files a repair |
 | DISPROVED, counterexample verified | `refuted` or `refuted-as-stated` |

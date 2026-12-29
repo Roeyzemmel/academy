@@ -94,6 +94,8 @@ class Runs:
             " ".join([got] + [str(m) for m in it.get("modulo") or ()]) if got
             else "no status")
 
+    advice = staticmethod(tabled.advice)
+
     def lost(self, x):
         """Why input ``x``, which a run names for the item, is lost by the grounds: None
         when it is not (``tabled.lost``), or when the human's ruling leaves it out."""

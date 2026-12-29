@@ -540,10 +540,25 @@ def check(claims, repo=None, root=None, only=None):
         _check_common(c, repo, own_ns, known, by_id, e, w)
     for c, item in stale_claims(claims, repo, only, kinds=None).items():
         warns.append(f"{c.path}: WARN: {_stale.warning(item)}")
+    warns += refuted_inputs(claims, repo, only)
     if workspace.repo_ns(repo) and _stale.reviews_root(repo) is not None \
             and _stale.decision_table_problem():
         warns.append(f"{root}: WARN: {_stale.decision_table_problem()}")
     return errs, warns
+
+
+def refuted_inputs(claims, repo, only=None):
+    """The warnings of ``check`` on the claims of this repo's own namespace that are
+    proved-modulo an input refuted since (``core.discharge.rests_on_refuted``, #203)."""
+    ns = workspace.repo_ns(repo)
+    if not ns:
+        return []
+    st = FslStore(ns, repo, claims=claims)
+    names = None if not only else \
+        {n for n, c in st.claim_by_name.items() if c.path.resolve() in only}
+    dis = _discharge_mod()
+    return [f"{st.claim_by_name[g['id']].path}: WARN: {dis.refuted_warning(g)}"
+            for g in dis.rests_on_refuted(st, names)]
 
 
 def stale_claims(claims, repo=None, only=None, kinds=("stale",)):
@@ -1183,6 +1198,8 @@ def set_status(repo, cid, status, grounds=None, note=None, evidence=(), human=Fa
             ns, name = cid.split(":", 1)
             why = _tabled.grounds_problems(federation.store(ns, repo), name, status, grounds,
                                            lambda ref: resolve_ref(ref, repo))
+        why = why or _discharge_mod().refuted_problems(
+            status, _grounds.modulo_list(grounds), cid.split(":", 1)[0], repo)
         ok = not why
     if not ok:
         raise Refused("the grounds do not support %s -> %s:\n- %s"

@@ -734,8 +734,8 @@ def check_verdict_refs(grounds, resolve, claim_id=None, supersedes=(), supersede
             why = runs.lost(x)
             if why:
                 probs.append("review record %s confirms item %s modulo %s, which the "
-                             "grounds' modulo does not name: %s (add it to grounds.modulo)"
-                             % (ref, item, x, why))
+                             "grounds' modulo does not name: %s%s"
+                             % (ref, item, x, why, runs.advice(why)))
     # a base pass of a superseded id counts only with a reword run that was told of it:
     # the reword record resting on the admitted row records it as base_subject, or (a
     # chain link filed beside it) is about that id itself

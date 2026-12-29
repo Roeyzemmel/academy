@@ -110,6 +110,9 @@ def check_item_grounds(st, rec, key, status, grounds, human=False):
                                          human=human)
     if not ok:
         return ok, why
+    bad = _dis.refuted_problems(status, _grounds.modulo_list(g), rec.ns, st.home)
+    if bad:                             # the human's word too (#203)
+        return False, bad
     on_item = bool(ih) and g.get("item") == key
     moved = itemread.pass_problem(st, rec, key, status, g, _resolver(st.home)) \
         if ih and g.get("basis") == "proof" else None
@@ -152,6 +155,12 @@ def _write(st, rec, items, rows, history_note, date):
     dst, dmod = structure.derive(parsed)
     if dst is None:
         raise Refused("the items do not derive a status: %s" % items)
+    if dst == "proved-modulo" and rec.status not in ("proved-modulo", "proved"):
+        bad = ["item %s: %s" % (k, p) for k, v in parsed.items()
+               for p in _dis.refuted_problems(v[0], v[1], rec.ns, st.home)]
+        if bad:
+            raise Refused("%s would become proved-modulo a refuted input by another item (set that "
+                          "item to open or sketch first):\n- %s" % (rec.qid, "\n- ".join(bad)))
     before = path.read_bytes()
     old_errs = record_errors(st, rec)
     order = _order(st)

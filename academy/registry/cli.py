@@ -48,7 +48,9 @@ Commands of the engine itself, for every repo:
                                           the proved / proved-modulo claims whose statement
                                           changed since their last positive review pass,
                                           grouped by section, with the reword verify
-                                          ticket each needs (#109; core/stale.py)
+                                          ticket each needs (#109; core/stale.py); and what
+                                          is proved-modulo an input refuted since (#203:
+                                          reported, nothing filed or downgraded)
     py -m registry stale ... --file-reword [--as INSTANCE]
                                           file those tickets on the board (one per claim,
                                           ``Verify <claim> (reword of <pass>)``, to the
@@ -483,13 +485,14 @@ def _stale_cmd(repo, a):
     if problem:
         print(f"stale: {problem}; nothing compared, nothing filed", file=sys.stderr)
         return 1
-    items = []
+    items, refuted = [], []
     for ns in nss:
         st = federation.store_from(ns, repo)
         if st is None:
             print(f"stale: the home of `{ns}:` is not beside this repo; skipped", file=sys.stderr)
             continue
         items += stale.find(st, root)
+        refuted += discharge.rests_on_refuted(st)
     if a.section:
         items = [i for i in items if i["section"] == a.section]
     expert = stale.expert_instance()
@@ -528,8 +531,8 @@ def _stale_cmd(repo, a):
         except Exception as exc:        # noqa: BLE001 -- a refusal, reported per claim
             it["refused"] = str(exc)
     if a.json:
-        print(json.dumps({"items": items, "board": board_note or None}, indent=1,
-                         default=sorted))
+        print(json.dumps({"items": items, "refuted_inputs": refuted, "board": board_note or None},
+                         indent=1, default=sorted))
         return 1 if any(i.get("refused") for i in items) else 0
     n_un = sum(1 for i in items if i["kind"] == "unreviewed")
     print(f"stale: {len(items) - n_un} claim(s) whose statement changed since their last "
@@ -559,6 +562,12 @@ def _stale_cmd(repo, a):
             print(f"    refused: {it['refused']}")
         else:
             print(f"    to file: {it['title_to_file']}")
+    if refuted:                 # reported, never filed: the status stays until it is decided
+        print(f"\n{len(refuted)} proved modulo a refuted input (the status is kept; it needs a "
+              "decision):")
+    for r in refuted:
+        print(f"- {r['qid']}{' item ' + r['item'] if r['item'] else ''}  {r['status']} {r['input']}: "
+              f"{r['why']}")
     if items and not a.file_reword:
         print("\n(dry run: --file-reword files the tickets listed `to file`)")
     return 1 if any(i.get("refused") for i in items) else 0

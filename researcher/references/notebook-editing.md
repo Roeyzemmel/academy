@@ -37,6 +37,8 @@ knowing beyond the obvious:
   and `shared` hash (hypotheses, notation: all the items share) are still the current ones
   (#200). `GEO-140` alone needs the whole record proved.
   `check` refuses an item its record does not have, and a record without `items`.
+  Nothing is set `proved-modulo` an input that is refuted (#203); a record that rests on an
+  input refuted since keeps its status, and `check` and `stale` report it.
   `depends_on` names records only: put `GEO-140` there.
 - `depends_on` (ids the statement or proof uses), `bears_on` (ids it is evidence for, any
   namespace), `supersedes` (one-way; `superseded_by` is derived).

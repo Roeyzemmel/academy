@@ -905,6 +905,7 @@ def run_check(kb):
     _check_assumptions(kb)
     _check_proved_deps(kb)
     _check_stale(kb)
+    _check_refuted_inputs(kb)
     _check_steps(kb)
     return kb.errors, kb.warnings
 
@@ -985,6 +986,15 @@ def _check_stale(kb):
         if item["kind"] == "stale":
             e.stale = item["pass"]
         kb.warn(e.path, _stale.warning(item))
+
+
+def _check_refuted_inputs(kb):
+    """Warn on every record that is proved-modulo an input refuted since
+    (``core.discharge.rests_on_refuted``, #203). Its status is kept."""
+    from ..core import discharge as _dis        # late: it imports the profiles
+    ns = _workspace.repo_ns(kb.root)
+    for got in _dis.rests_on_refuted(S1Store(ns, kb.root, kb=kb)) if ns else ():
+        kb.warn(kb.entities[got["id"]].path, _dis.refuted_warning(got))
 
 
 def report_check(kb, quiet=False) -> int:
@@ -2397,9 +2407,15 @@ def cmd_set_status(args) -> int:
     if why:
         print("set-status: --modulo refused:\n- " + "\n- ".join(why), file=sys.stderr)
         return 1
+    # proved-modulo without --modulo keeps the record's own; proved drops it
+    named = (modulo or e.v2.get("modulo") or []) if v2 and args.label == "proved-modulo" else []
+    if named:
+        from ..core import discharge as _dis        # late: it imports the profiles
+        probs = _dis.refuted_problems(args.label, named, _own_prefixes(kb)[0][:-1], Path(kb.root))
+        if probs:                                   # the human's word too (#203)
+            print("set-status: refused:\n- " + "\n- ".join(probs), file=sys.stderr)
+            return 1
     if e.v2 is not None and vrel is not None and not args.human:
-        # proved-modulo without --modulo keeps the record's own; proved drops it
-        named = (modulo or e.v2.get("modulo") or []) if args.label == "proved-modulo" else []
         probs = table_problems(kb, vrel, eid, args.label, named, args.ruling, args.established or ())
         if probs:
             print("set-status: refused:\n- " + "\n- ".join(probs), file=sys.stderr)

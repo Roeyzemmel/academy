@@ -109,6 +109,10 @@ missing (a settler record, a ruling, the other run, a new pass): report that.
   when both have the same statement and it was not refuted. Otherwise the server refuses and
   names the successor: naming that one in `modulo` does not put it in the old one's place. Report
   that the claim needs a reword pass, or a new review, that names it.
+- **A refuted input** (`refuted`, `refuted-as-stated`; one item of a structured record by its
+  own status) is refused in the `modulo` of `proved-modulo`, on every basis, the human's word
+  included (#203). The refusal names it and what can be done: report that, and never leave
+  the input out of the grounds.
 - **`established`** (from the decision table's grounds): citations the concluder checked by
   hand. Pass it as given; the server looks at the card.
 
@@ -125,7 +129,8 @@ never ask it to.
 1. Attach the evidence rows for the verdicts you used (append-only).
 2. `claims_check` on the namespace: report any new error.
 3. `claims_deps` with `reverse: true, transitive: true`: list every dependant that
-   now rests on a weaker or refuted input.
+   now rests on a weaker or refuted input (`claims_check` warns on each that is
+   `proved-modulo` a refuted one: its status is kept, and it needs a decision).
 4. **Discharge**, after any status became `proved` (#127; a mechanical rule, no
    judgement): `claims_deps {id: <that id>, reverse: true}` and, for each dependant
    that is `proved-modulo` and reaches it by `modulo`, `claims_set_status {id:

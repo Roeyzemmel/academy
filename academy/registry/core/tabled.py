@@ -281,6 +281,9 @@ def lost(x, ns, home, modulo, established=()):
     if now["why"].endswith("does not resolve (missing)"):
         why += (": if it was renamed, its record must say so (aliases); if it was replaced by "
                 "another statement, it needs a reword pass or a new review")
+    bad = _dis.refuted_input(new or x, ns, home)
+    if bad:
+        why = bad["why"]
     if new:
         why = "%s is replaced by %s: %s" % (x, new, why)
     if k in {_dis.input_key(e, ns, home) for e in established}:
@@ -292,6 +295,13 @@ def lost(x, ns, home, modulo, established=()):
         why += ("; %s: when that is the result the runs cite, name the input in "
                 "grounds.established" % _dis.checked_by_hand(x, home)[1])
     return why
+
+
+def advice(why):
+    """What a refusal adds to :func:`lost`'s reason: to name the input, unless it was replaced
+    or is refuted (then no grounds may name it, and the reason says what can be done)."""
+    return "" if " was replaced by " in why or _dis.REFUTED_INPUT in why \
+        else " (add it to grounds.modulo)"
 
 
 def ruled_out(st, rid, key, grounds, resolve):
@@ -332,5 +342,5 @@ def problems(st, rid, status, modulo, paths, key=None, ruling=None, established=
         if why:
             out.append("the runs%s confirm %s modulo %s, which the grounds' modulo does not name: "
                        "%s%s" % (" (as ruled)" if ruling else "", what, x, why,
-                                 "" if " was replaced by " in why else " (add it to grounds.modulo)"))
+                                 advice(why)))
     return out

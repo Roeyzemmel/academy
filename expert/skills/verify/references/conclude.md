@@ -674,7 +674,8 @@ GAP or `exceeds` link, or a hash that does not match refuses).
      a carried input the registry shows proved on its current statement is dropped, and
      with none left the proposal is `proved` with no modulo. Never re-add a dropped
      input by hand, and never propose `proved-modulo` on a claim that is already
-     `proved` when the script proposes `proved`.
+     `proved` when the script proposes `proved`. The keeper refuses a `modulo` input that has
+     since been refuted (#203): say so in `decision.md` and propose nothing.
    - `reword-gap` (R is GAP, whatever its `reword_scope`, `exceeds` included; #147, the
      human's ruling of 2026-11-28, verbatim: "As for gaps in reword reviews - this counts
      as a reword as well, compared to the last verified statement. The following should
