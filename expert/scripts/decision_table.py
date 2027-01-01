@@ -281,7 +281,8 @@ def _engine_statement_hash_of():
 def statement_hash_forms(text):
     """The forms a stored hash of ``text`` may have, the current one first (the engine's
     ``statement_hash_forms``; a hash stored before 2026-12-02 on a LaTeX statement was
-    taken on the whole text, notes included)."""
+    taken on the whole text, notes included; an early one on a notebook statement without
+    its ``## Statement`` heading, #207)."""
     mod = _engine_model()
     fn = getattr(mod, "statement_hash_forms", None) if mod is not None else None
     return fn(text) if fn is not None else [statement_hash(text)]

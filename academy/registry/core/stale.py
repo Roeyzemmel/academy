@@ -6,9 +6,10 @@ is the hash of **no verified version** on record (the human's ruling of 2026-12-
 might be a diff from any verified version"): not of any positive review pass of its own,
 nor of a positive pass or a human attestation with a ``statement_hash`` that its
 record's evidence cites (:func:`evidence_verified`). A hash stored before the hash
-ignored notes, comments, labels and the environment's name (``model.statement_hash_of``)
-matches through ``model.statement_hash_forms``, or, for a paper statement, through the
-text it was taken of, read from git (``Store.verified_texts``, ``core.history``). Its
+ignored notes, comments, labels and the environment's name (``model.statement_hash_of``),
+or without a notebook statement's ``## Statement`` heading (#207), matches through
+``model.statement_hash_forms``, or, for a paper statement, through the text it was taken
+of, read from git (``Store.verified_texts``, ``core.history``). Its
 **last positive review pass** -- the reword base, and the pass the warning names -- is
 the newest (:func:`pass_order`: by date, then by run time within a day) pass folder
 under the library's ``reviews/<ns>/<id-slug>/`` that is closed by a ``decision.md`` (not

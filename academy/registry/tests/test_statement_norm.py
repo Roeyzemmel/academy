@@ -121,7 +121,9 @@ class TestNormalForm(unittest.TestCase):
     def test_a_text_that_is_no_environment_hashes_as_before(self):
         md = "## Statement\nAt least 50% of $x$ lift. \\Claude{x}\n"
         self.assertEqual(model.statement_hash_of(md), old_hash(md))
-        self.assertEqual(model.statement_hash_forms(md), [old_hash(md)])
+        self.assertEqual(model.statement_hash_forms(md)[0], old_hash(md))
+        plain = md.split("\n", 1)[1]            # one form; with its heading: #207
+        self.assertEqual(model.statement_hash_forms(plain), [old_hash(plain)])
 
     def test_the_forms_give_the_new_hash_then_the_stored_kinds(self):
         noted = STMT.replace("lifts.", "lifts. \\Claude{n} % c\n")
