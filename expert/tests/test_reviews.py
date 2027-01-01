@@ -314,6 +314,26 @@ class RewordPassTests(unittest.TestCase):
         # review F9: the base matched in a legacy form is said so
         self.assertIn("matches the base pass (legacy hash form)", err)
 
+    def test_a_base_hash_stored_without_the_statement_heading(self):
+        # #207: the base pass hashed a notebook statement without its `## Statement` line
+        old, new = "## Statement\n\n" + OLD + "\n", "## Statement\n\n" + NEW + "\n"
+        bare = self.dt.statement_hash(OLD)
+        for run in ("A", "B"):
+            self.write_run(run, "CONFIRMED", h=bare)
+        code, name, err = self.run_cli("new-pass", SUBJ, "--reword-of", self.base)
+        self.assertEqual(code, 0, err)
+        code, out, err = self.run_cli("reword-brief", SUBJ, name.strip(), "--old-text", old,
+                                      "--new-text", new)
+        self.assertEqual(code, 0, err)
+        self.assertIn("base_hash: %s" % bare, out)
+        self.assertIn("statement_hash: %s" % self.dt.statement_hash(new), out)
+        code, out, err = self.run_cli("reword-brief", SUBJ, name.strip(), "--old-text", OLD,
+                                      "--new-text", old)
+        self.assertEqual(code, 1)
+        self.assertIn("did not change", err)
+        self.assertIn("without its `## Statement` heading", err)
+        self.assertNotIn("notes", err)
+
     def land_reword(self, pass_, base, base_hash, new_hash, run_id, verdict="CONFIRMED"):
         d = os.path.join(self.sb.lib, "reviews", "paper", "lem-strip-bound", pass_)
         os.makedirs(d, exist_ok=True)

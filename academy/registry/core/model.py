@@ -414,12 +414,26 @@ def legacy_statement_hash_of(text):
     return _sha(_collapse(strip_marks(text or "")))
 
 
+#: the heading line a notebook statement opens with (the line ``s1kb.section`` looks for)
+RE_MD_HEADING = re.compile(r"\A\s*## Statement[ \t\r]*\n", re.I)
+
+
+def _under_heading(text):
+    """The text under the ``## Statement`` heading ``text`` opens with; '' when it opens with
+    none, with two, or has nothing under it."""
+    m = RE_MD_HEADING.match(text or "")
+    rest = text[m.end():] if m else ""
+    return "" if RE_MD_HEADING.match(rest + "\n") else rest.strip()
+
+
 def statement_hash_forms(text, macros=None):
     """The hashes a stored ``statement_hash`` of ``text`` may have, the current one
     first: :func:`statement_hash_of`, then (a LaTeX environment) the legacy hash of the
     text and the legacy hash of the text without its notes and comments, removed as they
     stand and as they were typed in (:func:`strip_notes`; a hash stored before notes were
-    added). Distinct, in that order."""
+    added), or (a notebook's ``## Statement`` section) the hash of the text under that
+    heading line, as the reviews before T-0464 / T-1179 took it (#207). Distinct, in that
+    order."""
     out = [statement_hash_of(text, macros)]
     if is_tex_statement(text):
         bare = strip_marks(text or "")
@@ -428,6 +442,10 @@ def statement_hash_forms(text, macros=None):
                   _sha(_collapse(strip_notes(bare, macros, typed=True)))):
             if h not in out:
                 out.append(h)
+    else:
+        bare = _collapse(strip_marks(_under_heading(text)))
+        if bare:
+            out.append(_sha(bare))
     return out
 
 

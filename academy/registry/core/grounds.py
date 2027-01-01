@@ -331,7 +331,8 @@ def _current(statement_hash):
 def _is_current(h, statement_hash):
     """Whether a verdict's hash ``h`` is the claim's current statement: one of its forms
     (``model.statement_hash_forms``: a hash stored before 2026-12-02 on a LaTeX statement
-    was taken with its notes, comments, labels and environment name)."""
+    was taken with its notes, comments, labels and environment name, an early one on a
+    notebook statement without its ``## Statement`` heading)."""
     return str(h or "").strip() in _forms(statement_hash)
 
 

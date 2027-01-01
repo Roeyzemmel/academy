@@ -1106,7 +1106,8 @@ verified version"). `registry.core.model.statement_hash_of` is the one definitio
 LaTeX statement hashes without its reword marks, margin notes (every Author home's
 `author.noteMacros`), `%` comments, its own `\label`s (item labels and nested ones still
 count) and its environment's name. Hashes stored before keep matching
-(`statement_hash_forms`; for a paper, the text a stored hash was taken of, read from git
+(`statement_hash_forms`, since #207 also an early review's hash of a notebook statement
+without its `## Statement` heading; for a paper, the text a stored hash was taken of, read from git
 by `registry.core.history`, on `HEAD` and `origin/main`). `stale.find` takes any verified
 version (any positive pass, a positive pass or an attestation the evidence cites) and
 orders same-day passes by run time; `reword_marks.py` diffs against the newest verified

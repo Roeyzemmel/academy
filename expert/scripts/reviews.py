@@ -655,7 +655,8 @@ def reword_brief(home, subject, pass_name, old_text, new_text, findings=(), tick
         raise Refused("no new statement given")
     old_h, new_h = statement_hash(old_text), statement_hash(new_text)
     # a base_hash stored before 2026-12-02 was taken with the notes, comments, labels and
-    # environment name: it is matched in any of the text's forms
+    # environment name, an early one on a notebook statement without its heading (#207): it
+    # is matched in any of the text's forms
     if base_hash not in statement_hash_forms(old_text):
         raise Refused("the old statement hashes to %s, not the base pass's base_hash %s: "
                       "give the statement exactly as the base pass reviewed it"
@@ -665,11 +666,13 @@ def reword_brief(home, subject, pass_name, old_text, new_text, findings=(), tick
             raise Refused("the statement did not change (its hash is base_hash %s): the "
                           "base pass's decision applies; no reword pass is needed"
                           % base_hash)
+        how = "without its `## Statement` heading (#207)" \
+            if str(new_text).lstrip().lower().startswith("## statement") else \
+            "before 2026-12-02 with the notes, comments, own labels and environment name, " \
+            "which no longer count"
         raise Refused("the statement did not change: it matches the base pass (legacy hash "
-                      "form): base_hash %s was taken before 2026-12-02 with the notes, "
-                      "comments, own labels and environment name, which no longer count "
-                      "(its hash now %s); the base pass's decision applies; no reword pass "
-                      "is needed" % (base_hash, new_h))
+                      "form): base_hash %s was taken %s (its hash now %s); the base pass's "
+                      "decision applies; no reword pass is needed" % (base_hash, how, new_h))
     if ticket is None:
         t = note.get("ticket")
         ticket = t if t and t != "none" else None

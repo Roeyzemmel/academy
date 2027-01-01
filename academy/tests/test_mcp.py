@@ -8,6 +8,7 @@ also tested directly as a pure function.
 Run from the repo root:  py -m unittest discover academy/tests
 """
 
+import hashlib
 import json
 import os
 import shutil
@@ -2138,6 +2139,47 @@ class TestRegistryBackend(McpTestBase):
             text = fh.read()
         self.assertIn("status: proved\n", text)
         self.assertNotIn("modulo:", text)
+
+    def test_s1_proved_on_reviews_hashed_without_the_statement_heading(self):
+        # #207: two CONFIRMED runs of before T-0464 / T-1179, whose hash leaves out the
+        # `## Statement` line, were refused as given on another statement
+        s1, lib = self.homes["researcher@t"], self.homes["expert@t"]
+        self.addCleanup(shutil.rmtree, os.path.join(lib, "reviews"), True)
+        path = os.path.join(s1, "claims", "GEO-2.md")
+        body = "Every $x$ lifts.\n\n### When $x = 0$\n\nIt is zero."
+        text = ("---\nid: GEO-2\nkind: claim\nform: prop\ntitle: t\nstatus: sketch\n"
+                "depends_on: []\nlifecycle: active\naliases: []\n"
+                "domain: translation-surfaces\ntags: []\nsummary: s\nevidence: []\n"
+                "history:\n  - 2026-10-12 | sketch | created\n---\n\n"
+                "## Statement\n\n" + body + "\n\n## Proof\n\nBecause.\n")
+        h = hashlib.sha256(" ".join(body.split()).encode("utf-8")).hexdigest()[:16]
+        folder, rows = "reviews/s1/GEO-2/2026-10-18-T-0578", []
+        for n, run in enumerate("AB"):
+            rid = "rv-20261018-00000%d-%s" % (n, run.lower())
+            write(os.path.join(lib, *folder.split("/"), run + ".md"),
+                  "---\nsubject: s1:GEO-2\npass: 2026-10-18-T-0578\nrun: %s\nrun_id: %s\n"
+                  "verdict: CONFIRMED\nmodulo: []\nmodel: claude-opus-5-5\nstatement_hash: %s\n"
+                  "agent: expert:rigor-reviewer\n---\nreview\n" % (run, rid, h))
+            rows.append({"verdict": "CONFIRMED", "run_id": rid, "statement_hash": h,
+                         "grader_role": "expert:rigor-reviewer",
+                         "ref": "file:expert@t/%s/%s.md" % (folder, run)})
+        write(os.path.join(lib, *folder.split("/"), "decision.md"), "- outcome: `confirmed`\n")
+        grounds = {"basis": "proof", "producer_role": "researcher", "verdicts": rows}
+        s = self.server("researcher@t")
+        for changed in (text.replace("lifts", "descends"), text.replace("### When $x = 0$\n\n", "")):
+            write(path, changed)
+            err, msg = s.call("claims_set_status", caller="researcher:claim-keeper",
+                              id="s1:GEO-2", status="proved", grounds=grounds)
+            self.assertTrue(err)
+            self.assertIn("is not the claim's current", msg)
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), changed)
+        write(path, text)
+        err, res = s.call("claims_set_status", caller="researcher:claim-keeper",
+                          id="s1:GEO-2", status="proved", grounds=grounds)
+        self.assertFalse(err, res)
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("status: proved\n", fh.read())
 
     def test_s1_set_status_on_an_expert_review(self):
         # phase 7 (P-0004 D9, P-0005 D8): the claim verdicts live in the Expert's library
